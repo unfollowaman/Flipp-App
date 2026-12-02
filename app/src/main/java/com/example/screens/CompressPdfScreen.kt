@@ -50,8 +50,6 @@ import com.example.ui.theme.YellowColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 
 @Composable
 fun CompressPdfScreen(onBack: () -> Unit) {
@@ -68,12 +66,13 @@ fun CompressPdfScreen(onBack: () -> Unit) {
 
     var compressionPreset by rememberSaveable { mutableStateOf("RECOMMENDED") } // "RECOMMENDED", "MAXIMUM"
     var progressVal by remember { mutableFloatStateOf(0f) }
-    var tempCompressedFile by remember { mutableStateOf<File?>(null) }
+    val tempCompressedFileState = rememberScratchArtifactState()
+    var tempCompressedFile by tempCompressedFileState
 
     fun resetState() {
         thumbnails.forEach { it.recycle() }
         thumbnails.clear()
-        tempCompressedFile?.delete()
+        tempCompressedFile?.close()
         tempCompressedFile = null
         selectedPdfUri = null
         pdfFileName = ""
@@ -87,14 +86,13 @@ fun CompressPdfScreen(onBack: () -> Unit) {
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            if (uri != null && tempCompressedFile != null) {
+            val scratchArtifact = tempCompressedFile
+            if (uri != null && scratchArtifact != null) {
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            tempCompressedFile!!.inputStream().use { input ->
-                                input.copyTo(out)
-                            }
-                        }
+                        scratchArtifact.copyTo(context, uri)
+                        scratchArtifact.close()
+                        if (tempCompressedFile === scratchArtifact) tempCompressedFile = null
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "Compressed PDF saved successfully!", Toast.LENGTH_SHORT).show()
                         }
@@ -115,8 +113,7 @@ fun CompressPdfScreen(onBack: () -> Unit) {
 
         coroutineScope.launch(Dispatchers.IO) {
             try {
-                val tempFile = File(context.cacheDir, "compressed_document.pdf")
-                FileOutputStream(tempFile).use { fos ->
+                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "compressed_document_", ".pdf") { fos ->
                     PdfUtils.compressPdf(
                         context = context,
                         pdfUri = uri,
@@ -125,10 +122,10 @@ fun CompressPdfScreen(onBack: () -> Unit) {
                     )
                 }
 
-                val newSize = tempFile.length()
+                val newSize = artifact.length()
+                tempCompressedFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
                     compressedSizeBytes = newSize
-                    tempCompressedFile = tempFile
                     progressVal = 1f
                     stage = 3
                 }

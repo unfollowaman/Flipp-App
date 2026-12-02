@@ -52,8 +52,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.*
-import java.io.File
-import java.io.FileOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -73,7 +71,8 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
     var isProcessing by remember { mutableStateOf(false) }
     var progressVal by remember { mutableFloatStateOf(0f) }
     var progressLabel by remember { mutableStateOf("") }
-    var tempUnlockedFile by remember { mutableStateOf<File?>(null) }
+    val tempUnlockedFileState = rememberScratchArtifactState()
+    var tempUnlockedFile by tempUnlockedFileState
 
     fun inspectUri(uri: Uri) {
         try {
@@ -91,12 +90,13 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            if (uri != null && tempUnlockedFile != null) {
+            val scratchArtifact = tempUnlockedFile
+            if (uri != null && scratchArtifact != null) {
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            tempUnlockedFile!!.inputStream().copyTo(out)
-                        }
+                        scratchArtifact.copyTo(context, uri)
+                        scratchArtifact.close()
+                        if (tempUnlockedFile === scratchArtifact) tempUnlockedFile = null
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "Unlocked PDF saved successfully!", Toast.LENGTH_SHORT).show()
                         }
@@ -240,11 +240,10 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
                         progressLabel = "Decrypting PDF document..."
                         coroutineScope.launch(Dispatchers.IO) {
                             try {
-                                val tempFile = File.createTempFile("unlocked_", ".pdf", context.cacheDir)
-                                tempUnlockedFile = tempFile
-                                FileOutputStream(tempFile).use { fos ->
+                                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "unlocked_", ".pdf") { fos ->
                                     PdfUtils.unlockPdf(context, selectedPdfUri!!, password, fos)
                                 }
+                                tempUnlockedFileState.publish(artifact)
                                 withContext(Dispatchers.Main) {
                                     isProcessing = false
                                     stage = 3

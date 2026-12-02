@@ -62,8 +62,6 @@ import com.example.ui.theme.YellowColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 
 @Composable
 fun RearrangePdfScreen(onBack: () -> Unit) {
@@ -79,13 +77,14 @@ fun RearrangePdfScreen(onBack: () -> Unit) {
     val pageOrder = remember { mutableStateListOf<Int>() } // 1-based original page indices in new order
 
     var progressVal by remember { mutableFloatStateOf(0f) }
-    var tempReorderedFile by remember { mutableStateOf<File?>(null) }
+    val tempReorderedFileState = rememberScratchArtifactState()
+    var tempReorderedFile by tempReorderedFileState
 
     fun resetState() {
         thumbnails.forEach { it.recycle() }
         thumbnails.clear()
         pageOrder.clear()
-        tempReorderedFile?.delete()
+        tempReorderedFile?.close()
         tempReorderedFile = null
         selectedPdfUri = null
         pdfFileName = ""
@@ -98,14 +97,13 @@ fun RearrangePdfScreen(onBack: () -> Unit) {
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            if (uri != null && tempReorderedFile != null) {
+            val scratchArtifact = tempReorderedFile
+            if (uri != null && scratchArtifact != null) {
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            tempReorderedFile!!.inputStream().use { input ->
-                                input.copyTo(out)
-                            }
-                        }
+                        scratchArtifact.copyTo(context, uri)
+                        scratchArtifact.close()
+                        if (tempReorderedFile === scratchArtifact) tempReorderedFile = null
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "Reordered PDF saved successfully!", Toast.LENGTH_SHORT).show()
                         }
@@ -126,8 +124,7 @@ fun RearrangePdfScreen(onBack: () -> Unit) {
 
         coroutineScope.launch(Dispatchers.IO) {
             try {
-                val tempFile = File(context.cacheDir, "reordered_document.pdf")
-                FileOutputStream(tempFile).use { fos ->
+                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "reordered_document_", ".pdf") { fos ->
                     PdfUtils.reorderPdfPages(
                         context = context,
                         pdfUri = uri,
@@ -136,9 +133,9 @@ fun RearrangePdfScreen(onBack: () -> Unit) {
                     )
                 }
 
+                tempReorderedFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
                     progressVal = 1f
-                    tempReorderedFile = tempFile
                     stage = 3
                 }
             } catch (e: Exception) {

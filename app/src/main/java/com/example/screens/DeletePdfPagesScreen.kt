@@ -64,8 +64,6 @@ import com.example.ui.theme.YellowColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 
 @Composable
 fun DeletePdfPagesScreen(onBack: () -> Unit) {
@@ -81,13 +79,14 @@ fun DeletePdfPagesScreen(onBack: () -> Unit) {
     val markedForDeletion = remember { mutableStateListOf<Int>() } // 1-based page numbers
 
     var progressVal by remember { mutableFloatStateOf(0f) }
-    var tempPrunedFile by remember { mutableStateOf<File?>(null) }
+    val tempPrunedFileState = rememberScratchArtifactState()
+    var tempPrunedFile by tempPrunedFileState
 
     fun resetState() {
         thumbnails.forEach { it.recycle() }
         thumbnails.clear()
         markedForDeletion.clear()
-        tempPrunedFile?.delete()
+        tempPrunedFile?.close()
         tempPrunedFile = null
         selectedPdfUri = null
         pdfFileName = ""
@@ -100,14 +99,13 @@ fun DeletePdfPagesScreen(onBack: () -> Unit) {
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            if (uri != null && tempPrunedFile != null) {
+            val scratchArtifact = tempPrunedFile
+            if (uri != null && scratchArtifact != null) {
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            tempPrunedFile!!.inputStream().use { input ->
-                                input.copyTo(out)
-                            }
-                        }
+                        scratchArtifact.copyTo(context, uri)
+                        scratchArtifact.close()
+                        if (tempPrunedFile === scratchArtifact) tempPrunedFile = null
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "Pruned PDF saved successfully!", Toast.LENGTH_SHORT).show()
                         }
@@ -137,8 +135,7 @@ fun DeletePdfPagesScreen(onBack: () -> Unit) {
 
         coroutineScope.launch(Dispatchers.IO) {
             try {
-                val tempFile = File(context.cacheDir, "pruned_document.pdf")
-                FileOutputStream(tempFile).use { fos ->
+                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "pruned_document_", ".pdf") { fos ->
                     PdfUtils.deletePdfPages(
                         context = context,
                         pdfUri = uri,
@@ -147,9 +144,9 @@ fun DeletePdfPagesScreen(onBack: () -> Unit) {
                     )
                 }
 
+                tempPrunedFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
                     progressVal = 1f
-                    tempPrunedFile = tempFile
                     stage = 3
                 }
             } catch (e: Exception) {

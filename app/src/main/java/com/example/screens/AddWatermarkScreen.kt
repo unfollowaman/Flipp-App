@@ -51,8 +51,6 @@ import com.example.ui.theme.WhiteColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 
 @Composable
 fun AddWatermarkScreen(onBack: () -> Unit) {
@@ -77,11 +75,12 @@ fun AddWatermarkScreen(onBack: () -> Unit) {
 
     var progressVal by remember { mutableFloatStateOf(0f) }
     var errorMessage by remember { mutableStateOf("") }
-    var tempResultFile by remember { mutableStateOf<File?>(null) }
+    val tempResultFileState = rememberScratchArtifactState()
+    var tempResultFile by tempResultFileState
 
     DisposableEffect(Unit) {
         onDispose {
-            tempResultFile?.delete()
+            tempResultFile?.close()
             baseImageBitmap?.recycle()
         }
     }
@@ -99,14 +98,13 @@ fun AddWatermarkScreen(onBack: () -> Unit) {
     val fileSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("image/jpeg"),
         onResult = { uri ->
-            if (uri != null && tempResultFile != null) {
+            val scratchArtifact = tempResultFile
+            if (uri != null && scratchArtifact != null) {
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            tempResultFile!!.inputStream().use { input ->
-                                input.copyTo(out)
-                            }
-                        }
+                        scratchArtifact.copyTo(context, uri)
+                        scratchArtifact.close()
+                        if (tempResultFile === scratchArtifact) tempResultFile = null
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "Watermarked file saved successfully!", Toast.LENGTH_SHORT).show()
                         }
@@ -348,10 +346,7 @@ fun AddWatermarkScreen(onBack: () -> Unit) {
 
                         coroutineScope.launch(Dispatchers.IO) {
                             try {
-                                val tempFile = File.createTempFile("watermarked_", ".jpg", context.cacheDir)
-                                tempResultFile = tempFile
-
-                                FileOutputStream(tempFile).use { fos ->
+                                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "watermarked_", ".jpg") { fos ->
                                     ImageUtils.addWatermark(
                                         context = context,
                                         baseImageUri = selectedImageUri!!,
@@ -366,13 +361,14 @@ fun AddWatermarkScreen(onBack: () -> Unit) {
                                         outputStream = fos
                                     )
                                 }
+                                tempResultFileState.publish(artifact)
 
                                 withContext(Dispatchers.Main) {
                                     Toast.makeText(context, "Watermark applied successfully!", Toast.LENGTH_SHORT).show()
                                     stage = 4
                                 }
                             } catch (e: Exception) {
-                                tempResultFile?.delete()
+                                tempResultFile?.close()
                                 tempResultFile = null
                                 withContext(Dispatchers.Main) {
                                     errorMessage = "Watermarking failed: ${e.message ?: "Invalid image"}"
@@ -407,7 +403,7 @@ fun AddWatermarkScreen(onBack: () -> Unit) {
                     onSecondaryClick = {
                         selectedImageUri = null
                         baseImageBitmap = null
-                        tempResultFile?.delete()
+                        tempResultFile?.close()
                         tempResultFile = null
                         stage = 1
                     },

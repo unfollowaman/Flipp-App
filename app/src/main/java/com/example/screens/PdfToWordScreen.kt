@@ -48,8 +48,6 @@ import com.example.ui.theme.YellowColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 
 @Composable
 fun PdfToWordScreen(onBack: () -> Unit) {
@@ -65,12 +63,13 @@ fun PdfToWordScreen(onBack: () -> Unit) {
 
     var conversionMode by rememberSaveable { mutableStateOf("standard") } // "standard", "clean"
     var progressVal by remember { mutableFloatStateOf(0f) }
-    var tempDocxFile by remember { mutableStateOf<File?>(null) }
+    val tempDocxFileState = rememberScratchArtifactState()
+    var tempDocxFile by tempDocxFileState
 
     fun resetState() {
         thumbnails.forEach { it.recycle() }
         thumbnails.clear()
-        tempDocxFile?.delete()
+        tempDocxFile?.close()
         tempDocxFile = null
         selectedPdfUri = null
         pdfFileName = ""
@@ -83,14 +82,13 @@ fun PdfToWordScreen(onBack: () -> Unit) {
     val docxSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
         onResult = { uri ->
-            if (uri != null && tempDocxFile != null) {
+            val scratchArtifact = tempDocxFile
+            if (uri != null && scratchArtifact != null) {
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            tempDocxFile!!.inputStream().use { input ->
-                                input.copyTo(out)
-                            }
-                        }
+                        scratchArtifact.copyTo(context, uri)
+                        scratchArtifact.close()
+                        if (tempDocxFile === scratchArtifact) tempDocxFile = null
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "Word document saved successfully!", Toast.LENGTH_SHORT).show()
                         }
@@ -111,14 +109,13 @@ fun PdfToWordScreen(onBack: () -> Unit) {
 
         coroutineScope.launch(Dispatchers.IO) {
             try {
-                val tempFile = File(context.cacheDir, "converted_document.docx")
-                FileOutputStream(tempFile).use { fos ->
+                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "converted_document_", ".docx") { fos ->
                     PdfUtils.convertPdfToWordDocx(context, uri, fos)
                 }
 
+                tempDocxFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
                     progressVal = 1f
-                    tempDocxFile = tempFile
                     stage = 3
                 }
             } catch (e: Exception) {

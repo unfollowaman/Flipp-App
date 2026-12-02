@@ -49,8 +49,6 @@ import com.example.ui.theme.YellowColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 
 @Composable
 fun PdfToPngScreen(onBack: () -> Unit) {
@@ -72,11 +70,12 @@ fun PdfToPngScreen(onBack: () -> Unit) {
     var errorMessage by remember { mutableStateOf("") }
 
     val pdfThumbnails = remember { mutableStateListOf<Bitmap>() }
-    var tempZipFile by remember { mutableStateOf<File?>(null) }
+    val tempZipFileState = rememberScratchArtifactState()
+    var tempZipFile by tempZipFileState
 
     DisposableEffect(Unit) {
         onDispose {
-            tempZipFile?.delete()
+            tempZipFile?.close()
             pdfThumbnails.forEach { it.recycle() }
             pdfThumbnails.clear()
         }
@@ -85,14 +84,13 @@ fun PdfToPngScreen(onBack: () -> Unit) {
     val fileSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip"),
         onResult = { uri ->
-            if (uri != null && tempZipFile != null) {
+            val scratchArtifact = tempZipFile
+            if (uri != null && scratchArtifact != null) {
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            tempZipFile!!.inputStream().use { input ->
-                                input.copyTo(out)
-                            }
-                        }
+                        scratchArtifact.copyTo(context, uri)
+                        scratchArtifact.close()
+                        if (tempZipFile === scratchArtifact) tempZipFile = null
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "ZIP saved successfully!", Toast.LENGTH_SHORT).show()
                         }
@@ -247,10 +245,7 @@ fun PdfToPngScreen(onBack: () -> Unit) {
                         progressLabel = "Starting conversion..."
                         coroutineScope.launch(Dispatchers.IO) {
                             try {
-                                val tempFile = File.createTempFile("converted_zip_", ".zip", context.cacheDir)
-                                tempZipFile = tempFile
-
-                                FileOutputStream(tempFile).use { fos ->
+                                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "converted_zip_", ".zip") { fos ->
                                     PdfUtils.convertPdfToPngZip(
                                         context = context,
                                         pdfUri = selectedPdfUri!!,
@@ -261,14 +256,13 @@ fun PdfToPngScreen(onBack: () -> Unit) {
                                         progressLabel = "Converting page $current of $total... (${(progressVal * 100).toInt()}%)"
                                     }
                                 }
+                                tempZipFileState.publish(artifact)
 
                                 withContext(Dispatchers.Main) {
                                     Toast.makeText(context, "Processing complete!", Toast.LENGTH_SHORT).show()
                                     stage = 4
                                 }
                             } catch (e: Exception) {
-                                tempZipFile?.delete()
-                                tempZipFile = null
                                 withContext(Dispatchers.Main) {
                                     errorMessage = if (e is SecurityException || e.message?.contains("password", ignoreCase = true) == true) {
                                         "This PDF is password-protected. Please unlock it before converting."
@@ -306,7 +300,7 @@ fun PdfToPngScreen(onBack: () -> Unit) {
                     onSecondaryClick = {
                         selectedPdfUri = null
                         pdfThumbnails.clear()
-                        tempZipFile?.delete()
+                        tempZipFile?.close()
                         tempZipFile = null
                         stage = 1
                     },

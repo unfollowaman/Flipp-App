@@ -40,8 +40,6 @@ import com.example.ui.theme.SkyBlueColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 
 @Composable
 fun SplitPdfScreen(onBack: () -> Unit) {
@@ -61,11 +59,12 @@ fun SplitPdfScreen(onBack: () -> Unit) {
 
     var progressVal by remember { mutableFloatStateOf(0f) }
     var errorMessage by remember { mutableStateOf("") }
-    var tempPdfFile by remember { mutableStateOf<File?>(null) }
+    val tempPdfFileState = rememberScratchArtifactState()
+    var tempPdfFile by tempPdfFileState
 
     DisposableEffect(Unit) {
         onDispose {
-            tempPdfFile?.delete()
+            tempPdfFile?.close()
             previewThumbnail?.recycle()
         }
     }
@@ -73,14 +72,13 @@ fun SplitPdfScreen(onBack: () -> Unit) {
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            if (uri != null && tempPdfFile != null) {
+            val scratchArtifact = tempPdfFile
+            if (uri != null && scratchArtifact != null) {
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            tempPdfFile!!.inputStream().use { input ->
-                                input.copyTo(out)
-                            }
-                        }
+                        scratchArtifact.copyTo(context, uri)
+                        scratchArtifact.close()
+                        if (tempPdfFile === scratchArtifact) tempPdfFile = null
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "Split PDF saved successfully!", Toast.LENGTH_SHORT).show()
                         }
@@ -125,7 +123,7 @@ fun SplitPdfScreen(onBack: () -> Unit) {
                                     stage = 2
                                 }
                             } catch (e: Exception) {
-                                tempPdfFile?.delete()
+                                tempPdfFile?.close()
                                 tempPdfFile = null
                                 withContext(Dispatchers.Main) {
                                     errorMessage = "Failed to load PDF. Is it a valid, non-encrypted file?"
@@ -241,10 +239,7 @@ fun SplitPdfScreen(onBack: () -> Unit) {
 
                         coroutineScope.launch(Dispatchers.IO) {
                             try {
-                                val tempFile = File.createTempFile("split_", ".pdf", context.cacheDir)
-                                tempPdfFile = tempFile
-
-                                FileOutputStream(tempFile).use { fos ->
+                                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "split_", ".pdf") { fos ->
                                     PdfUtils.splitPdf(
                                         context = context,
                                         pdfUri = selectedPdfUri!!,
@@ -253,13 +248,14 @@ fun SplitPdfScreen(onBack: () -> Unit) {
                                         outputStream = fos
                                     )
                                 }
+                                tempPdfFileState.publish(artifact)
 
                                 withContext(Dispatchers.Main) {
                                     Toast.makeText(context, "Split Completed successfully!", Toast.LENGTH_SHORT).show()
                                     stage = 4
                                 }
                             } catch (e: Exception) {
-                                tempPdfFile?.delete()
+                                tempPdfFile?.close()
                                 tempPdfFile = null
                                 withContext(Dispatchers.Main) {
                                     errorMessage = "No valid pages in range."
@@ -298,7 +294,7 @@ fun SplitPdfScreen(onBack: () -> Unit) {
                     onSecondaryClick = {
                         selectedPdfUri = null
                         previewThumbnail = null
-                        tempPdfFile?.delete()
+                        tempPdfFile?.close()
                         tempPdfFile = null
                         stage = 1
                     },

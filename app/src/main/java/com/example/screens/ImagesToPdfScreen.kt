@@ -34,8 +34,6 @@ import com.example.ui.theme.WhiteColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 
 @Composable
 fun ImagesToPdfScreen(onBack: () -> Unit) {
@@ -51,11 +49,12 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
     var progressLabel by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf("") }
 
-    var tempPdfFile by remember { mutableStateOf<File?>(null) }
+    val tempPdfFileState = rememberScratchArtifactState()
+    var tempPdfFile by tempPdfFileState
 
     DisposableEffect(Unit) {
         onDispose {
-            tempPdfFile?.delete()
+            tempPdfFile?.close()
         }
     }
 
@@ -74,14 +73,13 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            if (uri != null && tempPdfFile != null) {
+            val scratchArtifact = tempPdfFile
+            if (uri != null && scratchArtifact != null) {
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            tempPdfFile!!.inputStream().use { input ->
-                                input.copyTo(out)
-                            }
-                        }
+                        scratchArtifact.copyTo(context, uri)
+                        scratchArtifact.close()
+                        if (tempPdfFile === scratchArtifact) tempPdfFile = null
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "PDF saved successfully!", Toast.LENGTH_SHORT).show()
                         }
@@ -188,10 +186,7 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
                         progressLabel = "Packing images..."
                         coroutineScope.launch(Dispatchers.IO) {
                             try {
-                                val tempFile = File.createTempFile("combined_pdf_", ".pdf", context.cacheDir)
-                                tempPdfFile = tempFile
-
-                                FileOutputStream(tempFile).use { fos ->
+                                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "combined_pdf_", ".pdf") { fos ->
                                     PdfUtils.combineImagesToPdf(
                                         context = context,
                                         imageUris = selectedImageUris.toList(),
@@ -203,13 +198,14 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
                                         }
                                     )
                                 }
+                                tempPdfFileState.publish(artifact)
 
                                 withContext(Dispatchers.Main) {
                                     Toast.makeText(context, "Processing complete!", Toast.LENGTH_SHORT).show()
                                     stage = 4
                                 }
                             } catch (e: Exception) {
-                                tempPdfFile?.delete()
+                                tempPdfFile?.close()
                                 tempPdfFile = null
                                 withContext(Dispatchers.Main) {
                                     errorMessage = "Image combination failed: ${e.message ?: "Invalid image file"}"
@@ -243,7 +239,7 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
                     secondaryButtonText = "Convert another file ↺",
                     onSecondaryClick = {
                         selectedImageUris.clear()
-                        tempPdfFile?.delete()
+                        tempPdfFile?.close()
                         tempPdfFile = null
                         stage = 1
                     },

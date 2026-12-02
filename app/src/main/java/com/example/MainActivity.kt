@@ -305,7 +305,7 @@ fun HomeScreen(onScreenNavigate: (String) -> Unit) {
                 Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFE8E8E8)))
                 StepItem("02", "Choose options", "Set resolution, page range, or position. Everything on-device.", SkyBlueColor)
                 Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFE8E8E8)))
-                StepItem("03", "Save instantly", "Download your converted file. Nothing stored or transmitted.", MintColor)
+                StepItem("03", "Save instantly", "Temporary results stay in Flipp's private cache until you save or discard them.", MintColor)
             }
         }
 
@@ -433,7 +433,7 @@ fun PrivacyScreen() {
                 .padding(horizontal = 14.dp, vertical = 6.dp)
         ) {
             Text(
-                text = "🛡️ 100% OFFLINE PRIVACY GUARANTEE",
+                text = "🛡️ ON-DEVICE FILE PROCESSING",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Black,
                 color = BlackColor,
@@ -442,7 +442,7 @@ fun PrivacyScreen() {
         }
 
         Text(
-            text = "Your Files Never\nLeave Your Phone.",
+            text = "Files Are Processed\nOn Your Device.",
             fontSize = 28.sp,
             fontWeight = FontWeight.Black,
             lineHeight = 32.sp,
@@ -451,7 +451,7 @@ fun PrivacyScreen() {
         )
 
         Text(
-            text = "Most file converters send your documents to a cloud server to be processed. Flipp doesn't. Every single tool runs locally on your Android device.",
+            text = "Flipp processes selected files locally and does not upload them. Temporary results stay in Flipp's private cache until you save or discard them. A cloud or third-party document provider may handle files under its own privacy policy.",
             fontSize = 13.sp,
             color = Color(0xFF444444),
             lineHeight = 20.sp
@@ -460,7 +460,7 @@ fun PrivacyScreen() {
         Spacer(modifier = Modifier.height(4.dp))
 
         PrivacyCard("📡", "Zero Network Traffic", "Flipp has no network permissions in its manifest. It cannot communicate with any server even if it wanted to.", CreamColor)
-        PrivacyCard("💾", "No Local File Storage", "Files are opened via Android's Storage Access Framework (SAF). Flipp does not store, copy, or cache your documents after conversion.", WhiteColor)
+        PrivacyCard("💾", "Temporary Private Cache", "Some tools keep a working result in Flipp's private cache while you review it. Flipp attempts to remove it when you save or discard; abandoned scratch files are retried on the next launch.", WhiteColor)
         PrivacyCard("🔒", "Client-Side Encryption", "When you protect a PDF with a password, AES-256 encryption happens locally on your processor. We never see your password.", SkyBlueColor)
         PrivacyCard("🚫", "No Analytics or Telemetry", "No Google Analytics, no Firebase, no crash reporting SDKs. Your app usage is completely private.", PinkColor)
 
@@ -529,23 +529,5 @@ fun PrivacyCard(icon: String, title: String, body: String, bgColor: Color) {
  * Sweeps cache directory on app launch to purge any orphaned scratch files from previous runs.
  */
 fun clearStaleScratchFiles(context: Context) {
-    try {
-        context.cacheDir.listFiles()?.forEach { file ->
-            val name = file.name
-            if (name.startsWith("converted_zip_") ||
-                name.startsWith("combined_pdf_") ||
-                name.startsWith("merged_pdf_") ||
-                name.startsWith("split_") ||
-                name.startsWith("protected_pdf_") ||
-                name.startsWith("numbered_") ||
-                name.startsWith("watermarked_") ||
-                name.startsWith("text_generated_") ||
-                name == "text_generated.pdf"
-            ) {
-                file.delete()
-            }
-        }
-    } catch (e: Exception) {
-        AppLogger.e("MainActivity", "Error cleaning stale scratch files", e)
-    }
+    ScratchFileManager.clearStaleScratchFiles(context.cacheDir)
 }

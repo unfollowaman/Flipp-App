@@ -37,8 +37,6 @@ import com.example.ui.theme.MintColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 
 @Composable
 fun AddPageNumScreen(onBack: () -> Unit) {
@@ -58,11 +56,12 @@ fun AddPageNumScreen(onBack: () -> Unit) {
 
     var progressVal by remember { mutableFloatStateOf(0f) }
     var errorMessage by remember { mutableStateOf("") }
-    var tempPdfFile by remember { mutableStateOf<File?>(null) }
+    val tempPdfFileState = rememberScratchArtifactState()
+    var tempPdfFile by tempPdfFileState
 
     DisposableEffect(Unit) {
         onDispose {
-            tempPdfFile?.delete()
+            tempPdfFile?.close()
             previewThumbnail?.recycle()
         }
     }
@@ -70,14 +69,13 @@ fun AddPageNumScreen(onBack: () -> Unit) {
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            if (uri != null && tempPdfFile != null) {
+            val scratchArtifact = tempPdfFile
+            if (uri != null && scratchArtifact != null) {
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            tempPdfFile!!.inputStream().use { input ->
-                                input.copyTo(out)
-                            }
-                        }
+                        scratchArtifact.copyTo(context, uri)
+                        scratchArtifact.close()
+                        if (tempPdfFile === scratchArtifact) tempPdfFile = null
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "Page numbered PDF saved successfully!", Toast.LENGTH_SHORT).show()
                         }
@@ -194,12 +192,8 @@ fun AddPageNumScreen(onBack: () -> Unit) {
 
                         coroutineScope.launch(Dispatchers.IO) {
                             try {
-                                val tempFile = File.createTempFile("numbered_", ".pdf", context.cacheDir)
-                                tempPdfFile = tempFile
-
                                 val startNum = startNumStr.toIntOrNull() ?: 1
-
-                                FileOutputStream(tempFile).use { fos ->
+                                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "numbered_", ".pdf") { fos ->
                                     PdfUtils.addPageNumbers(
                                         context = context,
                                         pdfUri = selectedPdfUri!!,
@@ -208,13 +202,14 @@ fun AddPageNumScreen(onBack: () -> Unit) {
                                         outputStream = fos
                                     )
                                 }
+                                tempPdfFileState.publish(artifact)
 
                                 withContext(Dispatchers.Main) {
                                     Toast.makeText(context, "Page Stamping complete!", Toast.LENGTH_SHORT).show()
                                     stage = 4
                                 }
                             } catch (e: Exception) {
-                                tempPdfFile?.delete()
+                                tempPdfFile?.close()
                                 tempPdfFile = null
                                 withContext(Dispatchers.Main) {
                                     errorMessage = "Failed to load PDF. Is it a valid, non-encrypted file?"
@@ -250,7 +245,7 @@ fun AddPageNumScreen(onBack: () -> Unit) {
                         selectedPdfUri = null
                         startNumStr = "1"
                         previewThumbnail = null
-                        tempPdfFile?.delete()
+                        tempPdfFile?.close()
                         tempPdfFile = null
                         stage = 1
                     },
