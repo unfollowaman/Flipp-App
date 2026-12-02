@@ -460,7 +460,7 @@ fun PrivacyScreen() {
         Spacer(modifier = Modifier.height(4.dp))
 
         PrivacyCard("📡", "Zero Network Traffic", "Flipp has no network permissions in its manifest. It cannot communicate with any server even if it wanted to.", CreamColor)
-        PrivacyCard("💾", "Temporary Private Cache", "Some tools keep a working result in Flipp's private cache while you review it. Saving or discarding removes it; abandoned scratch files are removed on the next launch.", WhiteColor)
+        PrivacyCard("💾", "Temporary Private Cache", "Some tools keep a working result in Flipp's private cache while you review it. Flipp attempts to remove it when you save or discard; abandoned scratch files are retried on the next launch.", WhiteColor)
         PrivacyCard("🔒", "Client-Side Encryption", "When you protect a PDF with a password, AES-256 encryption happens locally on your processor. We never see your password.", SkyBlueColor)
         PrivacyCard("🚫", "No Analytics or Telemetry", "No Google Analytics, no Firebase, no crash reporting SDKs. Your app usage is completely private.", PinkColor)
 
