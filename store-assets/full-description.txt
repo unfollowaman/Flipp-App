@@ -10,6 +10,6 @@ PDF AND IMAGE TOOLS
 • Convert PDFs to text or Word (.docx), and compress PDFs.
 • Add text or image watermarks to images.
 
-Flipp processes selected files on your Android device and declares no INTERNET permission. Choose inputs and output destinations with Android's document picker. If you select a cloud or third-party file provider, that provider may handle transfers under its own privacy policy. Some tools use temporary files in Flipp's private cache while processing.
+Flipp processes selected files on your Android device and declares no INTERNET permission. Choose inputs and output destinations with Android's document picker. Temporary results stay in Flipp's private cache while you review them, then are removed when you save or discard them. If Flipp is interrupted, the next launch removes abandoned scratch files. If you select a cloud or third-party file provider, that provider may handle transfers under its own privacy policy.
 
 PDF-to-text extracts text already embedded in a document. Scanned pages that contain only images may not have text to extract.

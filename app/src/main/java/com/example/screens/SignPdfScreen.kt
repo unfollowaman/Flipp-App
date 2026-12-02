@@ -66,8 +66,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.*
-import java.io.File
-import java.io.FileOutputStream
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -114,7 +112,8 @@ fun SignPdfScreen(onBack: () -> Unit) {
     var isProcessing by remember { mutableStateOf(false) }
     var progressVal by remember { mutableFloatStateOf(0f) }
     var progressLabel by remember { mutableStateOf("") }
-    var tempSignedFile by remember { mutableStateOf<File?>(null) }
+    val tempSignedFileState = rememberScratchArtifactState()
+    var tempSignedFile by tempSignedFileState
 
     fun inspectUri(uri: Uri) {
         try {
@@ -157,12 +156,13 @@ fun SignPdfScreen(onBack: () -> Unit) {
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            if (uri != null && tempSignedFile != null) {
+            val scratchArtifact = tempSignedFile
+            if (uri != null && scratchArtifact != null) {
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            tempSignedFile!!.inputStream().copyTo(out)
-                        }
+                        scratchArtifact.copyTo(context, uri)
+                        scratchArtifact.close()
+                        if (tempSignedFile === scratchArtifact) tempSignedFile = null
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "Signed PDF saved successfully!", Toast.LENGTH_SHORT).show()
                         }
@@ -581,10 +581,8 @@ fun SignPdfScreen(onBack: () -> Unit) {
                         progressLabel = "Stamping signature onto PDF..."
                         coroutineScope.launch(Dispatchers.IO) {
                             try {
-                                val tempFile = File.createTempFile("signed_", ".pdf", context.cacheDir)
-                                tempSignedFile = tempFile
                                 val sigBmp = createSignatureBitmap()
-                                FileOutputStream(tempFile).use { fos ->
+                                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "signed_", ".pdf") { fos ->
                                     PdfUtils.signPdf(
                                         context = context,
                                         pdfUri = selectedPdfUri!!,
@@ -597,6 +595,7 @@ fun SignPdfScreen(onBack: () -> Unit) {
                                         outputStream = fos
                                     )
                                 }
+                                tempSignedFileState.publish(artifact)
                                 withContext(Dispatchers.Main) {
                                     isProcessing = false
                                     stage = 3

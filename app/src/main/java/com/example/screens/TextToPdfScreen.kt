@@ -44,8 +44,6 @@ import com.example.ui.theme.WhiteColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 
 @Composable
 fun TextToPdfScreen(onBack: () -> Unit) {
@@ -63,25 +61,25 @@ fun TextToPdfScreen(onBack: () -> Unit) {
 
     var progressVal by remember { mutableFloatStateOf(0f) }
     var errorMessage by remember { mutableStateOf("") }
-    var tempPdfFile by remember { mutableStateOf<File?>(null) }
+    val tempPdfFileState = rememberScratchArtifactState()
+    var tempPdfFile by tempPdfFileState
 
     DisposableEffect(Unit) {
         onDispose {
-            tempPdfFile?.delete()
+            tempPdfFile?.close()
         }
     }
 
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            if (uri != null && tempPdfFile != null) {
+            val scratchArtifact = tempPdfFile
+            if (uri != null && scratchArtifact != null) {
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            tempPdfFile!!.inputStream().use { input ->
-                                input.copyTo(out)
-                            }
-                        }
+                        scratchArtifact.copyTo(context, uri)
+                        scratchArtifact.close()
+                        if (tempPdfFile === scratchArtifact) tempPdfFile = null
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "Text to PDF saved successfully!", Toast.LENGTH_SHORT).show()
                         }
@@ -268,10 +266,7 @@ fun TextToPdfScreen(onBack: () -> Unit) {
                                             else -> 36f
                                         }
 
-                                        val file = File.createTempFile("text_gen_", ".pdf", context.cacheDir)
-                                        tempPdfFile = file
-
-                                        FileOutputStream(file).use { fileOut ->
+                                        val artifact = ScratchFileManager.createArtifact(context.cacheDir, "text_gen_", ".pdf") { fileOut ->
                                             PdfUtils.textToPdf(
                                                 context = context,
                                                 text = textInput,
@@ -282,13 +277,14 @@ fun TextToPdfScreen(onBack: () -> Unit) {
                                                 outputStream = fileOut
                                             )
                                         }
+                                        tempPdfFileState.publish(artifact)
 
                                         withContext(Dispatchers.Main) {
                                             progressVal = 1f
                                             stage = 4
                                         }
                                     } catch (e: Exception) {
-                                        tempPdfFile?.delete()
+                                        tempPdfFile?.close()
                                         tempPdfFile = null
                                         withContext(Dispatchers.Main) {
                                             errorMessage = "Error: ${e.message}"
@@ -325,7 +321,7 @@ fun TextToPdfScreen(onBack: () -> Unit) {
                     onPrimaryClick = { pdfSaver.launch("text_generated.pdf") },
                     secondaryButtonText = "Convert another file ↺",
                     onSecondaryClick = {
-                        tempPdfFile?.delete()
+                        tempPdfFile?.close()
                         textInput = ""
                         tempPdfFile = null
                         stage = 1

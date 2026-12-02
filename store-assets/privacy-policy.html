@@ -21,7 +21,7 @@
 <body>
 <main>
   <h1>Flipp Android Privacy Policy</h1>
-  <p class="date">Effective date: November 27, 2026</p>
+  <p class="date">Effective date: November 29, 2026</p>
   <p>This policy describes how the Flipp Android app handles information when you use its PDF and image tools. It applies to the app named Flipp. It does not describe Android, a document provider, or another service that you choose to use with your files.</p>
 
   <h2>Information Flipp processes</h2>
@@ -32,7 +32,7 @@
   <p>Flipp uses Android's Storage Access Framework and system document picker for you to select input files and choose where to save outputs. The app receives access to the files you select for the requested operation. If you select a file from, or save a result through, a cloud or other third-party document provider, that provider may transfer, store, or otherwise process the file under its own privacy policy and settings. Those provider practices are separate from Flipp.</p>
 
   <h2>Temporary files, retention, and deletion</h2>
-  <p>Some tools create temporary output or intermediate files in Flipp's app-private cache while processing. The app deletes temporary files along some workflow reset and cleanup paths, and clears a subset of known scratch-file names at launch. Cleanup is best-effort: if a process is interrupted, cleanup fails, or the app stops unexpectedly, a temporary file may remain in the cache until Android removes cached data or you clear Flipp's app storage. Flipp does not promise that every temporary file is deleted immediately after a result is saved.</p>
+  <p>Some tools need temporary output and intermediate files in Flipp's app-private cache so you can review a result before exporting it. A completed result remains there until you save it successfully through Android's document picker, discard it, or leave the tool screen; the app removes the working files when that operation is closed. If Flipp is interrupted before cleanup completes, the next app launch removes abandoned Flipp scratch operations. Cleanup is best-effort if the operating system denies file deletion, so an item that cannot be removed may remain until a later launch or until you clear Flipp's app storage. Saving creates a separate file at the destination you selected; that exported file is controlled by you and the destination provider, and is not removed when Flipp cleans its cache.</p>
   <p>Android backup is disabled for Flipp, and the app's backup and device-transfer rules exclude app data. Files that you save through a document provider are subject to the retention and deletion controls of the destination you chose.</p>
 
   <h2>Clipboard</h2>

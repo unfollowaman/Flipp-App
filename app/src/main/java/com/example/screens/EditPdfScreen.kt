@@ -86,8 +86,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 import kotlin.math.roundToInt
 
 @Composable
@@ -126,7 +124,8 @@ fun EditPdfScreen(onBack: () -> Unit) {
     var textNoteColor by remember { mutableStateOf(RedColor) }
 
     var progressVal by remember { mutableFloatStateOf(0f) }
-    var tempEditedFile by remember { mutableStateOf<File?>(null) }
+    val tempEditedFileState = rememberScratchArtifactState()
+    var tempEditedFile by tempEditedFileState
 
     fun updateCurrentPageAnnotations(transform: (PageAnnotationSet) -> PageAnnotationSet) {
         val updated = transform(annotationsByPage[currentPageIndex] ?: PageAnnotationSet())
@@ -158,7 +157,7 @@ fun EditPdfScreen(onBack: () -> Unit) {
         oldBitmap?.recycle()
         annotationsByPage.clear()
         clearActiveStroke()
-        tempEditedFile?.delete()
+        tempEditedFile?.close()
         tempEditedFile = null
         selectedPdfUri = null
         pdfFileName = ""
@@ -192,14 +191,13 @@ fun EditPdfScreen(onBack: () -> Unit) {
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            if (uri != null && tempEditedFile != null) {
+            val scratchArtifact = tempEditedFile
+            if (uri != null && scratchArtifact != null) {
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            tempEditedFile!!.inputStream().use { input ->
-                                input.copyTo(out)
-                            }
-                        }
+                        scratchArtifact.copyTo(context, uri)
+                        scratchArtifact.close()
+                        if (tempEditedFile === scratchArtifact) tempEditedFile = null
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "Edited PDF saved successfully!", Toast.LENGTH_SHORT).show()
                         }
@@ -221,8 +219,7 @@ fun EditPdfScreen(onBack: () -> Unit) {
 
         coroutineScope.launch(Dispatchers.IO) {
             try {
-                val tempFile = File(context.cacheDir, "edited_document.pdf")
-                FileOutputStream(tempFile).use { fos ->
+                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "edited_document_", ".pdf") { fos ->
                     PdfUtils.stampAnnotationsOnPdfPages(
                         context = context,
                         pdfUri = uri,
@@ -231,9 +228,9 @@ fun EditPdfScreen(onBack: () -> Unit) {
                     )
                 }
 
+                tempEditedFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
                     progressVal = 1f
-                    tempEditedFile = tempFile
                     stage = 3
                 }
             } catch (e: Exception) {
