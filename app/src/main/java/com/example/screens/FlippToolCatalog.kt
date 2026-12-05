@@ -206,6 +206,17 @@ object FlippToolCatalog {
         category = ToolCategory.EDIT
     )
 
+    val pdfScanner = FlippToolEntry(
+        screenKey = "pdf_scanner",
+        title = "PDF Scanner",
+        shortTitle = "PDF Scanner",
+        description = "Scan paper pages with auto edge detection, crop, enhance, annotate, and export A4 PDFs.",
+        badge = "SCAN → PDF",
+        candyColor = CandyYellow,
+        icon = CandyIcons.DocumentScanner,
+        category = ToolCategory.CONVERT
+    )
+
     val textToPdf = FlippToolEntry(
         screenKey = "text_pdf",
         title = "Text to PDF",
@@ -237,8 +248,8 @@ object FlippToolCatalog {
         signPdf
     )
 
-    /** Complete 16-Tool Directory (Tools Tab + Search) */
-    val allTools: List<FlippToolEntry> = quickAccessTools + homePreviewTools + listOf(
+    /** Complete 17-Tool Directory (Tools Tab + Search) */
+    val allTools: List<FlippToolEntry> = listOf(pdfScanner) + quickAccessTools + homePreviewTools + listOf(
         imagesToPdf,
         unlockPdf,
         addPageNumbers,

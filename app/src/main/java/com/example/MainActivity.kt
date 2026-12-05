@@ -42,6 +42,7 @@ import com.example.screens.FlippTopShellHeader
 import com.example.screens.RootTab
 import com.example.screens.SessionInspectedFile
 import com.example.screens.SettingsScreen
+import com.example.scanner.ui.PdfScannerScreen
 import com.example.screens.ToolsDirectoryScreen
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.FlippSpacing
@@ -77,45 +78,22 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         clearStaleScratchFiles(this)
+        // Flipp is light-only Candy Brutalism: enforce dark icons on light system bars regardless of OS theme.
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.auto(
-                lightScrim = AndroidColor.TRANSPARENT,
+            statusBarStyle = SystemBarStyle.light(
+                scrim = AndroidColor.TRANSPARENT,
                 darkScrim = AndroidColor.TRANSPARENT
             ),
-            navigationBarStyle = SystemBarStyle.auto(
-                lightScrim = AndroidColor.TRANSPARENT,
+            navigationBarStyle = SystemBarStyle.light(
+                scrim = AndroidColor.TRANSPARENT,
                 darkScrim = AndroidColor.TRANSPARENT
             )
         )
         setContent {
-            var themeMode by rememberSaveable { mutableStateOf(AppThemeMode.SYSTEM) }
-            val systemDark = isSystemInDarkTheme()
-            val isDark = when (themeMode) {
-                AppThemeMode.SYSTEM -> systemDark
-                AppThemeMode.LIGHT -> false
-                AppThemeMode.DARK -> true
-            }
-
-            DisposableEffect(isDark) {
-                enableEdgeToEdge(
-                    statusBarStyle = if (isDark) {
-                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-                    },
-                    navigationBarStyle = if (isDark) {
-                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-                    }
-                )
-                onDispose {}
-            }
-
-            MyApplicationTheme(darkTheme = isDark) {
+            MyApplicationTheme(darkTheme = false) {
                 MainApp(
-                    themeMode = themeMode,
-                    onThemeModeChange = { themeMode = it }
+                    themeMode = AppThemeMode.LIGHT,
+                    onThemeModeChange = {}
                 )
             }
         }
@@ -178,8 +156,9 @@ fun MainApp(
                 "compress_pdf" -> CompressPdfScreen(onBack = onBackFromTool)
                 "delete_pdf" -> DeletePdfPagesScreen(onBack = onBackFromTool)
                 "rearrange_pdf" -> RearrangePdfScreen(onBack = onBackFromTool)
-                // Phase 5: Interactive Editor
+                // Phase 5: Interactive Editor & Offline Document Scanner
                 "edit_pdf" -> EditPdfScreen(onBack = onBackFromTool)
+                "pdf_scanner" -> PdfScannerScreen(onBack = onBackFromTool)
                 else -> activeToolScreen = null
             }
         }

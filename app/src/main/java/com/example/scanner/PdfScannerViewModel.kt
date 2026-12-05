@@ -1,0 +1,963 @@
+package com.example.scanner
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.AppLogger
+import com.example.FileUtils
+import com.example.PagePoint
+import com.example.PdfStroke
+import com.example.ScratchFileManager
+import com.example.ScratchOperation
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+
+data class PreparedExportResult(
+    val format: ScannerExportFormat,
+    val displayFileName: String,
+    val primaryFile: File,
+    val primaryMimeType: String,
+    val individualImages: List<ExportedImagePage> = emptyList(),
+    val pageCount: Int
+)
+
+data class PdfScannerUiState(
+    val step: ScannerStep = ScannerStep.CAMERA,
+    val pages: List<ScannedPage> = emptyList(),
+    val activePageId: String? = null,
+    val replacingPageId: String? = null,
+    val flashMode: ScannerFlashMode = ScannerFlashMode.OFF,
+    val autoCaptureEnabled: Boolean = true,
+    val liveDetectedQuad: DocumentQuad? = null,
+    val autoCaptureProgress: Float = 0f,
+    val documentName: String = ScannerPdfEngine.defaultBaseName(1),
+    val exportFormat: ScannerExportFormat = ScannerExportFormat.PDF,
+    val isBusy: Boolean = false,
+    val busyMessage: String = "",
+    val progressFraction: Float? = null,
+    val errorMessage: String? = null,
+    val statusMessage: String? = null,
+    val preparedExport: PreparedExportResult? = null,
+    val activeAnnotationTool: AnnotationTool = AnnotationTool.PEN,
+    val activePenColor: Int = ScannerPenPalette.INK_BLACK,
+    val activePenWidthRatio: Float = 0.012f,
+    val showDiscardDialog: Boolean = false,
+    val pendingDeletePageId: String? = null,
+    val editOriginalBitmap: Bitmap? = null,
+    val editPreviewBitmap: Bitmap? = null,
+    val thumbnails: Map<String, Bitmap> = emptyMap()
+) {
+    val activePage: ScannedPage?
+        get() = pages.firstOrNull { it.id == activePageId } ?: pages.lastOrNull()
+
+    val hasUnsavedPages: Boolean
+        get() = pages.isNotEmpty()
+}
+
+/**
+ * MVVM ViewModel coordinating Flipp's offline PDF Scanner workflow:
+ * Camera Capture -> Stage A Page Edit -> Stage B Multi-Page Review -> Annotate -> Export & Share.
+ * Survives configuration changes and owns all session scratch files for automatic privacy cleanup.
+ */
+class PdfScannerViewModel(
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(PdfScannerUiState())
+    val uiState: StateFlow<PdfScannerUiState> = _uiState.asStateFlow()
+
+    private var sessionOperation: ScratchOperation? = null
+    private var previewRenderJob: Job? = null
+    private var exportJob: Job? = null
+    private var lastRetryAction: (() -> Unit)? = null
+    private var sequenceCounter: Int = 1
+
+    private val lock = Any()
+
+    fun ensureSessionOperation(cacheDir: File): ScratchOperation = synchronized(lock) {
+        sessionOperation ?: ScratchFileManager.beginOperation(cacheDir).also {
+            sessionOperation = it
+        }
+    }
+
+    /**
+     * Allocates a private temporary file inside the active scanner session for CameraX capture output.
+     */
+    fun createCameraCaptureFile(cacheDir: File): File {
+        val op = ensureSessionOperation(cacheDir)
+        return op.createTempFile("scan_cap_", ".jpg")
+    }
+
+    fun toggleFlashMode() {
+        _uiState.update { it.copy(flashMode = it.flashMode.next()) }
+    }
+
+    fun setAutoCaptureEnabled(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                autoCaptureEnabled = enabled,
+                autoCaptureProgress = if (enabled) it.autoCaptureProgress else 0f
+            )
+        }
+    }
+
+    fun updateLiveDetection(quad: DocumentQuad?, stabilityProgress: Float) {
+        _uiState.update { state ->
+            if (state.step != ScannerStep.CAMERA) return@update state
+            state.copy(
+                liveDetectedQuad = quad,
+                autoCaptureProgress = if (state.autoCaptureEnabled) stabilityProgress else 0f
+            )
+        }
+    }
+
+    fun navigateToStep(step: ScannerStep, pageId: String? = null) {
+        val current = _uiState.value
+        val resolvedPageId = pageId ?: current.activePageId ?: current.pages.firstOrNull()?.id
+        _uiState.update {
+            it.copy(
+                step = step,
+                activePageId = resolvedPageId,
+                errorMessage = null,
+                statusMessage = null,
+                preparedExport = if (step == ScannerStep.EXPORT) it.preparedExport else null
+            )
+        }
+        if (step == ScannerStep.PAGE_EDIT || step == ScannerStep.PAGE_ANNOTATE) {
+            val target = _uiState.value.pages.firstOrNull { it.id == resolvedPageId }
+            if (target != null) {
+                refreshActivePageBitmaps(target, reloadOriginal = (step == ScannerStep.PAGE_EDIT))
+            }
+        }
+    }
+
+    /**
+     * Ingests a newly captured photo file from CameraX, runs automatic document boundary detection
+     * off the main thread, and opens Stage A (Page Edit) so the user can verify/adjust boundaries.
+     */
+    fun onCameraPhotoCaptured(photoFile: File, initialQuadHint: DocumentQuad? = null) {
+        val retry = { onCameraPhotoCaptured(photoFile, initialQuadHint) }
+        lastRetryAction = retry
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    busyMessage = "Detecting document edges...",
+                    errorMessage = null,
+                    autoCaptureProgress = 0f
+                )
+            }
+            try {
+                val detected = withContext(computeDispatcher) {
+                    val sample = DocumentImageProcessor.decodeBoundedImageFile(photoFile, 480)
+                    try {
+                        val found = if (sample != null) {
+                            DocumentEdgeDetector.detectDocumentQuad(sample)
+                        } else {
+                            null
+                        }
+                        found ?: initialQuadHint ?: DocumentQuad.DEFAULT_INSET
+                    } finally {
+                        sample?.recycle()
+                    }
+                }
+                val replacingId = _uiState.value.replacingPageId
+                val pageNumber = _uiState.value.pages.size + 1
+                val newPage = ScannedPage(
+                    source = ScannedPageSource.ImageFile(photoFile),
+                    detectedQuad = detected,
+                    cropQuad = detected,
+                    sourceLabel = "Scan $pageNumber"
+                )
+                insertOrReplacePage(newPage, replacingId, openEdit = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.e(TAG, "Failed to process captured photo", e)
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        busyMessage = "",
+                        errorMessage = e.message ?: "Unable to process captured photo."
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Imports one or more user-selected PDFs or images via SAF / Photo Picker, copying them into the
+     * private session scratch directory so original user files are never modified.
+     */
+    fun importDocuments(context: Context, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val appContext = context.applicationContext
+        val retry = { importDocuments(appContext, uris) }
+        lastRetryAction = retry
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    busyMessage = "Importing ${uris.size} ${if (uris.size == 1) "file" else "files"}...",
+                    progressFraction = 0f,
+                    errorMessage = null
+                )
+            }
+            try {
+                val op = ensureSessionOperation(appContext.cacheDir)
+                val importedPages = mutableListOf<ScannedPage>()
+                val warnings = mutableListOf<String>()
+
+                withContext(ioDispatcher) {
+                    uris.forEachIndexed { idx, uri ->
+                        val displayName = FileUtils.getFileName(appContext, uri)
+                        val mime = appContext.contentResolver.getType(uri).orEmpty().lowercase()
+                        val isPdf = mime == "application/pdf" || displayName.endsWith(".pdf", ignoreCase = true)
+
+                        try {
+                            if (isPdf) {
+                                val copiedPdf = ScannerPdfEngine.copyUriToScratchFile(
+                                    context = appContext,
+                                    uri = uri,
+                                    operation = op,
+                                    prefix = "imp_pdf_",
+                                    suffix = ".pdf"
+                                )
+                                val count = ScannerPdfEngine.validateAndCountPdfPages(copiedPdf)
+                                for (p in 0 until count) {
+                                    importedPages.add(
+                                        ScannedPage(
+                                            source = ScannedPageSource.ImportedPdfPage(
+                                                pdfFile = copiedPdf,
+                                                pageIndex = p,
+                                                sourceName = displayName
+                                            ),
+                                            detectedQuad = DocumentQuad.FULL_FRAME,
+                                            cropQuad = DocumentQuad.FULL_FRAME,
+                                            sourceLabel = "$displayName (p.${p + 1})"
+                                        )
+                                    )
+                                }
+                            } else {
+                                val ext = when {
+                                    mime.contains("png") || displayName.endsWith(".png", true) -> ".png"
+                                    mime.contains("webp") || displayName.endsWith(".webp", true) -> ".webp"
+                                    else -> ".jpg"
+                                }
+                                val copiedImg = ScannerPdfEngine.copyUriToScratchFile(
+                                    context = appContext,
+                                    uri = uri,
+                                    operation = op,
+                                    prefix = "imp_img_",
+                                    suffix = ext
+                                )
+                                val testBitmap = DocumentImageProcessor.decodeBoundedImageFile(copiedImg, 480)
+                                    ?: throw IllegalArgumentException("'$displayName' could not be decoded as an image.")
+                                val detected = try {
+                                    DocumentEdgeDetector.detectDocumentQuad(testBitmap) ?: DocumentQuad.FULL_FRAME
+                                } finally {
+                                    testBitmap.recycle()
+                                }
+                                importedPages.add(
+                                    ScannedPage(
+                                        source = ScannedPageSource.ImageFile(copiedImg),
+                                        detectedQuad = detected,
+                                        cropQuad = DocumentQuad.FULL_FRAME,
+                                        sourceLabel = displayName
+                                    )
+                                )
+                            }
+                        } catch (itemError: Exception) {
+                            AppLogger.w(TAG, "Skipped unreadable imported file", itemError)
+                            warnings.add(itemError.message ?: "Could not import '$displayName'.")
+                        }
+
+                        _uiState.update {
+                            it.copy(progressFraction = (idx + 1).toFloat() / uris.size.toFloat())
+                        }
+                    }
+                }
+
+                if (importedPages.isEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyMessage = "",
+                            progressFraction = null,
+                            errorMessage = warnings.firstOrNull()
+                                ?: "None of the selected files could be imported."
+                        )
+                    }
+                    return@launch
+                }
+
+                val replacingId = _uiState.value.replacingPageId
+                if (replacingId != null) {
+                    val replacement = importedPages.first()
+                    val extras = importedPages.drop(1)
+                    _uiState.update { state ->
+                        val idx = state.pages.indexOfFirst { it.id == replacingId }
+                        val updatedList = if (idx >= 0) {
+                            state.pages.toMutableList().apply {
+                                set(idx, replacement)
+                                if (extras.isNotEmpty()) addAll(idx + 1, extras)
+                            }
+                        } else {
+                            state.pages + importedPages
+                        }
+                        state.copy(
+                            pages = updatedList,
+                            activePageId = replacement.id,
+                            replacingPageId = null,
+                            step = if (importedPages.size == 1 && replacement.source is ScannedPageSource.ImageFile) {
+                                ScannerStep.PAGE_EDIT
+                            } else {
+                                ScannerStep.DOCUMENT_REVIEW
+                            },
+                            isBusy = false,
+                            busyMessage = "",
+                            progressFraction = null,
+                            statusMessage = "Replaced page with ${importedPages.size} imported ${if (importedPages.size == 1) "page" else "pages"}.",
+                            errorMessage = warnings.firstOrNull()
+                        )
+                    }
+                    importedPages.forEach { generateThumbnailAsync(it) }
+                    if (_uiState.value.step == ScannerStep.PAGE_EDIT) {
+                        refreshActivePageBitmaps(replacement, reloadOriginal = true)
+                    }
+                } else {
+                    val openSingleEdit = importedPages.size == 1 &&
+                        importedPages.first().source is ScannedPageSource.ImageFile
+                    _uiState.update { state ->
+                        val updatedPages = state.pages + importedPages
+                        state.copy(
+                            pages = updatedPages,
+                            activePageId = importedPages.first().id,
+                            step = if (openSingleEdit) ScannerStep.PAGE_EDIT else ScannerStep.DOCUMENT_REVIEW,
+                            isBusy = false,
+                            busyMessage = "",
+                            progressFraction = null,
+                            statusMessage = "Imported ${importedPages.size} ${if (importedPages.size == 1) "page" else "pages"}.",
+                            errorMessage = warnings.firstOrNull()
+                        )
+                    }
+                    importedPages.forEach { generateThumbnailAsync(it) }
+                    if (openSingleEdit) {
+                        refreshActivePageBitmaps(importedPages.first(), reloadOriginal = true)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.e(TAG, "Import failed", e)
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        busyMessage = "",
+                        progressFraction = null,
+                        errorMessage = e.message ?: "Import failed. Please try again."
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Direct page insertion helper used internally and by tests.
+     */
+    internal fun insertOrReplacePage(
+        page: ScannedPage,
+        replacingId: String?,
+        openEdit: Boolean
+    ) {
+        _uiState.update { state ->
+            val updated = if (replacingId != null) {
+                val idx = state.pages.indexOfFirst { it.id == replacingId }
+                if (idx >= 0) {
+                    state.pages.toMutableList().apply { set(idx, page) }
+                } else {
+                    state.pages + page
+                }
+            } else {
+                state.pages + page
+            }
+            state.copy(
+                pages = updated,
+                activePageId = page.id,
+                replacingPageId = null,
+                step = if (openEdit) ScannerStep.PAGE_EDIT else ScannerStep.DOCUMENT_REVIEW,
+                isBusy = false,
+                busyMessage = "",
+                progressFraction = null,
+                preparedExport = null
+            )
+        }
+        generateThumbnailAsync(page)
+        if (openEdit) {
+            refreshActivePageBitmaps(page, reloadOriginal = true)
+        }
+    }
+
+    // --- Stage A: Individual Page Editing ---
+
+    fun updateActivePageCropQuad(quad: DocumentQuad) {
+        updateActivePage { it.copy(cropQuad = quad.clamped()) }
+    }
+
+    fun updateActivePageCorner(cornerIndex: Int, normalizedPoint: NormalizedPoint) {
+        val current = _uiState.value.activePage ?: return
+        val updatedQuad = current.cropQuad.withCornerUpdated(cornerIndex, normalizedPoint)
+        if (updatedQuad != current.cropQuad) {
+            updateActivePage { it.copy(cropQuad = updatedQuad) }
+        }
+    }
+
+    fun applyAutoDetectedQuad() {
+        val current = _uiState.value.activePage ?: return
+        updateActivePage { it.copy(cropQuad = it.detectedQuad) }
+    }
+
+    fun applyFullFrameQuad() {
+        updateActivePage { it.copy(cropQuad = DocumentQuad.FULL_FRAME) }
+    }
+
+    fun rotateActivePageClockwise() {
+        updateActivePage { it.rotatedClockwise() }
+    }
+
+    fun updateActivePagePreset(preset: EnhancementPreset) {
+        updateActivePage { page ->
+            page.copy(adjustments = page.adjustments.copy(preset = preset))
+        }
+    }
+
+    fun updateActivePageAdjustments(transform: (ImageAdjustments) -> ImageAdjustments) {
+        updateActivePage { page ->
+            page.copy(adjustments = transform(page.adjustments).normalized())
+        }
+    }
+
+    fun revertActivePageToOriginal() {
+        updateActivePage { it.revertedToOriginal() }
+    }
+
+    fun finishPageEditAndOpenReview() {
+        val active = _uiState.value.activePage
+        if (active != null) {
+            generateThumbnailAsync(active)
+        }
+        _uiState.update {
+            it.copy(
+                step = ScannerStep.DOCUMENT_REVIEW,
+                preparedExport = null
+            )
+        }
+    }
+
+    private fun updateActivePage(transform: (ScannedPage) -> ScannedPage) {
+        val targetId = _uiState.value.activePageId ?: _uiState.value.pages.lastOrNull()?.id ?: return
+        var updatedPage: ScannedPage? = null
+        _uiState.update { state ->
+            val newPages = state.pages.map { page ->
+                if (page.id == targetId) {
+                    transform(page).also { updatedPage = it }
+                } else {
+                    page
+                }
+            }
+            state.copy(pages = newPages, preparedExport = null)
+        }
+        updatedPage?.let { page ->
+            refreshActivePageBitmaps(page, reloadOriginal = false)
+            generateThumbnailAsync(page)
+        }
+    }
+
+    // --- Stage B: Multi-Page Document Management ---
+
+    fun movePage(fromIndex: Int, toIndex: Int) {
+        _uiState.update { state ->
+            if (fromIndex !in state.pages.indices || toIndex !in state.pages.indices || fromIndex == toIndex) {
+                return@update state
+            }
+            val list = state.pages.toMutableList()
+            val item = list.removeAt(fromIndex)
+            list.add(toIndex, item)
+            state.copy(pages = list, preparedExport = null)
+        }
+    }
+
+    fun rotatePage(pageId: String) {
+        var updated: ScannedPage? = null
+        _uiState.update { state ->
+            val list = state.pages.map { page ->
+                if (page.id == pageId) {
+                    page.rotatedClockwise().also { updated = it }
+                } else {
+                    page
+                }
+            }
+            state.copy(pages = list, preparedExport = null)
+        }
+        updated?.let { generateThumbnailAsync(it) }
+    }
+
+    fun duplicatePage(pageId: String) {
+        var duplicated: ScannedPage? = null
+        _uiState.update { state ->
+            val idx = state.pages.indexOfFirst { it.id == pageId }
+            if (idx < 0) return@update state
+            val original = state.pages[idx]
+            val copyPage = original.copy(
+                id = java.util.UUID.randomUUID().toString(),
+                sourceLabel = "${original.sourceLabel} (Copy)"
+            )
+            duplicated = copyPage
+            val list = state.pages.toMutableList().apply { add(idx + 1, copyPage) }
+            state.copy(
+                pages = list,
+                activePageId = copyPage.id,
+                preparedExport = null,
+                statusMessage = "Page duplicated."
+            )
+        }
+        duplicated?.let { generateThumbnailAsync(it) }
+    }
+
+    fun requestDeletePage(pageId: String) {
+        _uiState.update { it.copy(pendingDeletePageId = pageId) }
+    }
+
+    fun dismissDeletePageDialog() {
+        _uiState.update { it.copy(pendingDeletePageId = null) }
+    }
+
+    fun confirmDeletePage() {
+        val pageId = _uiState.value.pendingDeletePageId ?: return
+        deletePage(pageId)
+    }
+
+    fun deletePage(pageId: String) {
+        _uiState.update { state ->
+            val updated = state.pages.filterNot { it.id == pageId }
+            val evicted = state.thumbnails[pageId]
+            evicted?.recycle()
+            val nextThumbnails = state.thumbnails - pageId
+            val nextActive = when {
+                updated.isEmpty() -> null
+                state.activePageId == pageId -> updated.first().id
+                else -> state.activePageId
+            }
+            state.copy(
+                pages = updated,
+                activePageId = nextActive,
+                pendingDeletePageId = null,
+                thumbnails = nextThumbnails,
+                preparedExport = null,
+                step = if (updated.isEmpty() && state.step != ScannerStep.CAMERA) {
+                    ScannerStep.DOCUMENT_REVIEW
+                } else {
+                    state.step
+                }
+            )
+        }
+    }
+
+    fun startReplacePageWithCamera(pageId: String) {
+        _uiState.update {
+            it.copy(
+                replacingPageId = pageId,
+                step = ScannerStep.CAMERA,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun setPendingReplacePageForImport(pageId: String?) {
+        _uiState.update { it.copy(replacingPageId = pageId) }
+    }
+
+    fun openPageEditor(pageId: String) {
+        navigateToStep(ScannerStep.PAGE_EDIT, pageId)
+    }
+
+    fun openPageAnnotator(pageId: String) {
+        navigateToStep(ScannerStep.PAGE_ANNOTATE, pageId)
+    }
+
+    // --- Stage C: Freehand PDF / Page Annotation ---
+
+    fun setAnnotationTool(tool: AnnotationTool) {
+        _uiState.update { it.copy(activeAnnotationTool = tool) }
+    }
+
+    fun setAnnotationColor(colorArgb: Int) {
+        _uiState.update {
+            it.copy(
+                activeAnnotationTool = AnnotationTool.PEN,
+                activePenColor = colorArgb
+            )
+        }
+    }
+
+    fun setAnnotationWidthRatio(widthRatio: Float) {
+        _uiState.update { it.copy(activePenWidthRatio = widthRatio.coerceIn(0.004f, 0.05f)) }
+    }
+
+    fun addAnnotationStroke(stroke: PdfStroke) {
+        updateActivePageAnnotations { it.addStroke(stroke) }
+    }
+
+    fun eraseAnnotationAt(point: PagePoint) {
+        updateActivePageAnnotations { it.eraseNear(point) }
+    }
+
+    fun undoAnnotation() {
+        updateActivePageAnnotations { it.undo() }
+    }
+
+    fun redoAnnotation() {
+        updateActivePageAnnotations { it.redo() }
+    }
+
+    fun clearActivePageAnnotations() {
+        updateActivePageAnnotations { it.clearAll() }
+    }
+
+    private fun updateActivePageAnnotations(transform: (ScannerPageAnnotations) -> ScannerPageAnnotations) {
+        val targetId = _uiState.value.activePageId ?: return
+        _uiState.update { state ->
+            val updatedPages = state.pages.map { page ->
+                if (page.id == targetId) {
+                    page.copy(annotations = transform(page.annotations))
+                } else {
+                    page
+                }
+            }
+            state.copy(pages = updatedPages, preparedExport = null)
+        }
+    }
+
+    // --- Stage D: Export & Native Sharing ---
+
+    fun updateDocumentName(name: String) {
+        _uiState.update { it.copy(documentName = name, preparedExport = null) }
+    }
+
+    fun setExportFormat(format: ScannerExportFormat) {
+        _uiState.update { it.copy(exportFormat = format, preparedExport = null) }
+    }
+
+    fun prepareExport(cacheDir: File, onReady: ((PreparedExportResult) -> Unit)? = null) {
+        val snapshot = _uiState.value
+        if (snapshot.pages.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "Add at least one scanned or imported page first.") }
+            return
+        }
+        val retry = { prepareExport(cacheDir, onReady) }
+        lastRetryAction = retry
+        exportJob?.cancel()
+        exportJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    busyMessage = "Preparing ${snapshot.exportFormat.label}...",
+                    progressFraction = 0f,
+                    errorMessage = null
+                )
+            }
+            try {
+                val op = ensureSessionOperation(cacheDir)
+                val result = withContext(ioDispatcher) {
+                    when (snapshot.exportFormat) {
+                        ScannerExportFormat.PDF -> {
+                            val displayName = ScannerPdfEngine.buildExportFileName(snapshot.documentName, "pdf")
+                            val outFile = op.createTempFile("scan_export_", ".pdf")
+                            op.openOutputStream(outFile).use { out ->
+                                ScannerPdfEngine.exportToA4Pdf(
+                                    pages = snapshot.pages,
+                                    outputStream = out,
+                                    onProgress = { done, total ->
+                                        _uiState.update { s ->
+                                            s.copy(progressFraction = done.toFloat() / total.coerceAtLeast(1).toFloat())
+                                        }
+                                    }
+                                )
+                            }
+                            PreparedExportResult(
+                                format = ScannerExportFormat.PDF,
+                                displayFileName = displayName,
+                                primaryFile = outFile,
+                                primaryMimeType = "application/pdf",
+                                pageCount = snapshot.pages.size
+                            )
+                        }
+                        ScannerExportFormat.JPG, ScannerExportFormat.PNG -> {
+                            val exportedImages = ScannerPdfEngine.exportPagesToImageFiles(
+                                pages = snapshot.pages,
+                                baseName = snapshot.documentName,
+                                format = snapshot.exportFormat,
+                                operation = op,
+                                onProgress = { done, total ->
+                                    _uiState.update { s ->
+                                        s.copy(progressFraction = done.toFloat() / total.coerceAtLeast(1).toFloat())
+                                    }
+                                }
+                            )
+                            if (exportedImages.size == 1) {
+                                val single = exportedImages.first()
+                                PreparedExportResult(
+                                    format = snapshot.exportFormat,
+                                    displayFileName = single.fileName,
+                                    primaryFile = single.file,
+                                    primaryMimeType = single.mimeType,
+                                    individualImages = exportedImages,
+                                    pageCount = 1
+                                )
+                            } else {
+                                val zipName = ScannerPdfEngine.buildExportFileName(snapshot.documentName, "zip")
+                                val zipFile = op.createTempFile("scan_images_", ".zip")
+                                op.openOutputStream(zipFile).use { out ->
+                                    ScannerPdfEngine.packageImagesToZip(exportedImages, out)
+                                }
+                                PreparedExportResult(
+                                    format = snapshot.exportFormat,
+                                    displayFileName = zipName,
+                                    primaryFile = zipFile,
+                                    primaryMimeType = "application/zip",
+                                    individualImages = exportedImages,
+                                    pageCount = exportedImages.size
+                                )
+                            }
+                        }
+                    }
+                }
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        busyMessage = "",
+                        progressFraction = null,
+                        preparedExport = result,
+                        statusMessage = "Ready: ${result.displayFileName}"
+                    )
+                }
+                onReady?.invoke(result)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: OutOfMemoryError) {
+                AppLogger.e(TAG, "Low memory during scanner export", e)
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        busyMessage = "",
+                        progressFraction = null,
+                        errorMessage = "Device memory is low. Try exporting fewer pages or JPG format."
+                    )
+                }
+            } catch (e: Exception) {
+                AppLogger.e(TAG, "Scanner export failed", e)
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        busyMessage = "",
+                        progressFraction = null,
+                        errorMessage = e.message ?: "Export failed. Check available storage and retry."
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Exports a single scanned page as an image file for immediate native Share Sheet sharing.
+     */
+    fun exportSinglePageToFile(
+        cacheDir: File,
+        pageId: String,
+        format: ScannerExportFormat = ScannerExportFormat.JPG,
+        onReady: (File, String) -> Unit
+    ) {
+        val page = _uiState.value.pages.firstOrNull { it.id == pageId } ?: return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(isBusy = true, busyMessage = "Preparing page image...", errorMessage = null)
+            }
+            try {
+                val op = ensureSessionOperation(cacheDir)
+                val outFile = withContext(ioDispatcher) {
+                    val file = op.createTempFile("scan_single_", ".${format.extension}")
+                    op.openOutputStream(file).use { out ->
+                        ScannerPdfEngine.exportSinglePageImage(page, format, out)
+                    }
+                    file
+                }
+                _uiState.update { it.copy(isBusy = false, busyMessage = "") }
+                onReady(outFile, format.mimeType)
+            } catch (e: Exception) {
+                AppLogger.e(TAG, "Single-page export failed", e)
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        busyMessage = "",
+                        errorMessage = e.message ?: "Could not prepare page image."
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Copies a prepared local export artifact to the SAF Uri chosen by the user.
+     */
+    fun saveExportToUri(context: Context, destinationUri: Uri, fileToCopy: File) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Saving to device...", errorMessage = null) }
+            try {
+                withContext(ioDispatcher) {
+                    val out = appContext.contentResolver.openOutputStream(destinationUri)
+                        ?: throw IOException("Unable to open the selected save location.")
+                    out.use { dst ->
+                        fileToCopy.inputStream().use { src ->
+                            src.copyTo(dst)
+                        }
+                    }
+                }
+                sequenceCounter += 1
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        busyMessage = "",
+                        statusMessage = "Saved successfully to your device."
+                    )
+                }
+            } catch (e: Exception) {
+                AppLogger.e(TAG, "Failed saving scanner export to SAF destination", e)
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        busyMessage = "",
+                        errorMessage = e.message ?: "Could not save file. Check storage space and retry."
+                    )
+                }
+            }
+        }
+    }
+
+    fun retryLastAction() {
+        _uiState.update { it.copy(errorMessage = null) }
+        lastRetryAction?.invoke()
+    }
+
+    fun clearError() {
+        _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    fun clearStatusMessage() {
+        _uiState.update { it.copy(statusMessage = null) }
+    }
+
+    fun requestDiscardConfirmation() {
+        _uiState.update { it.copy(showDiscardDialog = true) }
+    }
+
+    fun dismissDiscardConfirmation() {
+        _uiState.update { it.copy(showDiscardDialog = false) }
+    }
+
+    /**
+     * Purges all temporary scratch files and resets the scanner session cleanly.
+     */
+    fun resetSession() {
+        previewRenderJob?.cancel()
+        exportJob?.cancel()
+        val prev = _uiState.value
+        prev.editOriginalBitmap?.recycle()
+        prev.editPreviewBitmap?.recycle()
+        prev.thumbnails.values.forEach { it.recycle() }
+        synchronized(lock) {
+            sessionOperation?.close()
+            sessionOperation = null
+        }
+        _uiState.value = PdfScannerUiState(
+            documentName = ScannerPdfEngine.defaultBaseName(sequenceCounter)
+        )
+    }
+
+    private fun refreshActivePageBitmaps(page: ScannedPage, reloadOriginal: Boolean) {
+        previewRenderJob?.cancel()
+        previewRenderJob = viewModelScope.launch {
+            try {
+                val (orig, processed) = withContext(computeDispatcher) {
+                    val o = if (reloadOriginal) {
+                        DocumentImageProcessor.loadOriginalSourceBitmap(page, DocumentImageProcessor.PREVIEW_MAX_DIMENSION)
+                    } else {
+                        null
+                    }
+                    val p = DocumentImageProcessor.renderProcessedPage(page, DocumentImageProcessor.PREVIEW_MAX_DIMENSION)
+                    o to p
+                }
+                _uiState.update { state ->
+                    if (reloadOriginal) {
+                        state.editOriginalBitmap?.recycle()
+                    }
+                    state.editPreviewBitmap?.recycle()
+                    state.copy(
+                        editOriginalBitmap = if (reloadOriginal) orig else state.editOriginalBitmap,
+                        editPreviewBitmap = processed
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.e(TAG, "Error rendering page preview", e)
+            }
+        }
+    }
+
+    private fun generateThumbnailAsync(page: ScannedPage) {
+        viewModelScope.launch {
+            try {
+                val thumb = withContext(computeDispatcher) {
+                    DocumentImageProcessor.renderProcessedPage(page, DocumentImageProcessor.THUMBNAIL_MAX_DIMENSION)
+                } ?: return@launch
+                _uiState.update { state ->
+                    if (state.pages.none { it.id == page.id }) {
+                        thumb.recycle()
+                        return@update state
+                    }
+                    val old = state.thumbnails[page.id]
+                    old?.recycle()
+                    state.copy(thumbnails = state.thumbnails + (page.id to thumb))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.w(TAG, "Thumbnail generation skipped", e)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        resetSession()
+    }
+
+    companion object {
+        private const val TAG = "PdfScannerViewModel"
+    }
+}

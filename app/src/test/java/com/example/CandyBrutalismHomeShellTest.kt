@@ -28,7 +28,7 @@ class CandyBrutalismHomeShellTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun homeScreenRendersCandyBrutalismHeroQuickAccessPreviewAndPrivacyBanner() {
+    fun homeScreenRendersCandyBrutalismHeroScannerQuickAccessPreviewAndPrivacyBanner() {
         composeTestRule.setContent {
             MyApplicationTheme(darkTheme = false) {
                 MainApp()
@@ -46,6 +46,9 @@ class CandyBrutalismHomeShellTest {
         composeTestRule.onNodeWithText("All Your PDF Tools in").assertExists()
         composeTestRule.onNodeWithText("One App.").assertExists()
         composeTestRule.onNode(hasContentDescription("PDF document illustration")).assertExists()
+
+        // Featured Offline PDF Scanner CTA
+        composeTestRule.onNodeWithTag("tool_card_pdf_scanner").assertExists()
 
         // 2x2 Quick-Access Grid
         composeTestRule.onNodeWithTag("tool_card_compress_pdf").assertExists()
@@ -86,10 +89,11 @@ class CandyBrutalismHomeShellTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
             .assert(isSelected())
 
-        // Switch to Tools tab and search for a tool outside Home's 12-tool preview
+        // Switch to Tools tab and search for PDF Scanner & Unlock PDF
         composeTestRule.onNodeWithTag("bottom_nav_tools").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("All 16 Tools").assertExists()
+        composeTestRule.onNodeWithText("All 17 Tools").assertExists()
+        composeTestRule.onNodeWithTag("directory_tool_pdf_scanner").assertExists()
         composeTestRule.onNodeWithTag("tools_search_input").performTextInput("Unlock")
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("directory_tool_unlock_pdf").assertExists()
@@ -100,28 +104,31 @@ class CandyBrutalismHomeShellTest {
         composeTestRule.onNodeWithTag("files_open_saf_button").assertExists()
         composeTestRule.onNodeWithTag("files_clear_cache_button").assertExists()
 
-        // Switch to Settings tab
+        // Switch to Settings tab (light-only, no dark mode toggle)
         composeTestRule.onNodeWithTag("bottom_nav_settings").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Settings & Privacy").assertExists()
-        composeTestRule.onNodeWithTag("settings_theme_dark").assertExists()
+        composeTestRule.onNodeWithTag("settings_clear_cache_button").assertExists()
+        composeTestRule.onNodeWithTag("settings_theme_dark").assertDoesNotExist()
     }
 
     @Test
-    fun darkThemeRendersHomeAndToolNavigationWithoutCrash() {
+    fun homeScannerCardNavigatesToPdfScannerAndBack() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = true) {
-                MainApp(themeMode = AppThemeMode.DARK)
+            MyApplicationTheme(darkTheme = false) {
+                MainApp(themeMode = AppThemeMode.LIGHT)
             }
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithText("One App.").assertExists()
-        composeTestRule.onNodeWithTag("tool_card_compress_pdf").performClick()
+        composeTestRule.onNodeWithTag("tool_card_pdf_scanner").performClick()
         composeTestRule.waitForIdle()
 
-        // Compress PDF tool opens with accessible back button
-        composeTestRule.onNodeWithTag("back_button").assertExists()
+        composeTestRule.onNodeWithTag("pdf_scanner_root").assertExists()
+        composeTestRule.onNodeWithTag("scanner_back_button").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText("One App.").assertExists()
     }
 
     @Test
@@ -142,8 +149,8 @@ class CandyBrutalismHomeShellTest {
         composeTestRule.onNodeWithTag("header_menu_button").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Quick Jump").assertExists()
-        composeTestRule.onNodeWithText("All 16 PDF & Image Tools").performClick()
+        composeTestRule.onNodeWithText("All 17 PDF & Image Tools").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("All 16 Tools").assertExists()
+        composeTestRule.onNodeWithText("All 17 Tools").assertExists()
     }
 }

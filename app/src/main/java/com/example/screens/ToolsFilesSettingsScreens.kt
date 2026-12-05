@@ -138,7 +138,7 @@ fun ToolsDirectoryScreen(
                 horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterXs)
             ) {
                 Text(
-                    text = "All 16 Tools",
+                    text = "All 17 Tools",
                     style = FlippTheme.typography.headlineLg,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -706,75 +706,6 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 CandyComicSpark()
-            }
-
-            // Theme Appearance Card
-            CandyShadowSurface(
-                modifier = Modifier.fillMaxWidth(),
-                containerColor = colors.surfaceContainerLowest,
-                borderColor = MaterialTheme.colorScheme.outline,
-                shadowColor = colors.shadow,
-                shadowOffset = FlippShadow.Md,
-                shape = RoundedCornerShape(FlippRadius.Lg)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(FlippSpacing.GutterLg),
-                    verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(FlippRadius.Default))
-                                .background(colors.candyYellow)
-                                .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (colors.isDark) CandyIcons.DarkMode else CandyIcons.LightMode,
-                                contentDescription = null,
-                                tint = InkColor,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = "Appearance",
-                                style = FlippTheme.typography.titleLg,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Switch between Candy Brutalism Light and Dark themes.",
-                                style = FlippTheme.typography.bodyMd,
-                                color = colors.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
-                    ) {
-                        AppThemeMode.entries.forEach { mode ->
-                            CandyFilterChip(
-                                label = when (mode) {
-                                    AppThemeMode.SYSTEM -> "System"
-                                    AppThemeMode.LIGHT -> "Light"
-                                    AppThemeMode.DARK -> "Dark"
-                                },
-                                selected = themeMode == mode,
-                                onClick = { onThemeModeChange(mode) },
-                                modifier = Modifier.weight(1f),
-                                testTag = "settings_theme_${mode.name.lowercase()}"
-                            )
-                        }
-                    }
-                }
             }
 
             // Storage & Scratch Cache Card

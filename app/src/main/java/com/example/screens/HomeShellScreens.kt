@@ -408,6 +408,64 @@ fun CandyHomeScreen(
                 }
             }
 
+            // 1.5 Featured Offline PDF Scanner CTA Banner
+            CandyShadowSurface(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = colors.candyYellow,
+                borderColor = InkColor,
+                shadowColor = colors.shadow,
+                shadowOffset = FlippShadow.Md,
+                shape = RoundedCornerShape(FlippRadius.Lg),
+                onClick = { onToolClick("pdf_scanner") },
+                onClickLabel = "Open PDF Scanner",
+                testTag = "tool_card_pdf_scanner"
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(FlippSpacing.GutterMd),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(FlippRadius.Default))
+                            .background(Color.White)
+                            .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = CandyIcons.DocumentScanner,
+                            contentDescription = null,
+                            tint = InkColor,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "PDF Scanner",
+                            style = FlippTheme.typography.titleLg,
+                            color = InkColor
+                        )
+                        Text(
+                            text = "Scan, auto-crop, enhance & annotate A4 PDFs offline.",
+                            style = FlippTheme.typography.bodyMd,
+                            color = InkColor
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = InkColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
             // 2. Quick-Access 2x2 Grid (Compress, PDF to Images, PDF to Word, Merge)
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -783,36 +841,10 @@ fun FlippQuickMenuSheet(
         ) {
             FlippWordmark()
             Text(
-                text = "16 OFFLINE TOOLS",
+                text = "17 OFFLINE TOOLS",
                 style = FlippTheme.typography.monoSm,
                 color = colors.onSurfaceVariant
             )
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)) {
-            Text(
-                text = "Theme",
-                style = FlippTheme.typography.labelLg,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
-            ) {
-                AppThemeMode.entries.forEach { mode ->
-                    CandyFilterChip(
-                        label = when (mode) {
-                            AppThemeMode.SYSTEM -> "System"
-                            AppThemeMode.LIGHT -> "Light"
-                            AppThemeMode.DARK -> "Dark"
-                        },
-                        selected = themeMode == mode,
-                        onClick = { onThemeModeChange(mode) },
-                        modifier = Modifier.weight(1f),
-                        testTag = "menu_theme_${mode.name.lowercase()}"
-                    )
-                }
-            }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)) {
@@ -821,7 +853,11 @@ fun FlippQuickMenuSheet(
                 style = FlippTheme.typography.labelLg,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            QuickMenuActionRow("All 16 PDF & Image Tools", colors.candyYellow) {
+            QuickMenuActionRow("PDF Scanner (Camera)", colors.candyYellow) {
+                onDismiss()
+                onOpenTool("pdf_scanner")
+            }
+            QuickMenuActionRow("All 17 PDF & Image Tools", colors.candyPink) {
                 onDismiss()
                 onNavigateTab(RootTab.TOOLS)
             }
@@ -829,13 +865,9 @@ fun FlippQuickMenuSheet(
                 onDismiss()
                 onNavigateTab(RootTab.FILES)
             }
-            QuickMenuActionRow("Images to PDF", colors.candyPink) {
+            QuickMenuActionRow("Images to PDF", colors.candyMint) {
                 onDismiss()
                 onOpenTool("image_pdf")
-            }
-            QuickMenuActionRow("Unlock PDF", colors.candyMint) {
-                onDismiss()
-                onOpenTool("unlock_pdf")
             }
             QuickMenuActionRow("Privacy & Settings", colors.candyLavender) {
                 onDismiss()
@@ -957,7 +989,7 @@ fun FlippProInfoSheet(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)) {
-            ProFeatureBullet("All 16 PDF & image utilities included with zero limits")
+            ProFeatureBullet("All 17 PDF, scanner & image utilities included with zero limits")
             ProFeatureBullet("Zero ads, zero trackers, and zero network permissions")
             ProFeatureBullet("AES-256 PDF protection & on-device processing")
         }

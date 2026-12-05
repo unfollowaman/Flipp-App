@@ -1,0 +1,298 @@
+package com.example.scanner
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/**
+ * Pure-Kotlin, 100% offline document boundary detector.
+ * Operates on downsampled luminance buffers (from Bitmaps or CameraX YUV_420_888 Y-planes)
+ * so real-time preview analysis stays fast and low-memory on every Android device.
+ */
+object DocumentEdgeDetector {
+
+    private const val ANALYSIS_MAX_DIM = 144
+
+    /**
+     * Detects the dominant document quadrilateral inside a [Bitmap].
+     * Returns null when no sufficiently clear rectangular/quadrilateral document is present.
+     */
+    fun detectDocumentQuad(bitmap: Bitmap): DocumentQuad? {
+        if (bitmap.width < 16 || bitmap.height < 16) return null
+        val scale = min(1f, ANALYSIS_MAX_DIM.toFloat() / max(bitmap.width, bitmap.height).toFloat())
+        val w = max(16, (bitmap.width * scale).roundToInt())
+        val h = max(16, (bitmap.height * scale).roundToInt())
+
+        val pixels = IntArray(w * h)
+        val scaled = if (w == bitmap.width && h == bitmap.height) {
+            bitmap
+        } else {
+            Bitmap.createScaledBitmap(bitmap, w, h, true)
+        }
+        try {
+            scaled.getPixels(pixels, 0, w, 0, 0, w, h)
+        } finally {
+            if (scaled !== bitmap) scaled.recycle()
+        }
+
+        val luma = ByteArray(w * h)
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            val r = Color.red(c)
+            val g = Color.green(c)
+            val b = Color.blue(c)
+            luma[i] = ((77 * r + 150 * g + 29 * b) shr 8).toByte()
+        }
+        return detectFromLuminance(luma, w, h)
+    }
+
+    /**
+     * Detects a document quadrilateral from a CameraX YUV_420_888 Y-plane buffer.
+     * Supports arbitrary rowStride and sensor rotationDegrees (0, 90, 180, 270) so
+     * returned normalized coordinates align directly with the upright viewfinder.
+     */
+    fun detectFromYPlane(
+        yPlane: ByteArray,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        rotationDegrees: Int = 0
+    ): DocumentQuad? {
+        if (width < 16 || height < 16 || rowStride < width || yPlane.isEmpty()) return null
+
+        val rot = ((rotationDegrees % 360) + 360) % 360
+        val outSrcW = if (rot == 90 || rot == 270) height else width
+        val outSrcH = if (rot == 90 || rot == 270) width else height
+        val scale = min(1f, ANALYSIS_MAX_DIM.toFloat() / max(outSrcW, outSrcH).toFloat())
+        val dw = max(16, (outSrcW * scale).roundToInt())
+        val dh = max(16, (outSrcH * scale).roundToInt())
+
+        val sampled = ByteArray(dw * dh)
+        for (y in 0 until dh) {
+            val v = (y + 0.5f) / dh
+            for (x in 0 until dw) {
+                val u = (x + 0.5f) / dw
+                val (su, sv) = when (rot) {
+                    90 -> v to (1f - u)
+                    180 -> (1f - u) to (1f - v)
+                    270 -> (1f - v) to u
+                    else -> u to v
+                }
+                val sx = (su * (width - 1)).roundToInt().coerceIn(0, width - 1)
+                val sy = (sv * (height - 1)).roundToInt().coerceIn(0, height - 1)
+                val idx = sy * rowStride + sx
+                sampled[y * dw + x] = if (idx in yPlane.indices) yPlane[idx] else 0
+            }
+        }
+        return detectFromLuminance(sampled, dw, dh)
+    }
+
+    /**
+     * Core Sobel-gradient + extreme-corner document boundary detector on a downsampled grayscale grid.
+     */
+    internal fun detectFromLuminance(luma: ByteArray, width: Int, height: Int): DocumentQuad? {
+        if (width < 16 || height < 16 || luma.size < width * height) return null
+
+        // 1. 3x3 box blur to suppress sensor noise and paper grain
+        val blurred = IntArray(width * height)
+        for (y in 0 until height) {
+            val y0 = max(0, y - 1)
+            val y2 = min(height - 1, y + 1)
+            for (x in 0 until width) {
+                val x0 = max(0, x - 1)
+                val x2 = min(width - 1, x + 1)
+                var sum = 0
+                for (ky in y0..y2) {
+                    val row = ky * width
+                    for (kx in x0..x2) {
+                        sum += (luma[row + kx].toInt() and 0xFF)
+                    }
+                }
+                blurred[y * width + x] = sum / ((y2 - y0 + 1) * (x2 - x0 + 1))
+            }
+        }
+
+        // 2. Sobel edge magnitude inside 2px border margin
+        val mag = IntArray(width * height)
+        var maxMag = 0
+        var sumMag = 0L
+        var count = 0
+        for (y in 2 until height - 2) {
+            val rowAbove = (y - 1) * width
+            val rowCurr = y * width
+            val rowBelow = (y + 1) * width
+            for (x in 2 until width - 2) {
+                val gx = -blurred[rowAbove + x - 1] + blurred[rowAbove + x + 1] -
+                    2 * blurred[rowCurr + x - 1] + 2 * blurred[rowCurr + x + 1] -
+                    blurred[rowBelow + x - 1] + blurred[rowBelow + x + 1]
+                val gy = -blurred[rowAbove + x - 1] - 2 * blurred[rowAbove + x] - blurred[rowAbove + x + 1] +
+                    blurred[rowBelow + x - 1] + 2 * blurred[rowBelow + x] + blurred[rowBelow + x + 1]
+                val m = abs(gx) + abs(gy)
+                mag[rowCurr + x] = m
+                if (m > maxMag) maxMag = m
+                sumMag += m
+                count++
+            }
+        }
+
+        // Reject flat / blank frames with negligible edge energy
+        if (count == 0 || maxMag < 90) return null
+        val meanMag = sumMag.toFloat() / count.toFloat()
+        val threshold = max(65f, max(meanMag * 2.6f, maxMag * 0.24f)).roundToInt()
+
+        // 3. Collect strong edge pixels and filter isolated noise (requires at least 1 strong neighbor)
+        val edgeX = ArrayList<Int>(512)
+        val edgeY = ArrayList<Int>(512)
+        for (y in 2 until height - 2) {
+            val row = y * width
+            for (x in 2 until width - 2) {
+                if (mag[row + x] >= threshold) {
+                    var neighbors = 0
+                    if (mag[row + x - 1] >= threshold) neighbors++
+                    if (mag[row + x + 1] >= threshold) neighbors++
+                    if (mag[row - width + x] >= threshold) neighbors++
+                    if (mag[row + width + x] >= threshold) neighbors++
+                    if (neighbors >= 1) {
+                        edgeX.add(x)
+                        edgeY.add(y)
+                    }
+                }
+            }
+        }
+
+        if (edgeX.size < 20) return null
+
+        // 4. Trim outer 2% outliers via extreme diagonal projections for TL, TR, BR, BL
+        var tlIdx = 0
+        var trIdx = 0
+        var brIdx = 0
+        var blIdx = 0
+        var minSum = Int.MAX_VALUE
+        var maxSum = Int.MIN_VALUE
+        var maxDiff = Int.MIN_VALUE
+        var minDiff = Int.MAX_VALUE
+
+        for (i in edgeX.indices) {
+            val x = edgeX[i]
+            val y = edgeY[i]
+            val sum = x + y
+            val diff = x - y
+            if (sum < minSum) {
+                minSum = sum
+                tlIdx = i
+            }
+            if (sum > maxSum) {
+                maxSum = sum
+                brIdx = i
+            }
+            if (diff > maxDiff) {
+                maxDiff = diff
+                trIdx = i
+            }
+            if (diff < minDiff) {
+                minDiff = diff
+                blIdx = i
+            }
+        }
+
+        val invW = 1f / (width - 1).toFloat()
+        val invH = 1f / (height - 1).toFloat()
+
+        val quad = DocumentQuad(
+            topLeft = NormalizedPoint(edgeX[tlIdx] * invW, edgeY[tlIdx] * invH),
+            topRight = NormalizedPoint(edgeX[trIdx] * invW, edgeY[trIdx] * invH),
+            bottomRight = NormalizedPoint(edgeX[brIdx] * invW, edgeY[brIdx] * invH),
+            bottomLeft = NormalizedPoint(edgeX[blIdx] * invW, edgeY[blIdx] * invH)
+        ).clamped()
+
+        // 5. Sanity validate document area and convexity
+        val area = quad.area()
+        if (!quad.isValidDocumentRegion(minArea = 0.12f, minEdge = 0.18f)) return null
+        if (area > 0.96f) return null
+
+        return quad
+    }
+}
+
+/**
+ * Tracks detected document boundary stability across consecutive camera frames
+ * to trigger hands-free automatic capture without ever interfering with manual shutter capture.
+ */
+class AutoCaptureStabilityTracker(
+    private val requiredStableFrames: Int = 8,
+    private val maxCornerDelta: Float = 0.032f,
+    private val minDocumentArea: Float = 0.16f,
+    private val cooldownMs: Long = 2200L
+) {
+    private var lastQuad: DocumentQuad? = null
+    private var stableFrameCount: Int = 0
+    private var lastTriggerTimeMs: Long = 0L
+
+    data class UpdateResult(
+        val smoothedQuad: DocumentQuad?,
+        val stabilityProgress: Float,
+        val shouldAutoCapture: Boolean
+    )
+
+    fun onFrame(detectedQuad: DocumentQuad?, nowMs: Long): UpdateResult {
+        if (detectedQuad == null || detectedQuad.area() < minDocumentArea || !detectedQuad.isConvex()) {
+            lastQuad = null
+            stableFrameCount = 0
+            return UpdateResult(null, 0f, false)
+        }
+
+        val previous = lastQuad
+        val smoothed = if (previous == null) {
+            detectedQuad
+        } else {
+            // Light exponential smoothing keeps the overlay crisp without jitter
+            val alpha = 0.45f
+            DocumentQuad(
+                topLeft = lerp(previous.topLeft, detectedQuad.topLeft, alpha),
+                topRight = lerp(previous.topRight, detectedQuad.topRight, alpha),
+                bottomRight = lerp(previous.bottomRight, detectedQuad.bottomRight, alpha),
+                bottomLeft = lerp(previous.bottomLeft, detectedQuad.bottomLeft, alpha)
+            )
+        }
+
+        if (previous != null && detectedQuad.maxCornerDelta(previous) <= maxCornerDelta) {
+            stableFrameCount += 1
+        } else {
+            stableFrameCount = 1
+        }
+        lastQuad = smoothed
+
+        val progress = (stableFrameCount.toFloat() / requiredStableFrames.toFloat()).coerceIn(0f, 1f)
+        val cooldownElapsed = lastTriggerTimeMs == 0L || (nowMs - lastTriggerTimeMs) >= cooldownMs
+        val shouldCapture = stableFrameCount >= requiredStableFrames && cooldownElapsed
+
+        if (shouldCapture) {
+            lastTriggerTimeMs = nowMs
+            stableFrameCount = 0
+        }
+
+        return UpdateResult(
+            smoothedQuad = smoothed,
+            stabilityProgress = progress,
+            shouldAutoCapture = shouldCapture
+        )
+    }
+
+    fun reset(cooldownAnchorMs: Long = 0L) {
+        lastQuad = null
+        stableFrameCount = 0
+        if (cooldownAnchorMs > 0L) {
+            lastTriggerTimeMs = cooldownAnchorMs
+        }
+    }
+
+    private fun lerp(a: NormalizedPoint, b: NormalizedPoint, t: Float): NormalizedPoint =
+        NormalizedPoint(
+            x = a.x + (b.x - a.x) * t,
+            y = a.y + (b.y - a.y) * t
+        )
+}

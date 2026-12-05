@@ -1,0 +1,412 @@
+package com.example.scanner.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.example.FileUtils
+import com.example.scanner.PreparedExportResult
+import com.example.scanner.ScannedPage
+import com.example.scanner.ScannerExportFormat
+import com.example.scanner.ScannerPdfEngine
+import com.example.ui.components.CandyComicSpark
+import com.example.ui.components.CandyFilterChip
+import com.example.ui.components.CandyIconButton
+import com.example.ui.components.CandyIcons
+import com.example.ui.components.CandyPillButton
+import com.example.ui.components.CandyShadowSurface
+import com.example.ui.theme.FlippBorders
+import com.example.ui.theme.FlippRadius
+import com.example.ui.theme.FlippShadow
+import com.example.ui.theme.FlippSpacing
+import com.example.ui.theme.FlippTheme
+import com.example.ui.theme.InkColor
+import com.example.ui.theme.ShadowPinkColor
+
+/**
+ * Stage D: Export, Rename, Save to Device (SAF), and Native Android Share Sheet screen.
+ * Supports fixed-A4 PDF, JPG, and PNG exports (both complete documents and individual pages).
+ */
+@Composable
+fun ScannerExportView(
+    pages: List<ScannedPage>,
+    documentName: String,
+    exportFormat: ScannerExportFormat,
+    preparedExport: PreparedExportResult?,
+    statusMessage: String?,
+    onBack: () -> Unit,
+    onDocumentNameChange: (String) -> Unit,
+    onExportFormatChange: (ScannerExportFormat) -> Unit,
+    onSaveToDevice: () -> Unit,
+    onShareDocument: () -> Unit,
+    onShareIndividualPage: (String) -> Unit,
+    onStartNewScan: () -> Unit
+) {
+    val colors = FlippTheme.colors
+    val previewExtension = when {
+        exportFormat == ScannerExportFormat.PDF -> "pdf"
+        pages.size > 1 -> "zip"
+        else -> exportFormat.extension
+    }
+    val previewFileName = ScannerPdfEngine.buildExportFileName(documentName, previewExtension)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .testTag("scanner_export_screen")
+    ) {
+        // Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FlippSpacing.PageMargin, vertical = FlippSpacing.GutterSm),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CandyIconButton(
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Back to document review",
+                onClick = onBack,
+                testTag = "export_back_button"
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterXs)
+            ) {
+                Text(
+                    text = "Export & Share",
+                    style = FlippTheme.typography.headlineMd,
+                    color = InkColor
+                )
+                CandyComicSpark()
+            }
+            Spacer(modifier = Modifier.size(48.dp))
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 640.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = FlippSpacing.PageMargin, vertical = FlippSpacing.GutterSm),
+                verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterLg)
+            ) {
+                // Document Summary Card
+                CandyShadowSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = colors.candyLavender,
+                    borderColor = InkColor,
+                    shadowColor = colors.shadow,
+                    shadowOffset = FlippShadow.Md,
+                    shape = RoundedCornerShape(FlippRadius.Lg)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(FlippSpacing.GutterLg),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(FlippRadius.Default))
+                                .background(colors.candyYellow)
+                                .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = CandyIcons.DocumentScanner,
+                                contentDescription = null,
+                                tint = InkColor,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = previewFileName,
+                                style = FlippTheme.typography.titleLg,
+                                color = InkColor
+                            )
+                            val detail = buildString {
+                                append("${pages.size} ${if (pages.size == 1) "page" else "pages"}")
+                                if (exportFormat == ScannerExportFormat.PDF) {
+                                    append(" • Fixed A4 • Aspect Preserved")
+                                } else if (pages.size > 1) {
+                                    append(" • Individual ${exportFormat.extension.uppercase()} files")
+                                }
+                                preparedExport?.let {
+                                    append(" • ${FileUtils.formatFileSize(it.primaryFile.length())}")
+                                }
+                            }
+                            Text(
+                                text = detail,
+                                style = FlippTheme.typography.monoSm,
+                                color = InkColor
+                            )
+                        }
+                    }
+                }
+
+                // Filename Input Card
+                CandyShadowSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = colors.surfaceContainerLowest,
+                    borderColor = InkColor,
+                    shadowColor = colors.shadow,
+                    shadowOffset = FlippShadow.Sm,
+                    shape = RoundedCornerShape(FlippRadius.Md)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(FlippSpacing.GutterMd),
+                        verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                    ) {
+                        Text(
+                            text = "File Name",
+                            style = FlippTheme.typography.labelLg,
+                            color = InkColor
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .sizeIn(minHeight = 48.dp)
+                                .clip(RoundedCornerShape(FlippRadius.Default))
+                                .background(colors.surfaceContainerLow)
+                                .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default))
+                                .padding(horizontal = FlippSpacing.GutterMd, vertical = 12.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            BasicTextField(
+                                value = documentName,
+                                onValueChange = onDocumentNameChange,
+                                singleLine = true,
+                                textStyle = FlippTheme.typography.bodyLg.copy(color = InkColor),
+                                cursorBrush = SolidColor(ShadowPinkColor),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("export_filename_input")
+                                    .semantics { contentDescription = "Document export filename" }
+                            )
+                        }
+                    }
+                }
+
+                // Format Picker Card
+                CandyShadowSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = colors.surfaceContainerLowest,
+                    borderColor = InkColor,
+                    shadowColor = colors.shadow,
+                    shadowOffset = FlippShadow.Sm,
+                    shape = RoundedCornerShape(FlippRadius.Md)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(FlippSpacing.GutterMd),
+                        verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                    ) {
+                        Text(
+                            text = "Export Format",
+                            style = FlippTheme.typography.labelLg,
+                            color = InkColor
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                        ) {
+                            ScannerExportFormat.entries.forEach { format ->
+                                CandyFilterChip(
+                                    label = format.label,
+                                    selected = exportFormat == format,
+                                    onClick = { onExportFormatChange(format) },
+                                    modifier = Modifier.weight(1f),
+                                    testTag = "export_format_${format.name.lowercase()}"
+                                )
+                            }
+                        }
+                        Text(
+                            text = when (exportFormat) {
+                                ScannerExportFormat.PDF ->
+                                    "Combines all pages onto standard A4 sheets while preserving each page's exact proportions and freehand annotations."
+                                ScannerExportFormat.JPG ->
+                                    "Exports crisp compressed JPG images. Sharing sends every page directly; saving packages multi-page sets as a ZIP."
+                                ScannerExportFormat.PNG ->
+                                    "Exports lossless PNG images. Sharing sends every page directly; saving packages multi-page sets as a ZIP."
+                            },
+                            style = FlippTheme.typography.bodyMd,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (!statusMessage.isNullOrBlank()) {
+                    CandyShadowSurface(
+                        modifier = Modifier.fillMaxWidth(),
+                        containerColor = colors.candyMint,
+                        borderColor = InkColor,
+                        shadowColor = colors.shadow,
+                        shadowOffset = FlippShadow.Sm,
+                        shape = RoundedCornerShape(FlippRadius.Md)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(FlippSpacing.GutterMd),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = InkColor
+                            )
+                            Text(
+                                text = statusMessage,
+                                style = FlippTheme.typography.titleMd,
+                                color = InkColor
+                            )
+                        }
+                    }
+                }
+
+                // Primary Save & Share CTAs
+                Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)) {
+                    CandyPillButton(
+                        text = if (exportFormat == ScannerExportFormat.PDF) {
+                            "Save PDF to Device"
+                        } else if (pages.size > 1) {
+                            "Save Images (ZIP) to Device"
+                        } else {
+                            "Save Image to Device"
+                        },
+                        onClick = onSaveToDevice,
+                        containerColor = colors.candyYellow,
+                        contentColor = InkColor,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "export_save_device_button"
+                    )
+
+                    CandyPillButton(
+                        text = if (exportFormat == ScannerExportFormat.PDF) {
+                            "Share PDF"
+                        } else {
+                            "Share ${pages.size} ${if (pages.size == 1) "Image" else "Images"}"
+                        },
+                        leadingIcon = Icons.Rounded.Share,
+                        onClick = onShareDocument,
+                        containerColor = colors.candyPink,
+                        contentColor = InkColor,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "export_share_button"
+                    )
+                }
+
+                // Individual Page Quick Share
+                if (pages.size > 1) {
+                    CandyShadowSurface(
+                        modifier = Modifier.fillMaxWidth(),
+                        containerColor = colors.surfaceContainerLow,
+                        borderColor = InkColor,
+                        shadowColor = colors.shadow,
+                        shadowOffset = FlippShadow.Sm,
+                        shape = RoundedCornerShape(FlippRadius.Md)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(FlippSpacing.GutterMd),
+                            verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                        ) {
+                            Text(
+                                text = "Share Individual Pages",
+                                style = FlippTheme.typography.labelLg,
+                                color = InkColor
+                            )
+                            pages.forEachIndexed { idx, page ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Page ${idx + 1} • ${page.sourceLabel}",
+                                        style = FlippTheme.typography.bodyMd,
+                                        color = InkColor,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    CandyPillButton(
+                                        text = "Share",
+                                        leadingIcon = Icons.Rounded.Share,
+                                        onClick = { onShareIndividualPage(page.id) },
+                                        containerColor = colors.surfaceContainerLowest,
+                                        contentColor = InkColor,
+                                        visualHeight = 36.dp,
+                                        testTag = "export_share_single_page_${idx + 1}"
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                CandyPillButton(
+                    text = "Start New Scan Session",
+                    leadingIcon = CandyIcons.CameraAlt,
+                    onClick = onStartNewScan,
+                    containerColor = colors.surfaceContainerLow,
+                    contentColor = InkColor,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "export_new_session_button"
+                )
+
+                Spacer(modifier = Modifier.height(FlippSpacing.GutterMd))
+            }
+        }
+    }
+}

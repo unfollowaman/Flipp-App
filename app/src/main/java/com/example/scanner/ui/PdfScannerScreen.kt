@@ -1,0 +1,517 @@
+package com.example.scanner.ui
+
+import android.content.Intent
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.scanner.PdfScannerViewModel
+import com.example.scanner.PreparedExportResult
+import com.example.scanner.ScannerExportFormat
+import com.example.scanner.ScannerShareHelper
+import com.example.scanner.ScannerStep
+import com.example.ui.components.CandyPillButton
+import com.example.ui.components.CandyShadowSurface
+import com.example.ui.theme.FlippBorders
+import com.example.ui.theme.FlippRadius
+import com.example.ui.theme.FlippShadow
+import com.example.ui.theme.FlippSpacing
+import com.example.ui.theme.FlippTheme
+import com.example.ui.theme.InkColor
+
+/**
+ * Root coordinator for Flipp's offline PDF Scanner feature.
+ * Manages stage navigation (Camera -> Page Edit -> Document Review -> Annotate -> Export),
+ * SAF import & save launchers, native Android Share Sheet, confirmation dialogs, and error/retry UI.
+ */
+@Composable
+fun PdfScannerScreen(
+    onBack: () -> Unit,
+    viewModel: PdfScannerViewModel = viewModel(),
+    cameraPermissionOverride: Boolean? = null
+) {
+    val context = LocalContext.current
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val colors = FlippTheme.colors
+
+    var pendingSaveExport by remember { mutableStateOf<PreparedExportResult?>(null) }
+
+    // Multi-format SAF importer (PDFs + JPG/PNG/WEBP images, zero broad storage permissions)
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.importDocuments(context, uris)
+        } else {
+            viewModel.setPendingReplacePageForImport(null)
+        }
+    }
+
+    // SAF CreateDocument saver (generic "*/*" so PDF, JPG, PNG, and ZIP all save with exact extension)
+    val saveDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*")
+    ) { destUri ->
+        val prepared = pendingSaveExport
+        pendingSaveExport = null
+        if (destUri != null && prepared != null) {
+            viewModel.saveExportToUri(context, destUri, prepared.primaryFile)
+        }
+    }
+
+    fun launchShareIntent(intent: Intent) {
+        try {
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(context, "No compatible sharing app found.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun handleBackPress() {
+        when (uiState.step) {
+            ScannerStep.PAGE_ANNOTATE -> viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW)
+            ScannerStep.EXPORT -> viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW)
+            ScannerStep.PAGE_EDIT -> {
+                if (uiState.pages.isNotEmpty()) {
+                    viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW)
+                } else {
+                    viewModel.navigateToStep(ScannerStep.CAMERA)
+                }
+            }
+            ScannerStep.DOCUMENT_REVIEW -> {
+                if (uiState.hasUnsavedPages) {
+                    viewModel.requestDiscardConfirmation()
+                } else {
+                    viewModel.resetSession()
+                    onBack()
+                }
+            }
+            ScannerStep.CAMERA -> {
+                if (uiState.replacingPageId != null) {
+                    viewModel.setPendingReplacePageForImport(null)
+                    viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW)
+                } else if (uiState.hasUnsavedPages) {
+                    viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW)
+                } else {
+                    viewModel.resetSession()
+                    onBack()
+                }
+            }
+        }
+    }
+
+    BackHandler(onBack = ::handleBackPress)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .testTag("pdf_scanner_root")
+    ) {
+        when (uiState.step) {
+            ScannerStep.CAMERA -> {
+                ScannerCameraView(
+                    pageCount = uiState.pages.size,
+                    isReplacingPage = uiState.replacingPageId != null,
+                    flashMode = uiState.flashMode,
+                    autoCaptureEnabled = uiState.autoCaptureEnabled,
+                    liveQuad = uiState.liveDetectedQuad,
+                    autoCaptureProgress = uiState.autoCaptureProgress,
+                    isBusy = uiState.isBusy,
+                    onBack = ::handleBackPress,
+                    onToggleFlash = viewModel::toggleFlashMode,
+                    onToggleAutoCapture = viewModel::setAutoCaptureEnabled,
+                    onLiveDetection = viewModel::updateLiveDetection,
+                    onCreateCaptureFile = { viewModel.createCameraCaptureFile(context.cacheDir) },
+                    onPhotoCaptured = viewModel::onCameraPhotoCaptured,
+                    onCaptureError = { msg ->
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    },
+                    onImportClick = {
+                        importLauncher.launch(arrayOf("application/pdf", "image/*"))
+                    },
+                    onOpenReview = { viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW) },
+                    permissionGrantedOverride = cameraPermissionOverride
+                )
+            }
+
+            ScannerStep.PAGE_EDIT -> {
+                val activePage = uiState.activePage
+                if (activePage != null) {
+                    PageEditView(
+                        page = activePage,
+                        originalBitmap = uiState.editOriginalBitmap,
+                        previewBitmap = uiState.editPreviewBitmap,
+                        onBack = ::handleBackPress,
+                        onCornerChanged = viewModel::updateActivePageCorner,
+                        onAutoQuad = viewModel::applyAutoDetectedQuad,
+                        onFullFrameQuad = viewModel::applyFullFrameQuad,
+                        onRotateClockwise = viewModel::rotateActivePageClockwise,
+                        onPresetSelected = viewModel::updateActivePagePreset,
+                        onAdjustmentsChanged = viewModel::updateActivePageAdjustments,
+                        onRevertOriginal = viewModel::revertActivePageToOriginal,
+                        onKeepPage = viewModel::finishPageEditAndOpenReview
+                    )
+                } else {
+                    viewModel.navigateToStep(ScannerStep.CAMERA)
+                }
+            }
+
+            ScannerStep.DOCUMENT_REVIEW -> {
+                DocumentReviewView(
+                    pages = uiState.pages,
+                    thumbnails = uiState.thumbnails,
+                    onBack = ::handleBackPress,
+                    onAddScan = {
+                        viewModel.setPendingReplacePageForImport(null)
+                        viewModel.navigateToStep(ScannerStep.CAMERA)
+                    },
+                    onImportFiles = {
+                        viewModel.setPendingReplacePageForImport(null)
+                        importLauncher.launch(arrayOf("application/pdf", "image/*"))
+                    },
+                    onMovePage = viewModel::movePage,
+                    onRotatePage = viewModel::rotatePage,
+                    onEditPage = viewModel::openPageEditor,
+                    onAnnotatePage = viewModel::openPageAnnotator,
+                    onDuplicatePage = viewModel::duplicatePage,
+                    onReplaceWithCamera = viewModel::startReplacePageWithCamera,
+                    onReplaceWithImport = { pageId ->
+                        viewModel.setPendingReplacePageForImport(pageId)
+                        importLauncher.launch(arrayOf("application/pdf", "image/*"))
+                    },
+                    onShareSinglePage = { pageId ->
+                        viewModel.exportSinglePageToFile(
+                            cacheDir = context.cacheDir,
+                            pageId = pageId,
+                            format = ScannerExportFormat.JPG
+                        ) { file, mime ->
+                            launchShareIntent(
+                                ScannerShareHelper.buildShareSingleFileIntent(
+                                    context = context,
+                                    file = file,
+                                    mimeType = mime,
+                                    title = "Share Scanned Page"
+                                )
+                            )
+                        }
+                    },
+                    onRequestDeletePage = viewModel::requestDeletePage,
+                    onProceedToExport = {
+                        if (uiState.pages.isNotEmpty()) {
+                            viewModel.navigateToStep(ScannerStep.EXPORT)
+                        }
+                    }
+                )
+            }
+
+            ScannerStep.PAGE_ANNOTATE -> {
+                val activePage = uiState.activePage
+                if (activePage != null) {
+                    PageAnnotateView(
+                        page = activePage,
+                        pageBitmap = uiState.editPreviewBitmap ?: uiState.thumbnails[activePage.id],
+                        activeTool = uiState.activeAnnotationTool,
+                        activeColorArgb = uiState.activePenColor,
+                        activeWidthRatio = uiState.activePenWidthRatio,
+                        onBack = { viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW) },
+                        onToolSelected = viewModel::setAnnotationTool,
+                        onColorSelected = viewModel::setAnnotationColor,
+                        onWidthRatioChanged = viewModel::setAnnotationWidthRatio,
+                        onStrokeCompleted = viewModel::addAnnotationStroke,
+                        onEraseAt = viewModel::eraseAnnotationAt,
+                        onUndo = viewModel::undoAnnotation,
+                        onRedo = viewModel::redoAnnotation,
+                        onClearAll = viewModel::clearActivePageAnnotations,
+                        onDone = { viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW) }
+                    )
+                } else {
+                    viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW)
+                }
+            }
+
+            ScannerStep.EXPORT -> {
+                ScannerExportView(
+                    pages = uiState.pages,
+                    documentName = uiState.documentName,
+                    exportFormat = uiState.exportFormat,
+                    preparedExport = uiState.preparedExport,
+                    statusMessage = uiState.statusMessage,
+                    onBack = { viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW) },
+                    onDocumentNameChange = viewModel::updateDocumentName,
+                    onExportFormatChange = viewModel::setExportFormat,
+                    onSaveToDevice = {
+                        viewModel.prepareExport(context.cacheDir) { prepared ->
+                            pendingSaveExport = prepared
+                            saveDocumentLauncher.launch(prepared.displayFileName)
+                        }
+                    },
+                    onShareDocument = {
+                        viewModel.prepareExport(context.cacheDir) { prepared ->
+                            val intent = if (
+                                prepared.format != ScannerExportFormat.PDF &&
+                                prepared.individualImages.isNotEmpty()
+                            ) {
+                                ScannerShareHelper.buildShareMultipleImagesIntent(
+                                    context = context,
+                                    files = prepared.individualImages.map { it.file },
+                                    mimeType = prepared.format.mimeType,
+                                    title = "Share Scanned Pages"
+                                )
+                            } else {
+                                ScannerShareHelper.buildShareSingleFileIntent(
+                                    context = context,
+                                    file = prepared.primaryFile,
+                                    mimeType = prepared.primaryMimeType,
+                                    title = "Share Scanned PDF"
+                                )
+                            }
+                            launchShareIntent(intent)
+                        }
+                    },
+                    onShareIndividualPage = { pageId ->
+                        val fmt = if (uiState.exportFormat == ScannerExportFormat.PNG) {
+                            ScannerExportFormat.PNG
+                        } else {
+                            ScannerExportFormat.JPG
+                        }
+                        viewModel.exportSinglePageToFile(context.cacheDir, pageId, fmt) { file, mime ->
+                            launchShareIntent(
+                                ScannerShareHelper.buildShareSingleFileIntent(
+                                    context = context,
+                                    file = file,
+                                    mimeType = mime,
+                                    title = "Share Scanned Page"
+                                )
+                            )
+                        }
+                    },
+                    onStartNewScan = {
+                        viewModel.resetSession()
+                    }
+                )
+            }
+        }
+
+        // Error & Retry Banner
+        val errorMsg = uiState.errorMessage
+        if (!errorMsg.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(FlippSpacing.PageMargin)
+                    .padding(bottom = 72.dp)
+            ) {
+                CandyShadowSurface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 520.dp)
+                        .testTag("scanner_error_banner"),
+                    containerColor = colors.candyCoral,
+                    borderColor = InkColor,
+                    shadowColor = colors.shadow,
+                    shadowOffset = FlippShadow.Md,
+                    shape = RoundedCornerShape(FlippRadius.Md)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(FlippSpacing.GutterMd),
+                        verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                    ) {
+                        Text(
+                            text = errorMsg,
+                            style = FlippTheme.typography.titleMd,
+                            color = InkColor
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)) {
+                            CandyPillButton(
+                                text = "Retry",
+                                onClick = viewModel::retryLastAction,
+                                containerColor = colors.candyYellow,
+                                contentColor = InkColor,
+                                visualHeight = 36.dp,
+                                testTag = "scanner_error_retry_button"
+                            )
+                            CandyPillButton(
+                                text = "Dismiss",
+                                onClick = viewModel::clearError,
+                                containerColor = colors.surfaceContainerLowest,
+                                contentColor = InkColor,
+                                visualHeight = 36.dp,
+                                testTag = "scanner_error_dismiss_button"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Processing Overlay
+        if (uiState.isBusy) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(InkColor.copy(alpha = 0.45f))
+                    .testTag("scanner_busy_overlay"),
+                contentAlignment = Alignment.Center
+            ) {
+                CandyShadowSurface(
+                    modifier = Modifier
+                        .widthIn(max = 320.dp)
+                        .padding(FlippSpacing.PageMargin),
+                    containerColor = colors.surfaceContainerLowest,
+                    borderColor = InkColor,
+                    shadowColor = colors.shadow,
+                    shadowOffset = FlippShadow.Md,
+                    shape = RoundedCornerShape(FlippRadius.Lg)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(FlippSpacing.GutterLg),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                    ) {
+                        CircularProgressIndicator(
+                            color = colors.shadowPink,
+                            trackColor = colors.surfaceContainer,
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Text(
+                            text = uiState.busyMessage.ifBlank { "Processing..." },
+                            style = FlippTheme.typography.titleMd,
+                            color = InkColor
+                        )
+                        val progress = uiState.progressFraction
+                        if (progress != null) {
+                            LinearProgressIndicator(
+                                progress = { progress.coerceIn(0f, 1f) },
+                                color = colors.shadowPink,
+                                trackColor = colors.surfaceContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .border(1.dp, InkColor, RoundedCornerShape(4.dp))
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Confirm Discard Session Dialog
+    if (uiState.showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissDiscardConfirmation,
+            containerColor = colors.surfaceContainerLowest,
+            titleContentColor = InkColor,
+            textContentColor = colors.onSurfaceVariant,
+            title = {
+                Text(
+                    text = "Discard scanned pages?",
+                    style = FlippTheme.typography.headlineMd
+                )
+            },
+            text = {
+                Text(
+                    text = "You have ${uiState.pages.size} ${if (uiState.pages.size == 1) "page" else "pages"} in this session. Leaving will clear temporary scan files.",
+                    style = FlippTheme.typography.bodyMd
+                )
+            },
+            confirmButton = {
+                CandyPillButton(
+                    text = "Discard",
+                    onClick = {
+                        viewModel.resetSession()
+                        onBack()
+                    },
+                    containerColor = colors.candyCoral,
+                    contentColor = InkColor,
+                    visualHeight = 40.dp,
+                    testTag = "discard_confirm_button"
+                )
+            },
+            dismissButton = {
+                CandyPillButton(
+                    text = "Keep Editing",
+                    onClick = viewModel::dismissDiscardConfirmation,
+                    containerColor = colors.surfaceContainerLow,
+                    contentColor = InkColor,
+                    visualHeight = 40.dp,
+                    testTag = "discard_cancel_button"
+                )
+            }
+        )
+    }
+
+    // Confirm Page Delete Dialog
+    if (uiState.pendingDeletePageId != null) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissDeletePageDialog,
+            containerColor = colors.surfaceContainerLowest,
+            titleContentColor = InkColor,
+            textContentColor = colors.onSurfaceVariant,
+            title = {
+                Text(
+                    text = "Delete this page?",
+                    style = FlippTheme.typography.headlineMd
+                )
+            },
+            text = {
+                Text(
+                    text = "This removes the page from your current document.",
+                    style = FlippTheme.typography.bodyMd
+                )
+            },
+            confirmButton = {
+                CandyPillButton(
+                    text = "Delete",
+                    onClick = viewModel::confirmDeletePage,
+                    containerColor = colors.candyCoral,
+                    contentColor = InkColor,
+                    visualHeight = 40.dp,
+                    testTag = "delete_page_confirm_button"
+                )
+            },
+            dismissButton = {
+                CandyPillButton(
+                    text = "Cancel",
+                    onClick = viewModel::dismissDeletePageDialog,
+                    containerColor = colors.surfaceContainerLow,
+                    contentColor = InkColor,
+                    visualHeight = 40.dp,
+                    testTag = "delete_page_cancel_button"
+                )
+            }
+        )
+    }
+}
