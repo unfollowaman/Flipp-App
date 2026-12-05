@@ -1,51 +1,51 @@
 package com.example
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.pdf.PdfRenderer
-import android.net.Uri
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.sp
-import com.example.ui.theme.*
+import com.example.screens.CandyHomeScreen
+import com.example.screens.CandyPrivacyDetailsSection
+import com.example.screens.FilesHubScreen
+import com.example.screens.FlippBottomNavBar
+import com.example.screens.FlippNavigationRail
+import com.example.screens.FlippProInfoSheet
+import com.example.screens.FlippQuickMenuSheet
+import com.example.screens.FlippTopShellHeader
+import com.example.screens.RootTab
+import com.example.screens.SessionInspectedFile
+import com.example.screens.SettingsScreen
+import com.example.screens.ToolsDirectoryScreen
+import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.FlippSpacing
+import com.example.ui.theme.MyApplicationTheme
 
 val PAGE_NUM_POSITIONS_LIST = listOf(
     Pair("top-left", "Top Left"),
@@ -77,328 +77,216 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         clearStaleScratchFiles(this)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(
+                lightScrim = AndroidColor.TRANSPARENT,
+                darkScrim = AndroidColor.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.auto(
+                lightScrim = AndroidColor.TRANSPARENT,
+                darkScrim = AndroidColor.TRANSPARENT
+            )
+        )
         setContent {
-            MyApplicationTheme {
-                MainApp()
+            var themeMode by rememberSaveable { mutableStateOf(AppThemeMode.SYSTEM) }
+            val systemDark = isSystemInDarkTheme()
+            val isDark = when (themeMode) {
+                AppThemeMode.SYSTEM -> systemDark
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+            }
+
+            DisposableEffect(isDark) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (isDark) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (isDark) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    }
+                )
+                onDispose {}
+            }
+
+            MyApplicationTheme(darkTheme = isDark) {
+                MainApp(
+                    themeMode = themeMode,
+                    onThemeModeChange = { themeMode = it }
+                )
             }
         }
     }
 }
 
 @Composable
-fun MainApp() {
-    var currentScreen by rememberSaveable { mutableStateOf("home") }
+fun MainApp(
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    onThemeModeChange: (AppThemeMode) -> Unit = {}
+) {
+    var selectedTab by rememberSaveable { mutableStateOf(RootTab.HOME) }
+    var activeToolScreen by rememberSaveable { mutableStateOf<String?>(null) }
+    var showMenuSheet by rememberSaveable { mutableStateOf(false) }
+    var showProSheet by rememberSaveable { mutableStateOf(false) }
+    val sessionFiles = remember { mutableStateListOf<SessionInspectedFile>() }
 
-    // Navigation and back press handling
-    BackHandler(enabled = currentScreen != "home") {
-        currentScreen = "home"
+    // Back press exits tool screens back to their parent tab, or returns to Home from non-Home tabs
+    BackHandler(enabled = activeToolScreen != null || selectedTab != RootTab.HOME) {
+        if (activeToolScreen != null) {
+            activeToolScreen = null
+        } else {
+            selectedTab = RootTab.HOME
+        }
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        topBar = {
-            if (currentScreen == "home" || currentScreen == "privacy") {
-                TopNavbar(
-                    onLogoClick = { currentScreen = "home" },
-                    onPrivacyClick = { currentScreen = "privacy" }
-                )
-            }
-        },
-        containerColor = BackgroundColor
-    ) { innerPadding ->
+    val openTool: (String) -> Unit = { key ->
+        if (key == "privacy") {
+            activeToolScreen = null
+            selectedTab = RootTab.SETTINGS
+        } else {
+            activeToolScreen = key
+        }
+    }
+
+    if (activeToolScreen != null) {
+        val onBackFromTool: () -> Unit = { activeToolScreen = null }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .background(MaterialTheme.colorScheme.surface)
         ) {
-            when (currentScreen) {
-                "home" -> HomeScreen(onScreenNavigate = { currentScreen = it })
-                "privacy" -> PrivacyScreen()
+            when (activeToolScreen) {
                 // Phase 1: High Traffic Conversion
-                "pdf_png" -> PdfToPngScreen(onBack = { currentScreen = "home" })
-                "image_pdf" -> ImagesToPdfScreen(onBack = { currentScreen = "home" })
-                "merge_pdf" -> MergePdfScreen(onBack = { currentScreen = "home" })
-                "split_pdf" -> SplitPdfScreen(onBack = { currentScreen = "home" })
+                "pdf_png" -> PdfToPngScreen(onBack = onBackFromTool)
+                "image_pdf" -> ImagesToPdfScreen(onBack = onBackFromTool)
+                "merge_pdf" -> MergePdfScreen(onBack = onBackFromTool)
+                "split_pdf" -> SplitPdfScreen(onBack = onBackFromTool)
                 // Phase 2: Security & Stamping
-                "protect_pdf" -> ProtectPdfScreen(onBack = { currentScreen = "home" })
-                "unlock_pdf" -> UnlockPdfScreen(onBack = { currentScreen = "home" })
-                "add_page_num" -> AddPageNumScreen(onBack = { currentScreen = "home" })
-                "add_watermark" -> AddWatermarkScreen(onBack = { currentScreen = "home" })
-                "sign_pdf" -> SignPdfScreen(onBack = { currentScreen = "home" })
+                "protect_pdf" -> ProtectPdfScreen(onBack = onBackFromTool)
+                "unlock_pdf" -> UnlockPdfScreen(onBack = onBackFromTool)
+                "add_page_num" -> AddPageNumScreen(onBack = onBackFromTool)
+                "add_watermark" -> AddWatermarkScreen(onBack = onBackFromTool)
+                "sign_pdf" -> SignPdfScreen(onBack = onBackFromTool)
                 // Phase 3: Content Extraction & Text Conversion
-                "pdf_text" -> PdfToTextScreen(onBack = { currentScreen = "home" })
-                "text_pdf" -> TextToPdfScreen(onBack = { currentScreen = "home" })
-                "pdf_word" -> PdfToWordScreen(onBack = { currentScreen = "home" })
+                "pdf_text" -> PdfToTextScreen(onBack = onBackFromTool)
+                "text_pdf" -> TextToPdfScreen(onBack = onBackFromTool)
+                "pdf_word" -> PdfToWordScreen(onBack = onBackFromTool)
                 // Phase 4: Page Management & Optimization
-                "compress_pdf" -> CompressPdfScreen(onBack = { currentScreen = "home" })
-                "delete_pdf" -> DeletePdfPagesScreen(onBack = { currentScreen = "home" })
-                "rearrange_pdf" -> RearrangePdfScreen(onBack = { currentScreen = "home" })
+                "compress_pdf" -> CompressPdfScreen(onBack = onBackFromTool)
+                "delete_pdf" -> DeletePdfPagesScreen(onBack = onBackFromTool)
+                "rearrange_pdf" -> RearrangePdfScreen(onBack = onBackFromTool)
                 // Phase 5: Interactive Editor
-                "edit_pdf" -> EditPdfScreen(onBack = { currentScreen = "home" })
+                "edit_pdf" -> EditPdfScreen(onBack = onBackFromTool)
+                else -> activeToolScreen = null
             }
         }
-    }
-}
-
-// ---------------------- HOME SCREEN ----------------------
-@Composable
-fun HomeScreen(onScreenNavigate: (String) -> Unit) {
-    val tools = remember {
-        listOf(
-            // High-Traffic Conversion Utilities
-            ToolItem("PDF → PNG", "PDF to Images", "Convert every PDF page to crisp PNG.", "pdf_png", YellowColor, "📄"),
-            ToolItem("IMG → PDF", "Images to PDF", "Combine photos into one PDF file.", "image_pdf", SkyBlueColor, "🖼️"),
-            ToolItem("MERGE", "Merge PDFs", "Combine multiple PDFs into one.", "merge_pdf", PinkColor, "🔗"),
-            ToolItem("SPLIT", "Split PDF", "Extract any page range instantly.", "split_pdf", RedColor, "✂️"),
-
-            // Document Security & Stamping Utilities
-            ToolItem("PROTECT", "Protect PDF", "Password-encrypt with AES-256.", "protect_pdf", AmberColor, "🔒"),
-            ToolItem("UNLOCK", "Unlock PDF", "Remove password protection locally.", "unlock_pdf", MintColor, "🔓"),
-            ToolItem("PAGES", "Page Numbers", "Stamp numbers at any position.", "add_page_num", YellowColor, "🔢"),
-            ToolItem("WATERMARK", "Add Watermark", "Stamp images or text overlays.", "add_watermark", SkyBlueColor, "💧"),
-            ToolItem("SIGN", "Sign PDF", "Draw, type, or place signature.", "sign_pdf", YellowColor, "✍️"),
-
-            // Content Extraction & Text Conversion
-            ToolItem("PDF → TXT", "PDF to Text", "Extract all text from a PDF document.", "pdf_text", SkyBlueColor, "📑"),
-            ToolItem("TXT → PDF", "Text to PDF", "Convert raw text to a PDF file.", "text_pdf", PinkColor, "📝"),
-            ToolItem("PDF → WORD", "PDF to Word", "Convert PDF to editable DOCX format.", "pdf_word", SkyBlueColor, "📄"),
-
-            // Page Management & Optimization
-            ToolItem("COMPRESS", "Compress PDF", "Reduce PDF size with smart compression.", "compress_pdf", PinkColor, "📦"),
-            ToolItem("DELETE", "Delete Pages", "Remove unwanted pages from PDF.", "delete_pdf", RedColor, "🗑️"),
-            ToolItem("REORDER", "Rearrange PDF", "Reorder, sort, and organize pages.", "rearrange_pdf", MintColor, "🔄"),
-
-            // Interactive Editor
-            ToolItem("EDIT", "Edit PDF", "Draw, markup, and annotate pages.", "edit_pdf", YellowColor, "✏️")
-        )
+        return
     }
 
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(WhiteColor),
-        contentPadding = PaddingValues(bottom = 24.dp)
+            .background(MaterialTheme.colorScheme.surface)
     ) {
-        // Hero Section
-        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(CreamColor)
-                    .bottomBorder(2.dp, BlackColor)
-                    .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 24.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .padding(bottom = 14.dp)
-                        .background(MintColor, RoundedCornerShape(99.dp))
-                        .border(2.dp, BlackColor, RoundedCornerShape(99.dp))
-                        .padding(horizontal = 12.dp, vertical = 5.dp)
-                ) {
-                    Text(
-                        text = "✦ no uploads. no servers. 100% local.",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BlackColor
-                    )
-                }
-                Text(
-                    text = "Built for Speed,\nDesigned for Trust.",
-                    fontSize = 32.sp,
-                    fontWeight = FontWeight.Black,
-                    lineHeight = 33.sp,
-                    letterSpacing = (-0.03).em,
-                    color = BlackColor,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-                Text(
-                    text = "Convert PDFs and images instantly — on your device. No uploads, no waiting, complete privacy.",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Normal,
-                    color = Color(0xFF444444),
-                    lineHeight = 19.5.sp
+        val useNavigationRail = maxWidth >= 600.dp
+
+        Row(modifier = Modifier.fillMaxSize()) {
+            if (useNavigationRail) {
+                FlippNavigationRail(
+                    selectedTab = selectedTab,
+                    onTabSelected = { selectedTab = it }
                 )
             }
-        }
 
-        // Tools Label
-        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }) {
-            Text(
-                text = "ALL 16 TOOLS",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.1.em,
-                color = Color(0xFF888888),
-                modifier = Modifier.padding(start = 20.dp, end = 16.dp, top = 20.dp, bottom = 14.dp)
-            )
-        }
-
-        // Tools Grid Items
-        items(tools.size) { index ->
-            val tool = tools[index]
-            val isLeft = index % 2 == 0
-            BrutalistShadowBox(
-                modifier = Modifier
-                    .padding(
-                        start = if (isLeft) 16.dp else 6.dp,
-                        end = if (isLeft) 6.dp else 16.dp,
-                        bottom = 12.dp
-                    ),
-                backgroundColor = tool.badgeColor,
-                cornerRadius = 16.dp,
-                onClick = { onScreenNavigate(tool.screenKey) },
-                onClickLabel = "Open ${tool.title} tool",
-                testTag = "tool_card_${tool.screenKey}"
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, top = 16.dp, end = 14.dp, bottom = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ToolBadge(
-                        text = tool.badge,
-                        backgroundColor = tool.badgeBgColor ?: WhiteColor
+            Scaffold(
+                modifier = Modifier.weight(1f),
+                containerColor = MaterialTheme.colorScheme.surface,
+                topBar = {
+                    FlippTopShellHeader(
+                        onMenuClick = { showMenuSheet = true },
+                        onLogoClick = { selectedTab = RootTab.HOME },
+                        onSearchClick = { selectedTab = RootTab.TOOLS },
+                        onProClick = { showProSheet = true }
                     )
-                    
-                    Text(
-                        text = tool.icon,
-                        fontSize = 22.sp
+                },
+                bottomBar = {
+                    if (!useNavigationRail) {
+                        FlippBottomNavBar(
+                            selectedTab = selectedTab,
+                            onTabSelected = { selectedTab = it }
+                        )
+                    }
+                }
+            ) { innerPadding ->
+                when (selectedTab) {
+                    RootTab.HOME -> CandyHomeScreen(
+                        onToolClick = openTool,
+                        onViewAllToolsClick = { selectedTab = RootTab.TOOLS },
+                        onPrivacyBannerClick = { selectedTab = RootTab.SETTINGS },
+                        contentPadding = innerPadding
                     )
-                    
-                    Text(
-                        text = tool.title,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = BlackColor,
-                        maxLines = 1
+                    RootTab.TOOLS -> ToolsDirectoryScreen(
+                        onToolClick = openTool,
+                        contentPadding = innerPadding
                     )
-
-                    Text(
-                        text = tool.desc,
-                        fontSize = 11.sp,
-                        color = Color(0xFF444444),
-                        lineHeight = 15.sp,
-                        maxLines = 2
+                    RootTab.FILES -> FilesHubScreen(
+                        sessionFiles = sessionFiles,
+                        onFileInspected = { inspected ->
+                            sessionFiles.removeAll { it.uri == inspected.uri }
+                            sessionFiles.add(0, inspected)
+                        },
+                        onToolClick = openTool,
+                        contentPadding = innerPadding
+                    )
+                    RootTab.SETTINGS -> SettingsScreen(
+                        themeMode = themeMode,
+                        onThemeModeChange = onThemeModeChange,
+                        contentPadding = innerPadding
                     )
                 }
             }
         }
+        FlippQuickMenuSheet(
+            visible = showMenuSheet,
+            themeMode = themeMode,
+            onThemeModeChange = onThemeModeChange,
+            onNavigateTab = { selectedTab = it },
+            onOpenTool = openTool,
+            onDismiss = { showMenuSheet = false }
+        )
 
-        // How it works
-        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }) {
-            Column(
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp)
-            ) {
-                Text(
-                    text = "HOW IT WORKS 🥧",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.1.em,
-                    color = Color(0xFF888888),
-                    modifier = Modifier.padding(bottom = 4.dp, start = 4.dp)
-                )
-                
-                StepItem("01", "Pick your file", "Tap a tool and select a PDF or image from your device.", YellowColor)
-                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFE8E8E8)))
-                StepItem("02", "Choose options", "Set resolution, page range, or position. Everything on-device.", SkyBlueColor)
-                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFE8E8E8)))
-                StepItem("03", "Save instantly", "Temporary results stay in Flipp's private cache until you save or discard them.", MintColor)
-            }
-        }
-
-        // Trust badge footer
-        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }) {
-            BrutalistShadowBox(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                backgroundColor = CreamColor,
-                cornerRadius = 16.dp
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp)
-                ) {
-                    Text(
-                        text = "Zero-Risk Guarantee",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = BlackColor,
-                        modifier = Modifier.padding(bottom = 6.dp)
-                    )
-                    TrustRow(MintColor, "Files are never uploaded to any server")
-                    TrustRow(SkyBlueColor, "No account or registration required")
-                    TrustRow(PinkColor, "100% on-device local processing")
-                }
-            }
-        }
+        FlippProInfoSheet(
+            visible = showProSheet,
+            onOpenSettings = { selectedTab = RootTab.SETTINGS },
+            onDismiss = { showProSheet = false }
+        )
     }
 }
 
+// Backward-compatible entry points delegating to the Candy Brutalism screens
 @Composable
-fun StepItem(number: String, title: String, desc: String, accentColor: Color) {
-    Row(
+fun HomeScreen(onScreenNavigate: (String) -> Unit) {
+    CandyHomeScreen(
+        onToolClick = onScreenNavigate,
+        onViewAllToolsClick = {},
+        onPrivacyBannerClick = { onScreenNavigate("privacy") },
+        contentPadding = PaddingValues(0.dp)
+    )
+}
+
+@Composable
+fun PrivacyScreen() {
+    Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 12.dp, horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.Top
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .verticalScroll(rememberScrollState())
+            .padding(FlippSpacing.PageMargin)
     ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .background(accentColor, CircleShape)
-                .border(2.dp, BlackColor, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = number,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Black,
-                color = BlackColor
-            )
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = BlackColor,
-                modifier = Modifier.padding(bottom = 2.dp)
-            )
-            Text(
-                text = desc,
-                fontSize = 12.sp,
-                color = Color(0xFF555555),
-                lineHeight = 17.sp
-            )
-        }
-    }
-}
-
-@Composable
-fun TrustRow(dotColor: Color, text: String) {
-    Row(
-        modifier = Modifier.padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .background(dotColor, CircleShape)
-                .border(1.5.dp, BlackColor, CircleShape)
-        )
-        Text(
-            text = text,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            color = Color(0xFF333333)
-        )
+        CandyPrivacyDetailsSection()
     }
 }
 
@@ -411,119 +299,6 @@ data class ToolItem(
     val icon: String,
     val badgeBgColor: Color? = null
 )
-
-// ---------------------- PRIVACY POLICY SCREEN ----------------------
-@Composable
-fun PrivacyScreen() {
-    val scrollState = rememberScrollState()
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BackgroundColor)
-            .verticalScroll(scrollState)
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // Hero badge
-        Box(
-            modifier = Modifier
-                .background(MintColor, RoundedCornerShape(99.dp))
-                .border(2.dp, BlackColor, RoundedCornerShape(99.dp))
-                .padding(horizontal = 14.dp, vertical = 6.dp)
-        ) {
-            Text(
-                text = "🛡️ ON-DEVICE FILE PROCESSING",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Black,
-                color = BlackColor,
-                letterSpacing = 0.05.em
-            )
-        }
-
-        Text(
-            text = "Files Are Processed\nOn Your Device.",
-            fontSize = 28.sp,
-            fontWeight = FontWeight.Black,
-            lineHeight = 32.sp,
-            letterSpacing = (-0.03).em,
-            color = BlackColor
-        )
-
-        Text(
-            text = "Flipp processes selected files locally and does not upload them. Temporary results stay in Flipp's private cache until you save or discard them. A cloud or third-party document provider may handle files under its own privacy policy.",
-            fontSize = 13.sp,
-            color = Color(0xFF444444),
-            lineHeight = 20.sp
-        )
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        PrivacyCard("📡", "Zero Network Traffic", "Flipp has no network permissions in its manifest. It cannot communicate with any server even if it wanted to.", CreamColor)
-        PrivacyCard("💾", "Temporary Private Cache", "Some tools keep a working result in Flipp's private cache while you review it. Flipp attempts to remove it when you save or discard; abandoned scratch files are retried on the next launch.", WhiteColor)
-        PrivacyCard("🔒", "Client-Side Encryption", "When you protect a PDF with a password, AES-256 encryption happens locally on your processor. We never see your password.", SkyBlueColor)
-        PrivacyCard("🚫", "No Analytics or Telemetry", "No Google Analytics, no Firebase, no crash reporting SDKs. Your app usage is completely private.", PinkColor)
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        BrutalistShadowBox(
-            modifier = Modifier.fillMaxWidth(),
-            backgroundColor = MintColor,
-            cornerRadius = 16.dp
-        ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = "The Open Source Promise",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Black,
-                    color = BlackColor
-                )
-                Text(
-                    text = "Flipp is completely open source. You can audit every line of Kotlin code yourself to verify that no network requests are ever made.",
-                    fontSize = 12.sp,
-                    color = Color(0xFF222222),
-                    lineHeight = 18.sp
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun PrivacyCard(icon: String, title: String, body: String, bgColor: Color) {
-    BrutalistShadowBox(
-        modifier = Modifier.fillMaxWidth(),
-        backgroundColor = bgColor,
-        cornerRadius = 16.dp
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(text = icon, fontSize = 20.sp)
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = BlackColor,
-                    modifier = Modifier.padding(bottom = 2.dp)
-                )
-                Text(
-                    text = body,
-                    fontSize = 11.sp,
-                    color = Color(0xFF555555),
-                    lineHeight = 16.5.sp
-                )
-            }
-        }
-    }
-}
 
 /**
  * Sweeps cache directory on app launch to purge any orphaned scratch files from previous runs.

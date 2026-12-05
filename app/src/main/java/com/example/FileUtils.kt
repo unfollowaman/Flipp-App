@@ -33,24 +33,38 @@ object FileUtils {
     }
 
     /**
-     * Safely resolve the human-readable file size string for a Uri.
+     * Safely resolve the file size in bytes for a Uri via SAF ContentResolver.
      */
-    fun getFileSizeString(context: Context, uri: Uri): String? {
+    fun getFileSize(context: Context, uri: Uri): Long {
         try {
             context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
                 val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
                 if (sizeIndex != -1 && cursor.moveToFirst()) {
                     val sizeBytes = cursor.getLong(sizeIndex)
-                    if (sizeBytes > 0) {
-                        return when {
-                            sizeBytes >= 1024 * 1024 -> String.format(Locale.US, "%.2f MB", sizeBytes / (1024f * 1024f))
-                            sizeBytes >= 1024 -> String.format(Locale.US, "%.1f KB", sizeBytes / 1024f)
-                            else -> "$sizeBytes B"
-                        }
-                    }
+                    if (sizeBytes >= 0L) return sizeBytes
                 }
             }
         } catch (_: Exception) {}
-        return null
+        return 0L
+    }
+
+    /**
+     * Formats a byte count into a human-readable file size string.
+     */
+    fun formatFileSize(sizeBytes: Long): String {
+        val safe = sizeBytes.coerceAtLeast(0L)
+        return when {
+            safe >= 1024L * 1024L -> String.format(Locale.US, "%.2f MB", safe / (1024f * 1024f))
+            safe >= 1024L -> String.format(Locale.US, "%.1f KB", safe / 1024f)
+            else -> "$safe B"
+        }
+    }
+
+    /**
+     * Safely resolve the human-readable file size string for a Uri.
+     */
+    fun getFileSizeString(context: Context, uri: Uri): String? {
+        val sizeBytes = getFileSize(context, uri)
+        return if (sizeBytes > 0L) formatFileSize(sizeBytes) else null
     }
 }

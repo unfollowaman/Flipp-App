@@ -1,38 +1,218 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 
-private val FlippColorScheme = lightColorScheme(
-    primary = BlackColor,
-    onPrimary = WhiteColor,
-    secondary = YellowColor,
-    onSecondary = BlackColor,
-    tertiary = PinkColor,
-    onTertiary = BlackColor,
-    background = BackgroundColor,
-    onBackground = BlackColor,
-    surface = CreamColor,
-    onSurface = BlackColor,
-    error = RedColor,
-    onError = WhiteColor
+enum class AppThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK
+}
+
+@Immutable
+data class FlippExtendedColors(
+    val isDark: Boolean,
+    val ink: Color,
+    val border: Color,
+    val shadow: Color,
+    val shadowPink: Color,
+    val candyYellow: Color,
+    val onCandyYellow: Color,
+    val candyPink: Color,
+    val onCandyPink: Color,
+    val candyBlue: Color,
+    val onCandyBlue: Color,
+    val candyMint: Color,
+    val onCandyMint: Color,
+    val candyLavender: Color,
+    val onCandyLavender: Color,
+    val candyCyan: Color,
+    val onCandyCyan: Color,
+    val candyCoral: Color,
+    val onCandyCoral: Color,
+    val success: Color,
+    val onSuccess: Color,
+    val warning: Color,
+    val onWarning: Color,
+    val surfaceContainerLowest: Color,
+    val surfaceContainerLow: Color,
+    val surfaceContainer: Color,
+    val surfaceContainerHigh: Color,
+    val onSurfaceVariant: Color,
+    val outlineVariant: Color
 )
+
+private val LightFlippExtendedColors = FlippExtendedColors(
+    isDark = false,
+    ink = InkColor,
+    border = LightOutline,
+    shadow = LightShadow,
+    shadowPink = ShadowPinkColor,
+    candyYellow = CandyYellow,
+    onCandyYellow = OnCandyYellow,
+    candyPink = CandyPink,
+    onCandyPink = OnCandyPink,
+    candyBlue = CandyBlue,
+    onCandyBlue = OnCandyBlue,
+    candyMint = CandyMint,
+    onCandyMint = OnCandyMint,
+    candyLavender = CandyLavender,
+    onCandyLavender = OnCandyLavender,
+    candyCyan = CandyCyan,
+    onCandyCyan = OnCandyCyan,
+    candyCoral = CandyCoral,
+    onCandyCoral = OnCandyCoral,
+    success = SuccessColor,
+    onSuccess = OnSuccessColor,
+    warning = WarningColor,
+    onWarning = OnWarningColor,
+    surfaceContainerLowest = LightSurfaceContainerLowest,
+    surfaceContainerLow = LightSurfaceContainerLow,
+    surfaceContainer = LightSurfaceContainer,
+    surfaceContainerHigh = LightSurfaceContainerHigh,
+    onSurfaceVariant = LightOnSurfaceVariant,
+    outlineVariant = LightOutlineVariant
+)
+
+private val DarkFlippExtendedColors = FlippExtendedColors(
+    isDark = true,
+    ink = InkColor,
+    border = DarkOutline,
+    shadow = DarkShadow,
+    shadowPink = ShadowPinkColor,
+    candyYellow = CandyYellow,
+    onCandyYellow = OnCandyYellow,
+    candyPink = CandyPink,
+    onCandyPink = OnCandyPink,
+    candyBlue = CandyBlue,
+    onCandyBlue = OnCandyBlue,
+    candyMint = CandyMint,
+    onCandyMint = OnCandyMint,
+    candyLavender = CandyLavender,
+    onCandyLavender = OnCandyLavender,
+    candyCyan = CandyCyan,
+    onCandyCyan = OnCandyCyan,
+    candyCoral = CandyCoral,
+    onCandyCoral = OnCandyCoral,
+    success = SuccessColor,
+    onSuccess = OnSuccessColor,
+    warning = WarningColor,
+    onWarning = OnWarningColor,
+    surfaceContainerLowest = DarkSurfaceContainerLowest,
+    surfaceContainerLow = DarkSurfaceContainerLow,
+    surfaceContainer = DarkSurfaceContainer,
+    surfaceContainerHigh = DarkSurfaceContainerHigh,
+    onSurfaceVariant = DarkOnSurfaceVariant,
+    outlineVariant = DarkOutlineVariant
+)
+
+val FlippLightColorScheme = lightColorScheme(
+    primary = LightPrimary,
+    onPrimary = LightOnPrimary,
+    primaryContainer = LightPrimaryContainer,
+    onPrimaryContainer = LightOnPrimaryContainer,
+    secondary = LightSecondary,
+    onSecondary = LightOnSecondary,
+    secondaryContainer = LightSecondaryContainer,
+    onSecondaryContainer = LightOnSecondaryContainer,
+    tertiary = LightTertiary,
+    onTertiary = LightOnTertiary,
+    error = LightError,
+    onError = LightOnError,
+    errorContainer = LightErrorContainer,
+    onErrorContainer = LightOnErrorContainer,
+    background = LightBackground,
+    onBackground = LightOnBackground,
+    surface = LightSurface,
+    onSurface = LightOnSurface,
+    surfaceVariant = LightSurfaceContainerLow,
+    onSurfaceVariant = LightOnSurfaceVariant,
+    surfaceContainerLowest = LightSurfaceContainerLowest,
+    surfaceContainerLow = LightSurfaceContainerLow,
+    surfaceContainer = LightSurfaceContainer,
+    surfaceContainerHigh = LightSurfaceContainerHigh,
+    outline = LightOutline,
+    outlineVariant = LightOutlineVariant
+)
+
+val FlippDarkColorScheme = darkColorScheme(
+    primary = DarkPrimary,
+    onPrimary = DarkOnPrimary,
+    primaryContainer = DarkPrimaryContainer,
+    onPrimaryContainer = DarkOnPrimaryContainer,
+    secondary = DarkSecondary,
+    onSecondary = DarkOnSecondary,
+    secondaryContainer = DarkSecondaryContainer,
+    onSecondaryContainer = DarkOnSecondaryContainer,
+    tertiary = DarkTertiary,
+    onTertiary = DarkOnTertiary,
+    error = DarkError,
+    onError = DarkOnError,
+    errorContainer = DarkErrorContainer,
+    onErrorContainer = DarkOnErrorContainer,
+    background = DarkBackground,
+    onBackground = DarkOnBackground,
+    surface = DarkSurface,
+    onSurface = DarkOnSurface,
+    surfaceVariant = DarkSurfaceContainerLow,
+    onSurfaceVariant = DarkOnSurfaceVariant,
+    surfaceContainerLowest = DarkSurfaceContainerLowest,
+    surfaceContainerLow = DarkSurfaceContainerLow,
+    surfaceContainer = DarkSurfaceContainer,
+    surfaceContainerHigh = DarkSurfaceContainerHigh,
+    outline = DarkOutline,
+    outlineVariant = DarkOutlineVariant
+)
+
+val LocalFlippColors = staticCompositionLocalOf { LightFlippExtendedColors }
+val LocalFlippTypography = staticCompositionLocalOf { DefaultFlippTypography }
+
+object FlippTheme {
+    val colors: FlippExtendedColors
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalFlippColors.current
+
+    val typography: FlippTypographyTokens
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalFlippTypography.current
+}
 
 @Composable
 fun MyApplicationTheme(
+    darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = FlippColorScheme,
-        typography = Typography
+    val colorScheme = if (darkTheme) FlippDarkColorScheme else FlippLightColorScheme
+    val extendedColors = if (darkTheme) DarkFlippExtendedColors else LightFlippExtendedColors
+
+    CompositionLocalProvider(
+        LocalFlippColors provides extendedColors,
+        LocalFlippTypography provides DefaultFlippTypography
     ) {
-        CompositionLocalProvider(
-            LocalTextStyle provides TextStyle(fontFamily = BricolageGrotesque),
-            content = content
-        )
+        MaterialTheme(
+            colorScheme = colorScheme,
+            shapes = FlippShapes,
+            typography = Typography
+        ) {
+            CompositionLocalProvider(
+                LocalTextStyle provides TextStyle(
+                    fontFamily = RubikFontFamily,
+                    color = MaterialTheme.colorScheme.onSurface
+                ),
+                content = content
+            )
+        }
     }
 }

@@ -8,9 +8,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,12 +16,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -39,17 +35,22 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -61,60 +62,104 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.*
+
+/**
+ * Maps legacy literal light colors to semantic Candy Brutalism Light/Dark surfaces
+ * while preserving vibrant Candy solid fills in both themes.
+ */
+@Composable
+private fun resolveAdaptiveSurface(requested: Color): Color {
+    val colors = FlippTheme.colors
+    if (!colors.isDark) return requested
+    return when (requested) {
+        WhiteColor, BackgroundColor -> colors.surfaceContainerLowest
+        CreamColor, DropZoneSurface, Color(0xFFFAFAFA) -> colors.surfaceContainerLow
+        ErrorBannerBackground, Color(0xFFFFEBEA) -> DarkErrorContainer
+        Color(0xFFFFD2D2) -> DarkErrorContainer
+        else -> requested
+    }
+}
+
+/**
+ * Resolves a WCAG AA+ foreground color against any Candy Solid or adaptive surface.
+ */
+private fun resolveOnSurfaceColor(surface: Color): Color {
+    return if (surface.luminance() > 0.42f) InkColor else DarkOnSurface
+}
 
 @Composable
 fun BrutalistShadowBox(
     modifier: Modifier = Modifier,
     backgroundColor: Color = WhiteColor,
     shadowColor: Color = BlackColor,
-    cornerRadius: Dp = 10.dp,
+    cornerRadius: Dp = FlippRadius.Md,
     onClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
     testTag: String? = null,
-    borderWidth: Dp = 2.dp,
+    borderWidth: Dp = FlippBorders.Ui,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val colors = FlippTheme.colors
     val shape = RoundedCornerShape(cornerRadius)
+    val resolvedBg = resolveAdaptiveSurface(backgroundColor)
+    val resolvedBorder = if (shadowColor == BlackColor) {
+        if (resolvedBg.luminance() > 0.42f && colors.isDark) InkColor else MaterialTheme.colorScheme.outline
+    } else {
+        shadowColor
+    }
+    val resolvedShadow = if (shadowColor == BlackColor) colors.shadow else shadowColor
+    val shadowSize = FlippShadow.Md
+    val haptic = LocalHapticFeedback.current
 
     if (onClick != null) {
         val interactionSource = remember { MutableInteractionSource() }
         val isPressed by interactionSource.collectIsPressedAsState()
-        val offsetTransition by animateDpAsState(
-            targetValue = if (isPressed) 0.dp else 4.dp,
-            animationSpec = spring(stiffness = Spring.StiffnessHigh),
-            label = "offsetAnimation"
+        val pressShift by animateDpAsState(
+            targetValue = if (isPressed) FlippMotion.PressTranslation else 0.dp,
+            animationSpec = FlippMotion.pressSnapDpSpec(),
+            label = "candyPressShift"
         )
+        val effectiveShadow = (shadowSize - pressShift).coerceAtLeast(FlippShadow.PressedResidual)
 
         Box(
-            modifier = modifier,
+            modifier = modifier.padding(end = shadowSize, bottom = shadowSize),
             propagateMinConstraints = true
         ) {
-            // Shadow
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .offset(4.dp, 4.dp)
-                    .background(shadowColor, shape)
+                    .graphicsLayer {
+                        val sx = (pressShift + effectiveShadow).toPx()
+                        translationX = sx
+                        translationY = sx
+                    }
+                    .background(resolvedShadow, shape)
             )
-            // Pressed offset foreground
             Box(
                 modifier = Modifier
                     .graphicsLayer {
-                        translationX = (offsetTransition - 4.dp).toPx()
-                        translationY = (offsetTransition - 4.dp).toPx()
+                        val px = pressShift.toPx()
+                        translationX = px
+                        translationY = px
                     }
-                    .testTag(testTag ?: "")
-                    .background(backgroundColor, shape)
-                    .border(borderWidth, shadowColor, shape)
+                    .then(if (!testTag.isNullOrEmpty()) Modifier.testTag(testTag) else Modifier)
+                    .clip(shape)
+                    .background(resolvedBg, shape)
+                    .border(borderWidth, resolvedBorder, shape)
                     .clickable(
                         interactionSource = interactionSource,
                         indication = null,
                         role = Role.Button,
                         onClickLabel = onClickLabel,
-                        onClick = onClick
+                        onClick = {
+                            try {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            } catch (_: Exception) {
+                            }
+                            onClick()
+                        }
                     ),
                 propagateMinConstraints = true,
                 content = content
@@ -122,21 +167,21 @@ fun BrutalistShadowBox(
         }
     } else {
         Box(
-            modifier = modifier,
+            modifier = modifier.padding(end = shadowSize, bottom = shadowSize),
             propagateMinConstraints = true
         ) {
-            // Shadow
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .offset(4.dp, 4.dp)
-                    .background(shadowColor, shape)
+                    .offset(shadowSize, shadowSize)
+                    .background(resolvedShadow, shape)
             )
-            // Foreground
             Box(
                 modifier = Modifier
-                    .background(backgroundColor, shape)
-                    .border(borderWidth, shadowColor, shape),
+                    .then(if (!testTag.isNullOrEmpty()) Modifier.testTag(testTag) else Modifier)
+                    .clip(shape)
+                    .background(resolvedBg, shape)
+                    .border(borderWidth, resolvedBorder, shape),
                 propagateMinConstraints = true,
                 content = content
             )
@@ -149,24 +194,25 @@ fun BrutalistButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    backgroundColor: Color = WhiteColor,
+    backgroundColor: Color = CandyYellow,
     testTag: String? = null
 ) {
+    val resolvedBg = resolveAdaptiveSurface(backgroundColor)
+    val textColor = resolveOnSurfaceColor(resolvedBg)
     BrutalistShadowBox(
-        modifier = modifier,
-        backgroundColor = backgroundColor,
-        cornerRadius = 10.dp,
+        modifier = modifier.heightIn(min = FlippSpacing.MinTouchTarget),
+        backgroundColor = resolvedBg,
+        cornerRadius = FlippRadius.Md,
         onClick = onClick,
         testTag = testTag
     ) {
         Text(
             text = text,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
-            color = BlackColor,
+            style = FlippTheme.typography.titleMd,
+            color = textColor,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 14.dp, horizontal = 28.dp),
+                .padding(vertical = 14.dp, horizontal = 24.dp),
             textAlign = TextAlign.Center
         )
     }
@@ -178,19 +224,22 @@ fun TopNavbar(
     modifier: Modifier = Modifier,
     onLogoClick: (() -> Unit)? = null
 ) {
+    val colors = FlippTheme.colors
+    val outline = MaterialTheme.colorScheme.outline
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
+            .statusBarsPadding()
             .height(64.dp)
-            .background(WhiteColor)
-            .bottomBorder(2.dp, BlackColor)
-            .padding(horizontal = 16.dp),
+            .bottomBorder(FlippBorders.Ui, outline)
+            .padding(horizontal = FlippSpacing.GutterLg),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
             modifier = Modifier
                 .weight(1f)
-                .heightIn(min = 48.dp)
+                .heightIn(min = FlippSpacing.MinTouchTarget)
                 .clickable(
                     role = Role.Button,
                     onClickLabel = "Go to home screen",
@@ -206,34 +255,37 @@ fun TopNavbar(
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = "Flipp",
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Black,
-                color = BlackColor
+                style = FlippTheme.typography.headlineLg,
+                color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = "| file converter",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Light,
-                color = BlackColor.copy(alpha = 0.5f)
+                style = FlippTheme.typography.bodyMd,
+                color = colors.onSurfaceVariant
             )
         }
-        
-        // Circular privacy Settings-like Cog button from the design HTML
+
         IconButton(
             onClick = onPrivacyClick,
             modifier = Modifier
-                .size(40.dp)
-                .background(CreamColor, RoundedCornerShape(20.dp))
-                .border(2.dp, BlackColor, RoundedCornerShape(20.dp))
+                .size(FlippSpacing.MinTouchTarget)
                 .testTag("privacy_navbar_button")
         ) {
-            Icon(
-                imageVector = Icons.Default.Lock,
-                contentDescription = "Privacy Commitment",
-                tint = BlackColor,
-                modifier = Modifier.size(20.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .background(colors.candyYellow, CircleShape)
+                    .border(FlippBorders.Ui, InkColor, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = "Privacy Commitment",
+                    tint = InkColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }
@@ -243,72 +295,65 @@ fun Modifier.bottomBorder(bottom: Dp, color: Color): Modifier = this.drawBehind 
     val y = size.height - strokeWidth / 2
     drawLine(
         color = color,
-        start = androidx.compose.ui.geometry.Offset(0f, y),
-        end = androidx.compose.ui.geometry.Offset(size.width, y),
+        start = Offset(0f, y),
+        end = Offset(size.width, y),
         strokeWidth = strokeWidth
     )
 }
 
 @Composable
 fun BottomTrustBar() {
-    Column(
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        // Redesigned privacy bar from design HTML
+    val colors = FlippTheme.colors
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(BlackColor)
+                .background(InkColor)
                 .padding(horizontal = 24.dp, vertical = 14.dp),
-            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
                 Text(
                     text = "LOCAL ONLY",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Black,
-                    color = com.example.ui.theme.MintColor,
+                    style = FlippTheme.typography.monoSm,
+                    color = colors.candyMint,
                     modifier = Modifier.padding(bottom = 2.dp)
                 )
                 Text(
                     text = "100% Privacy-First",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = WhiteColor
+                    style = FlippTheme.typography.labelLg,
+                    color = Color.White
                 )
             }
-            // Trust element: Sky blue box with shield-like lock icon
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .background(com.example.ui.theme.SkyBlueColor, RoundedCornerShape(12.dp))
-                    .border(1.dp, WhiteColor, RoundedCornerShape(12.dp)),
+                    .background(colors.candyBlue, RoundedCornerShape(FlippRadius.Default))
+                    .border(FlippBorders.Ui, Color.White, RoundedCornerShape(FlippRadius.Default)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.Lock,
                     contentDescription = "Privacy protection",
-                    tint = BlackColor,
+                    tint = InkColor,
                     modifier = Modifier.size(20.dp)
                 )
             }
         }
-        
-        // Cream-colored disclaimer bar with uppercase tracking
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(CreamColor)
-                .topBorder(2.dp, BlackColor)
+                .background(colors.surfaceContainerLow)
+                .topBorder(FlippBorders.Ui, MaterialTheme.colorScheme.outline)
                 .padding(vertical = 12.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = "NO UPLOADS • NO ACCOUNTS • WORKS OFFLINE",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Black,
-                color = BlackColor,
+                style = FlippTheme.typography.monoSm,
+                color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center
             )
         }
@@ -320,8 +365,8 @@ private fun Modifier.topBorder(top: Dp, color: Color): Modifier = this.drawBehin
     val y = strokeWidth / 2
     drawLine(
         color = color,
-        start = androidx.compose.ui.geometry.Offset(0f, y),
-        end = androidx.compose.ui.geometry.Offset(size.width, y),
+        start = Offset(0f, y),
+        end = Offset(size.width, y),
         strokeWidth = strokeWidth
     )
 }
@@ -331,17 +376,18 @@ fun ToolBadge(
     text: String,
     backgroundColor: Color
 ) {
+    val resolvedBg = resolveAdaptiveSurface(backgroundColor)
+    val textColor = resolveOnSurfaceColor(resolvedBg)
     Box(
         modifier = Modifier
-            .background(backgroundColor, RoundedCornerShape(50))
-            .border(1.dp, BlackColor, RoundedCornerShape(50))
+            .background(resolvedBg, CircleShape)
+            .border(1.5.dp, if (resolvedBg.luminance() > 0.42f) InkColor else MaterialTheme.colorScheme.outline, CircleShape)
             .padding(horizontal = 10.dp, vertical = 3.dp)
     ) {
         Text(
             text = text,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Black,
-            color = BlackColor
+            style = FlippTheme.typography.monoSm.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+            color = textColor
         )
     }
 }
@@ -356,17 +402,20 @@ fun DropZone(
     errorText: String? = null,
     badgeColor: Color = WhiteColor
 ) {
+    val colors = FlippTheme.colors
+    val outline = MaterialTheme.colorScheme.outline
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(200.dp)
-            .background(Color(0xFFFAFAFA), RoundedCornerShape(16.dp))
+            .heightIn(min = 200.dp)
+            .background(colors.surfaceContainerLow, RoundedCornerShape(FlippRadius.Md))
             .drawBehind {
-                val strokeWidth = 2.dp.toPx()
+                val strokeWidth = FlippBorders.Ui.toPx()
                 drawRoundRect(
-                    color = BlackColor,
+                    color = outline,
                     style = Stroke(width = strokeWidth, pathEffect = dropZonePathEffect),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(16.dp.toPx())
+                    cornerRadius = CornerRadius(FlippRadius.Md.toPx())
                 )
             }
             .clickable(
@@ -378,60 +427,61 @@ fun DropZone(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight()
-                .padding(16.dp),
+                .padding(FlippSpacing.GutterLg),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center
+            verticalArrangement = Arrangement.Center
         ) {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = "Upload icon",
+            Box(
                 modifier = Modifier
-                    .padding(bottom = 12.dp)
-                    .size(36.dp),
-                tint = BlackColor
-            )
-            
+                    .padding(bottom = FlippSpacing.GutterMd)
+                    .size(48.dp)
+                    .background(colors.candyYellow, RoundedCornerShape(FlippRadius.Default))
+                    .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "Upload icon",
+                    modifier = Modifier.size(26.dp),
+                    tint = InkColor
+                )
+            }
+
             Text(
                 text = prompt,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                color = BlackColor,
+                style = FlippTheme.typography.titleMd,
+                color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center
             )
             Text(
                 text = "Accepts .pdf or images",
-                fontSize = 11.sp,
-                color = Color(0xFF888888),
+                style = FlippTheme.typography.bodyMd,
+                color = colors.onSurfaceVariant,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(bottom = 12.dp, top = 4.dp)
+                modifier = Modifier.padding(bottom = FlippSpacing.GutterMd, top = 4.dp)
             )
-            
-            // browse files button
+
             BrutalistShadowBox(
-                modifier = Modifier,
-                backgroundColor = WhiteColor,
-                cornerRadius = 10.dp,
+                backgroundColor = colors.candyYellow,
+                cornerRadius = FlippRadius.Default,
                 onClick = onBrowseClick,
                 testTag = "browse_files_button",
-                borderWidth = 2.dp
+                borderWidth = FlippBorders.Ui
             ) {
                 Text(
                     text = browseText,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = BlackColor,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                    style = FlippTheme.typography.labelLg,
+                    color = InkColor,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
                 )
             }
-            
+
             errorText?.let {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = it,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = RedColor,
+                    style = FlippTheme.typography.labelMd,
+                    color = MaterialTheme.colorScheme.error,
                     textAlign = TextAlign.Center
                 )
             }
@@ -471,10 +521,12 @@ fun StageProgressBar(
     progress: Float,
     label: String
 ) {
+    val colors = FlippTheme.colors
+    val clamped = progress.coerceIn(0f, 1f)
     BrutalistShadowBox(
         modifier = Modifier.fillMaxWidth(),
-        backgroundColor = Color(0xFFFAFAFA),
-        cornerRadius = 10.dp
+        backgroundColor = colors.surfaceContainerLow,
+        cornerRadius = FlippRadius.Default
     ) {
         Column(
             modifier = Modifier
@@ -482,38 +534,37 @@ fun StageProgressBar(
                 .padding(14.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = label,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = BlackColor
+                    style = FlippTheme.typography.labelMd,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "${(progress * 100).toInt()}%",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = BlackColor
+                    text = "${(clamped * 100).toInt()}%",
+                    style = FlippTheme.typography.monoSm.withTabularNums(),
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
-            
-            // Custom brutalist progress bar
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(10.dp)
-                    .progressSemantics(progress.coerceIn(0f, 1f))
-                    .background(WhiteColor, RoundedCornerShape(99.dp))
-                    .border(2.dp, BlackColor, RoundedCornerShape(99.dp))
+                    .height(12.dp)
+                    .progressSemantics(clamped)
+                    .background(colors.surfaceContainerLowest, CircleShape)
+                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(progress.coerceIn(0f, 1f))
+                        .fillMaxWidth(clamped)
                         .fillMaxHeight()
-                        .background(MintColor, RoundedCornerShape(99.dp))
+                        .background(colors.candyMint, CircleShape)
                 )
             }
         }
@@ -529,32 +580,32 @@ fun OptionPill(
     sublabel: String? = null,
     subtext: String? = null,
     badgeText: String? = null,
-    activeColor: Color = BlackColor,
-    activeTextColor: Color = WhiteColor,
+    activeColor: Color = CandyYellow,
+    activeTextColor: Color = InkColor,
     inactiveColor: Color = WhiteColor,
     inactiveTextColor: Color = BlackColor,
     selectedColor: Color? = null,
     testTag: String? = null
 ) {
+    val colors = FlippTheme.colors
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(FlippRadius.Default)
 
-    val resolvedActiveColor = selectedColor ?: activeColor
-    val resolvedActiveTextColor = if (selectedColor != null && activeColor == BlackColor && activeTextColor == WhiteColor) {
-        BlackColor
+    val resolvedActiveColor = resolveAdaptiveSurface(selectedColor ?: activeColor)
+    val resolvedInactiveColor = resolveAdaptiveSurface(inactiveColor)
+    val currentBg = if (selected) resolvedActiveColor else resolvedInactiveColor
+    val currentText = if (selected) {
+        if (resolvedActiveColor == BlackColor) Color.White else resolveOnSurfaceColor(resolvedActiveColor)
     } else {
-        activeTextColor
+        resolveOnSurfaceColor(resolvedInactiveColor)
     }
 
-    val currentBg = if (selected) resolvedActiveColor else inactiveColor
-    val currentText = if (selected) resolvedActiveTextColor else inactiveTextColor
-
-    val shadowOffset by animateDpAsState(
-        targetValue = if (isPressed) 0.dp else 2.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessHigh),
-        label = "pillShadow"
+    val pressShift by animateDpAsState(
+        targetValue = if (isPressed) FlippMotion.PressTranslation else 0.dp,
+        animationSpec = FlippMotion.pressSnapDpSpec(),
+        label = "pillPress"
     )
 
     val effectiveSubtext = subtext ?: sublabel
@@ -562,21 +613,32 @@ fun OptionPill(
     Box(
         modifier = modifier
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
-            .heightIn(min = 44.dp)
+            .heightIn(min = FlippSpacing.MinTouchTarget)
             .selectable(
                 selected = selected,
                 role = Role.RadioButton,
+                interactionSource = interactionSource,
+                indication = null,
                 onClick = {
                     try {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    } catch (_: Exception) {}
+                    } catch (_: Exception) {
+                    }
                     onClick()
                 }
             )
-            .offset(x = shadowOffset, y = shadowOffset)
+            .graphicsLayer {
+                translationX = pressShift.toPx()
+                translationY = pressShift.toPx()
+            }
+            .clip(shape)
             .background(currentBg, shape)
-            .border(2.dp, BlackColor, shape)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .border(
+                FlippBorders.Ui,
+                if (selected && currentBg.luminance() > 0.42f) InkColor else MaterialTheme.colorScheme.outline,
+                shape
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -589,8 +651,7 @@ fun OptionPill(
             ) {
                 Text(
                     text = label,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
+                    style = FlippTheme.typography.labelMd,
                     color = currentText,
                     textAlign = TextAlign.Center
                 )
@@ -598,17 +659,16 @@ fun OptionPill(
                     Box(
                         modifier = Modifier
                             .background(
-                                if (selected) WhiteColor else YellowColor,
+                                if (selected) Color.White else colors.candyYellow,
                                 RoundedCornerShape(4.dp)
                             )
-                            .border(1.dp, BlackColor, RoundedCornerShape(4.dp))
+                            .border(1.dp, InkColor, RoundedCornerShape(4.dp))
                             .padding(horizontal = 5.dp, vertical = 2.dp)
                     ) {
                         Text(
                             text = badgeText,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Black,
-                            color = BlackColor
+                            style = FlippTheme.typography.monoSm.copy(fontSize = 9.sp),
+                            color = InkColor
                         )
                     }
                 }
@@ -617,8 +677,7 @@ fun OptionPill(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = effectiveSubtext,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Normal,
+                    style = FlippTheme.typography.labelSm,
                     color = currentText.copy(alpha = 0.8f),
                     textAlign = TextAlign.Center
                 )
@@ -636,14 +695,14 @@ fun <T> NeobrutalistPillSelector(
     labelProvider: (T) -> String = { it.toString() },
     sublabelProvider: ((T) -> String)? = null,
     badgeProvider: ((T) -> String)? = null,
-    activeColor: Color = BlackColor,
-    activeTextColor: Color = WhiteColor,
+    activeColor: Color = CandyYellow,
+    activeTextColor: Color = InkColor,
     inactiveColor: Color = WhiteColor,
     inactiveTextColor: Color = BlackColor
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
     ) {
         options.forEach { option ->
             val isSelected = option == selectedOption
@@ -672,10 +731,13 @@ fun DocumentSummaryHeader(
     backgroundColor: Color = CreamColor,
     onRemoveClick: (() -> Unit)? = null
 ) {
+    val colors = FlippTheme.colors
+    val resolvedBg = resolveAdaptiveSurface(backgroundColor)
+    val onBg = resolveOnSurfaceColor(resolvedBg)
     BrutalistShadowBox(
         modifier = modifier.fillMaxWidth(),
-        backgroundColor = backgroundColor,
-        cornerRadius = 10.dp
+        backgroundColor = resolvedBg,
+        cornerRadius = FlippRadius.Default
     ) {
         Row(
             modifier = Modifier
@@ -691,22 +753,22 @@ fun DocumentSummaryHeader(
                 Box(
                     modifier = Modifier
                         .size(44.dp)
-                        .background(YellowColor, RoundedCornerShape(8.dp))
-                        .border(2.dp, BlackColor, RoundedCornerShape(8.dp)),
+                        .background(colors.candyYellow, RoundedCornerShape(FlippRadius.Sm))
+                        .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Sm)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "📄",
-                        fontSize = 20.sp
+                        text = "PDF",
+                        style = FlippTheme.typography.labelMd,
+                        color = InkColor
                     )
                 }
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text(
                         text = filename,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Black,
-                        color = BlackColor,
+                        style = FlippTheme.typography.titleMd,
+                        color = onBg,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -717,12 +779,12 @@ fun DocumentSummaryHeader(
                     ) {
                         ToolBadge(
                             text = if (pageCount == 1) "1 PAGE" else "$pageCount PAGES",
-                            backgroundColor = WhiteColor
+                            backgroundColor = colors.surfaceContainerLowest
                         )
                         if (!fileSizeString.isNullOrEmpty()) {
                             ToolBadge(
                                 text = fileSizeString,
-                                backgroundColor = WhiteColor
+                                backgroundColor = colors.surfaceContainerLowest
                             )
                         }
                     }
@@ -731,17 +793,22 @@ fun DocumentSummaryHeader(
             if (onRemoveClick != null) {
                 IconButton(
                     onClick = onRemoveClick,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .background(WhiteColor, RoundedCornerShape(8.dp))
-                        .border(1.5.dp, BlackColor, RoundedCornerShape(8.dp))
+                    modifier = Modifier.size(FlippSpacing.MinTouchTarget)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Remove file",
-                        tint = BlackColor,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .background(colors.surfaceContainerLowest, RoundedCornerShape(FlippRadius.Sm))
+                            .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, RoundedCornerShape(FlippRadius.Sm)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Remove file",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }
@@ -829,10 +896,13 @@ fun ThumbnailCard(
     onClick: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null
 ) {
+    val colors = FlippTheme.colors
+    val cardBg = if (isSelected) MaterialTheme.colorScheme.primaryContainer else colors.surfaceContainerLowest
+    val onCard = resolveOnSurfaceColor(cardBg)
     BrutalistShadowBox(
         modifier = modifier,
-        backgroundColor = if (isSelected) YellowColor.copy(alpha = 0.25f) else WhiteColor,
-        cornerRadius = 10.dp,
+        backgroundColor = cardBg,
+        cornerRadius = FlippRadius.Default,
         onClick = onClick,
         onClickLabel = "Select $label"
     ) {
@@ -846,8 +916,8 @@ fun ThumbnailCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(130.dp)
-                    .background(Color(0xFFEEEEEE), RoundedCornerShape(6.dp))
-                    .border(1.dp, BlackColor, RoundedCornerShape(6.dp)),
+                    .background(colors.surfaceContainer, RoundedCornerShape(6.dp))
+                    .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Image(
@@ -860,17 +930,22 @@ fun ThumbnailCard(
                         onClick = onDelete,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(4.dp)
-                            .size(28.dp)
-                            .background(RedColor, RoundedCornerShape(4.dp))
-                            .border(1.dp, BlackColor, RoundedCornerShape(4.dp))
+                            .size(FlippSpacing.MinTouchTarget)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Delete $label",
-                            tint = WhiteColor,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .background(colors.candyCoral, RoundedCornerShape(6.dp))
+                                .border(1.5.dp, InkColor, RoundedCornerShape(6.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Delete $label",
+                                tint = InkColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -882,22 +957,21 @@ fun ThumbnailCard(
             ) {
                 Text(
                     text = label,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = BlackColor
+                    style = FlippTheme.typography.monoSm,
+                    color = onCard
                 )
                 if (isSelected) {
                     Box(
                         modifier = Modifier
                             .size(18.dp)
-                            .background(MintColor, RoundedCornerShape(9.dp))
-                            .border(1.dp, BlackColor, RoundedCornerShape(9.dp)),
+                            .background(colors.candyMint, CircleShape)
+                            .border(1.5.dp, InkColor, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Check,
                             contentDescription = "Selected",
-                            tint = BlackColor,
+                            tint = InkColor,
                             modifier = Modifier.size(12.dp)
                         )
                     }
@@ -916,12 +990,14 @@ fun ResultsHeroBanner(
     modifier: Modifier = Modifier,
     secondaryButtonText: String? = "Convert another file ↺",
     onSecondaryClick: (() -> Unit)? = null,
-    bannerColor: Color = MintColor
+    bannerColor: Color = CandyMint
 ) {
+    val resolvedBg = resolveAdaptiveSurface(bannerColor)
+    val onBg = resolveOnSurfaceColor(resolvedBg)
     BrutalistShadowBox(
         modifier = modifier.fillMaxWidth(),
-        backgroundColor = bannerColor,
-        cornerRadius = 16.dp
+        backgroundColor = resolvedBg,
+        cornerRadius = FlippRadius.Md
     ) {
         Column(
             modifier = Modifier
@@ -931,18 +1007,16 @@ fun ResultsHeroBanner(
         ) {
             Text(
                 text = title,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Black,
-                color = BlackColor,
+                style = FlippTheme.typography.headlineMd,
+                color = onBg,
                 textAlign = TextAlign.Center
             )
             if (!subtitle.isNullOrEmpty()) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = subtitle,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = BlackColor.copy(alpha = 0.85f),
+                    style = FlippTheme.typography.bodyMd,
+                    color = onBg.copy(alpha = 0.85f),
                     textAlign = TextAlign.Center
                 )
             }
@@ -950,25 +1024,26 @@ fun ResultsHeroBanner(
             BrutalistButton(
                 text = primaryButtonText,
                 onClick = onPrimaryClick,
-                backgroundColor = YellowColor,
+                backgroundColor = CandyYellow,
                 modifier = Modifier.fillMaxWidth()
             )
             if (!secondaryButtonText.isNullOrEmpty() && onSecondaryClick != null) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Box(
                     modifier = Modifier
+                        .heightIn(min = FlippSpacing.MinTouchTarget)
                         .clickable(
                             role = Role.Button,
                             onClickLabel = secondaryButtonText,
                             onClick = onSecondaryClick
                         )
-                        .padding(vertical = 4.dp, horizontal = 8.dp)
+                        .padding(vertical = 8.dp, horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = secondaryButtonText,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BlackColor,
+                        style = FlippTheme.typography.labelLg,
+                        color = onBg,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -1009,10 +1084,11 @@ fun IndividualOutputCard(
     onShareClick: (() -> Unit)? = null,
     buttonText: String = "Download"
 ) {
+    val colors = FlippTheme.colors
     BrutalistShadowBox(
         modifier = modifier.fillMaxWidth(),
-        backgroundColor = WhiteColor,
-        cornerRadius = 10.dp
+        backgroundColor = colors.surfaceContainerLowest,
+        cornerRadius = FlippRadius.Default
     ) {
         Row(
             modifier = Modifier
@@ -1028,8 +1104,8 @@ fun IndividualOutputCard(
                 Box(
                     modifier = Modifier
                         .size(54.dp, 70.dp)
-                        .background(Color(0xFFEEEEEE), RoundedCornerShape(6.dp))
-                        .border(1.5.dp, BlackColor, RoundedCornerShape(6.dp)),
+                        .background(colors.surfaceContainer, RoundedCornerShape(6.dp))
+                        .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     if (bitmap != null) {
@@ -1040,8 +1116,9 @@ fun IndividualOutputCard(
                         )
                     } else {
                         Text(
-                            text = "🖼️",
-                            fontSize = 24.sp
+                            text = "IMG",
+                            style = FlippTheme.typography.monoSm,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -1049,53 +1126,55 @@ fun IndividualOutputCard(
                 Column {
                     Text(
                         text = label,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Black,
-                        color = BlackColor,
+                        style = FlippTheme.typography.titleMd,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = "Page ${pageIndex + 1}",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = BlackColor.copy(alpha = 0.6f)
+                        style = FlippTheme.typography.monoSm,
+                        color = colors.onSurfaceVariant
                     )
                 }
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (onShareClick != null) {
                     IconButton(
                         onClick = onShareClick,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .background(CreamColor, RoundedCornerShape(8.dp))
-                            .border(1.5.dp, BlackColor, RoundedCornerShape(8.dp))
+                        modifier = Modifier.size(FlippSpacing.MinTouchTarget)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Share,
-                            contentDescription = "Share $label",
-                            tint = BlackColor,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .background(colors.surfaceContainerLow, RoundedCornerShape(FlippRadius.Sm))
+                                .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, RoundedCornerShape(FlippRadius.Sm)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = "Share $label",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
                 BrutalistShadowBox(
-                    backgroundColor = YellowColor,
-                    cornerRadius = 8.dp,
+                    backgroundColor = colors.candyYellow,
+                    cornerRadius = FlippRadius.Sm,
                     onClick = onSaveClick,
-                    borderWidth = 1.5.dp
+                    borderWidth = FlippBorders.Ui
                 ) {
                     Text(
                         text = buttonText,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Black,
-                        color = BlackColor,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        style = FlippTheme.typography.labelMd,
+                        color = InkColor,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                     )
                 }
             }
@@ -1109,46 +1188,56 @@ fun ToolScreenTemplate(
     desc: String,
     badgeLabel: String,
     onBack: () -> Unit,
-    badgeColor: androidx.compose.ui.graphics.Color,
+    badgeColor: Color,
     content: @Composable () -> Unit
 ) {
+    val colors = FlippTheme.colors
+    val outline = MaterialTheme.colorScheme.outline
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(WhiteColor)
+            .background(MaterialTheme.colorScheme.surface)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface)
+                .statusBarsPadding()
                 .height(64.dp)
-                .background(WhiteColor)
-                .bottomBorder(2.dp, BlackColor)
-                .padding(horizontal = 16.dp)
+                .bottomBorder(FlippBorders.Ui, outline)
+                .padding(horizontal = FlippSpacing.GutterLg)
         ) {
             IconButton(
                 onClick = onBack,
                 modifier = Modifier
-                    .size(36.dp)
-                    .background(WhiteColor, RoundedCornerShape(6.dp))
-                    .border(2.dp, BlackColor, RoundedCornerShape(6.dp))
+                    .size(FlippSpacing.MinTouchTarget)
+                    .testTag("back_button")
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Navigate back",
-                    tint = BlackColor
-                )
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(colors.surfaceContainerLowest, RoundedCornerShape(FlippRadius.Default))
+                        .border(FlippBorders.Ui, outline, RoundedCornerShape(FlippRadius.Default)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Navigate back",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
             }
             Text(
                 text = title,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = BlackColor,
+                style = FlippTheme.typography.titleLg,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 12.dp),
                 textAlign = TextAlign.Center,
-                letterSpacing = (-0.02).em
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             ToolBadge(text = badgeLabel, backgroundColor = badgeColor)
         }
@@ -1156,32 +1245,33 @@ fun ToolScreenTemplate(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = FlippSpacing.PageMargin, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterLg)
         ) {
+            val resolvedCardBg = resolveAdaptiveSurface(badgeColor)
+            val onCard = resolveOnSurfaceColor(resolvedCardBg)
             BrutalistShadowBox(
                 modifier = Modifier.fillMaxWidth(),
-                backgroundColor = badgeColor,
-                cornerRadius = 16.dp
+                backgroundColor = resolvedCardBg,
+                cornerRadius = FlippRadius.Md
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp)
+                        .padding(FlippSpacing.GutterLg)
                 ) {
                     Text(
                         text = title,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Black,
-                        color = BlackColor,
-                        letterSpacing = (-0.02).em,
+                        style = FlippTheme.typography.headlineMd,
+                        color = onCard,
                         modifier = Modifier.padding(bottom = 4.dp)
                     )
                     Text(
                         text = desc,
-                        fontSize = 12.sp,
-                        color = Color(0xFF333333),
-                        lineHeight = 18.sp
+                        style = FlippTheme.typography.bodyMd,
+                        color = onCard.copy(alpha = 0.85f)
                     )
                 }
             }
@@ -1192,56 +1282,60 @@ fun ToolScreenTemplate(
 
 // ---------------------- REUSABLE FEATURE-PAGE ARCHITECTURE ----------------------
 
-/**
- * Universal Neobrutalist Scaffold for all Flipp feature screens.
- * Implements clean white primary background with controlled color accents,
- * WCAG 2.1 AA accessible navigation, compact tool identity, and subtle privacy reassurance.
- */
 @Composable
 fun FeaturePageScaffold(
     title: String,
     desc: String,
     badgeLabel: String,
     onBack: () -> Unit,
-    badgeColor: Color = YellowColor,
+    badgeColor: Color = CandyYellow,
     privacyReassurance: String = "100% on-device • Never leaves your phone",
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val colors = FlippTheme.colors
+    val outline = MaterialTheme.colorScheme.outline
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(WhiteColor)
+            .background(MaterialTheme.colorScheme.surface)
     ) {
-        // App Bar
+        // Candy Brutalism App Bar with statusBarsPadding & 48dp touch target back button
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface)
+                .statusBarsPadding()
                 .height(64.dp)
-                .background(WhiteColor)
-                .bottomBorder(2.dp, BlackColor)
-                .padding(horizontal = 16.dp)
+                .bottomBorder(FlippBorders.Ui, outline)
+                .padding(horizontal = FlippSpacing.GutterLg)
         ) {
             IconButton(
                 onClick = onBack,
                 modifier = Modifier
-                    .size(40.dp)
-                    .background(WhiteColor, RoundedCornerShape(8.dp))
-                    .border(2.dp, BlackColor, RoundedCornerShape(8.dp))
+                    .size(FlippSpacing.MinTouchTarget)
                     .testTag("back_button")
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Navigate back",
-                    tint = BlackColor,
-                    modifier = Modifier.size(20.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(colors.surfaceContainerLowest, RoundedCornerShape(FlippRadius.Default))
+                        .border(FlippBorders.Ui, outline, RoundedCornerShape(FlippRadius.Default)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Navigate back",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
             Text(
                 text = title,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = BlackColor,
+                style = FlippTheme.typography.titleLg,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
                     .weight(1f)
                     .padding(horizontal = 12.dp),
@@ -1252,77 +1346,77 @@ fun FeaturePageScaffold(
             ToolBadge(text = badgeLabel, backgroundColor = badgeColor)
         }
 
-        // Scrollable content body
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+        // Scrollable content body with responsive max width and edge-to-edge bottom clearance
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
         ) {
-            // Compact Tool Identity & Header Card
-            BrutalistShadowBox(
-                modifier = Modifier.fillMaxWidth(),
-                backgroundColor = WhiteColor,
-                cornerRadius = 14.dp
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 680.dp)
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = FlippSpacing.PageMargin, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterLg)
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp)
+                BrutalistShadowBox(
+                    modifier = Modifier.fillMaxWidth(),
+                    backgroundColor = colors.surfaceContainerLowest,
+                    cornerRadius = FlippRadius.Md
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Column(modifier = Modifier.padding(FlippSpacing.GutterLg)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = title,
+                                style = FlippTheme.typography.headlineMd,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            ToolBadge(text = badgeLabel, backgroundColor = badgeColor)
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = title,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Black,
-                            color = BlackColor
+                            text = desc,
+                            style = FlippTheme.typography.bodyMd,
+                            color = colors.onSurfaceVariant
                         )
-                        ToolBadge(text = badgeLabel, backgroundColor = badgeColor)
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = desc,
-                        fontSize = 13.sp,
-                        color = Color(0xFF444444),
-                        lineHeight = 18.sp
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    // Subtle Privacy Reassurance Pill
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .background(CreamColor, RoundedCornerShape(50))
-                            .border(1.dp, BlackColor, RoundedCornerShape(50))
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = "Privacy guaranteed",
-                            tint = BlackColor,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = privacyReassurance,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = BlackColor
-                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .background(colors.candyLavender, CircleShape)
+                                .border(1.5.dp, InkColor, CircleShape)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = "Privacy guaranteed",
+                                tint = InkColor,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = privacyReassurance,
+                                style = FlippTheme.typography.labelSm,
+                                color = InkColor
+                            )
+                        }
                     }
                 }
-            }
 
-            content()
+                content()
+            }
         }
     }
 }
 
-/**
- * State 2 (File Selected): Represents the chosen document with metadata and actions.
- */
 @Composable
 fun SelectedFileCard(
     fileName: String,
@@ -1330,14 +1424,15 @@ fun SelectedFileCard(
     fileSizeStr: String? = null,
     pageCount: Int? = null,
     fileTypeBadge: String = "PDF",
-    badgeColor: Color = YellowColor,
+    badgeColor: Color = CandyYellow,
     previewBitmap: Bitmap? = null,
     onChangeFile: (() -> Unit)? = null
 ) {
+    val colors = FlippTheme.colors
     BrutalistShadowBox(
         modifier = modifier.fillMaxWidth(),
-        backgroundColor = CreamColor,
-        cornerRadius = 12.dp
+        backgroundColor = colors.surfaceContainerLow,
+        cornerRadius = FlippRadius.Default
     ) {
         Row(
             modifier = Modifier
@@ -1351,22 +1446,21 @@ fun SelectedFileCard(
                     contentDescription = "Document thumbnail preview",
                     modifier = Modifier
                         .size(48.dp)
-                        .background(WhiteColor, RoundedCornerShape(6.dp))
-                        .border(1.5.dp, BlackColor, RoundedCornerShape(6.dp))
+                        .background(colors.surfaceContainerLowest, RoundedCornerShape(6.dp))
+                        .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))
                 )
             } else {
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .background(WhiteColor, RoundedCornerShape(8.dp))
-                        .border(2.dp, BlackColor, RoundedCornerShape(8.dp)),
+                        .background(colors.surfaceContainerLowest, RoundedCornerShape(FlippRadius.Sm))
+                        .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, RoundedCornerShape(FlippRadius.Sm)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = fileTypeBadge,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Black,
-                        color = BlackColor
+                        style = FlippTheme.typography.monoSm,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -1376,9 +1470,8 @@ fun SelectedFileCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = fileName,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = BlackColor,
+                    style = FlippTheme.typography.titleMd,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1391,47 +1484,47 @@ fun SelectedFileCard(
                     if (pageCount != null && pageCount > 0) {
                         Text(
                             text = "$pageCount pages",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF555555)
+                            style = FlippTheme.typography.monoSm,
+                            color = colors.onSurfaceVariant
                         )
                     }
                     if (fileSizeStr != null) {
                         Text(
                             text = "• $fileSizeStr",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFF666666)
+                            style = FlippTheme.typography.monoSm,
+                            color = colors.onSurfaceVariant
                         )
                     }
                 }
             }
 
             if (onChangeFile != null) {
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 IconButton(
                     onClick = onChangeFile,
                     modifier = Modifier
-                        .size(40.dp)
-                        .background(WhiteColor, RoundedCornerShape(8.dp))
-                        .border(2.dp, BlackColor, RoundedCornerShape(8.dp))
+                        .size(FlippSpacing.MinTouchTarget)
                         .testTag("change_file_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Change file",
-                        tint = BlackColor,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(colors.surfaceContainerLowest, RoundedCornerShape(FlippRadius.Sm))
+                            .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, RoundedCornerShape(FlippRadius.Sm)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Change file",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }
     }
 }
-
-/**
- * State 3: Neobrutalist option pill for settings. Meets WCAG 2.1 AA touch target standards (>= 48dp).
- */
 
 @Composable
 fun <T> NeobrutalistPillGroup(
@@ -1442,20 +1535,18 @@ fun <T> NeobrutalistPillGroup(
     labelProvider: (T) -> String,
     modifier: Modifier = Modifier,
     subtextProvider: ((T) -> String?)? = null,
-    selectedColor: Color = FlippYellow
+    selectedColor: Color = CandyYellow
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
             text = title,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Black,
-            color = BlackColor,
-            letterSpacing = 0.5.sp,
+            style = FlippTheme.typography.labelMd,
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(bottom = 6.dp)
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
         ) {
             options.forEach { option ->
                 val isSelected = option == selectedOption
@@ -1472,9 +1563,6 @@ fun <T> NeobrutalistPillGroup(
     }
 }
 
-/**
- * State 3: Progressive-disclosure expandable settings container.
- */
 @Composable
 fun CollapsibleSettingsCard(
     modifier: Modifier = Modifier,
@@ -1483,11 +1571,12 @@ fun CollapsibleSettingsCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     var isExpanded by rememberSaveable { mutableStateOf(initiallyExpanded) }
+    val colors = FlippTheme.colors
 
     BrutalistShadowBox(
         modifier = modifier.fillMaxWidth(),
-        backgroundColor = WhiteColor,
-        cornerRadius = 12.dp
+        backgroundColor = colors.surfaceContainerLowest,
+        cornerRadius = FlippRadius.Default
     ) {
         Column(
             modifier = Modifier
@@ -1497,6 +1586,7 @@ fun CollapsibleSettingsCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = FlippSpacing.MinTouchTarget)
                     .clickable(
                         role = Role.Button,
                         onClickLabel = if (isExpanded) "Collapse settings" else "Expand settings",
@@ -1507,27 +1597,23 @@ fun CollapsibleSettingsCard(
             ) {
                 Text(
                     text = title,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = BlackColor
+                    style = FlippTheme.typography.titleMd,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Icon(
                     imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                     contentDescription = if (isExpanded) "Collapse" else "Expand",
-                    tint = BlackColor
+                    tint = MaterialTheme.colorScheme.onSurface
                 )
             }
             if (isExpanded) {
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 content()
             }
         }
     }
 }
 
-/**
- * State 3: Position Grid Selector for watermarking & page numbering.
- */
 @Composable
 fun PositionGridSelector(
     selectedPosition: String,
@@ -1535,13 +1621,12 @@ fun PositionGridSelector(
     positions: List<Pair<String, String>>,
     modifier: Modifier = Modifier
 ) {
+    val colors = FlippTheme.colors
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
             text = "POSITION",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Black,
-            color = BlackColor,
-            letterSpacing = 0.5.sp,
+            style = FlippTheme.typography.labelMd,
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(bottom = 8.dp)
         )
         val chunked = positions.chunked(3)
@@ -1553,24 +1638,30 @@ fun PositionGridSelector(
                 ) {
                     rowItems.forEach { (key, label) ->
                         val isSelected = key == selectedPosition
+                        val cellBg = if (isSelected) colors.candyYellow else colors.surfaceContainerLowest
+                        val cellText = resolveOnSurfaceColor(cellBg)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .heightIn(min = FlippSpacing.MinTouchTarget)
                                 .selectable(
                                     selected = isSelected,
                                     role = Role.RadioButton,
                                     onClick = { onPositionSelected(key) }
                                 )
-                                .background(if (isSelected) FlippYellow else WhiteColor, RoundedCornerShape(8.dp))
-                                .border(2.dp, BlackColor, RoundedCornerShape(8.dp))
+                                .background(cellBg, RoundedCornerShape(FlippRadius.Sm))
+                                .border(
+                                    FlippBorders.Ui,
+                                    if (isSelected) InkColor else MaterialTheme.colorScheme.outline,
+                                    RoundedCornerShape(FlippRadius.Sm)
+                                )
                                 .padding(vertical = 12.dp, horizontal = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = label,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold,
-                                color = BlackColor,
+                                style = FlippTheme.typography.labelSm,
+                                color = cellText,
                                 textAlign = TextAlign.Center
                             )
                         }
@@ -1581,9 +1672,6 @@ fun PositionGridSelector(
     }
 }
 
-/**
- * State 1 (Idle): Explanatory How It Works guide card.
- */
 @Composable
 fun FeatureHowItWorksCard(
     modifier: Modifier = Modifier,
@@ -1591,18 +1679,21 @@ fun FeatureHowItWorksCard(
     step2: String = "Customize processing options",
     step3: String = "Export and save locally"
 ) {
+    val colors = FlippTheme.colors
     BrutalistShadowBox(
         modifier = modifier.fillMaxWidth(),
-        backgroundColor = CreamColor,
-        cornerRadius = 12.dp
+        backgroundColor = colors.surfaceContainerLow,
+        cornerRadius = FlippRadius.Default
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp)
+        ) {
             Text(
                 text = "HOW IT WORKS",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Black,
-                color = BlackColor,
-                letterSpacing = 0.5.sp
+                style = FlippTheme.typography.monoSm,
+                color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(10.dp))
             listOf("1" to step1, "2" to step2, "3" to step3).forEach { (num, text) ->
@@ -1612,24 +1703,29 @@ fun FeatureHowItWorksCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(22.dp)
-                            .background(FlippYellow, RoundedCornerShape(50))
-                            .border(1.5.dp, BlackColor, RoundedCornerShape(50)),
+                            .size(24.dp)
+                            .background(colors.candyYellow, CircleShape)
+                            .border(FlippBorders.Ui, InkColor, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(text = num, fontSize = 11.sp, fontWeight = FontWeight.Black, color = BlackColor)
+                        Text(
+                            text = num,
+                            style = FlippTheme.typography.monoSm,
+                            color = InkColor
+                        )
                     }
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text(text = text, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = BlackColor)
+                    Text(
+                        text = text,
+                        style = FlippTheme.typography.bodyMd,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                 }
             }
         }
     }
 }
 
-/**
- * State 4 (Processing): Dedicated card showing progress, label, and device privacy assurance.
- */
 @Composable
 fun ProcessingStageCard(
     progress: Float,
@@ -1637,10 +1733,11 @@ fun ProcessingStageCard(
     modifier: Modifier = Modifier,
     stepDetails: String? = null
 ) {
+    val colors = FlippTheme.colors
     BrutalistShadowBox(
         modifier = modifier.fillMaxWidth(),
-        backgroundColor = WhiteColor,
-        cornerRadius = 14.dp
+        backgroundColor = colors.surfaceContainerLowest,
+        cornerRadius = FlippRadius.Md
     ) {
         Column(
             modifier = Modifier
@@ -1650,17 +1747,16 @@ fun ProcessingStageCard(
         ) {
             Text(
                 text = statusText,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Black,
-                color = BlackColor,
+                style = FlippTheme.typography.titleLg,
+                color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center
             )
             if (stepDetails != null) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = stepDetails,
-                    fontSize = 12.sp,
-                    color = Color(0xFF666666),
+                    style = FlippTheme.typography.bodyMd,
+                    color = colors.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
             }
@@ -1674,24 +1770,20 @@ fun ProcessingStageCard(
                 Icon(
                     imageVector = Icons.Default.Lock,
                     contentDescription = "On-device processing",
-                    tint = BlackColor,
+                    tint = colors.onSurfaceVariant,
                     modifier = Modifier.size(12.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = "Processing locally on your device",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color(0xFF555555)
+                    style = FlippTheme.typography.bodyMd,
+                    color = colors.onSurfaceVariant
                 )
             }
         }
     }
 }
 
-/**
- * State 5 (Completed): High-contrast results celebration hero card.
- */
 @Composable
 fun CompletedHeroCard(
     modifier: Modifier = Modifier,
@@ -1701,12 +1793,14 @@ fun CompletedHeroCard(
     onPrimaryClick: () -> Unit,
     secondaryButtonText: String = "Convert Another ↺",
     onSecondaryClick: () -> Unit,
-    accentColor: Color = MintColor
+    accentColor: Color = CandyMint
 ) {
+    val resolvedBg = resolveAdaptiveSurface(accentColor)
+    val onBg = resolveOnSurfaceColor(resolvedBg)
     BrutalistShadowBox(
         modifier = modifier.fillMaxWidth(),
-        backgroundColor = accentColor,
-        cornerRadius = 16.dp
+        backgroundColor = resolvedBg,
+        cornerRadius = FlippRadius.Md
     ) {
         Column(
             modifier = Modifier
@@ -1716,39 +1810,35 @@ fun CompletedHeroCard(
         ) {
             Text(
                 text = title,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Black,
-                color = BlackColor,
+                style = FlippTheme.typography.headlineMd,
+                color = onBg,
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = subtitle,
-                fontSize = 13.sp,
-                color = Color(0xFF222222),
+                style = FlippTheme.typography.bodyMd,
+                color = onBg.copy(alpha = 0.85f),
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(20.dp))
             BrutalistButton(
                 text = primaryButtonText,
                 onClick = onPrimaryClick,
-                backgroundColor = FlippYellow,
+                backgroundColor = CandyYellow,
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(modifier = Modifier.height(10.dp))
             BrutalistButton(
                 text = secondaryButtonText,
                 onClick = onSecondaryClick,
-                backgroundColor = WhiteColor,
+                backgroundColor = FlippTheme.colors.surfaceContainerLowest,
                 modifier = Modifier.fillMaxWidth()
             )
         }
     }
 }
 
-/**
- * State 5 (Completed): Individual page/file result card for bulk tools (PDF to PNG, Split PDF).
- */
 @Composable
 fun IndividualOutputCard(
     title: String,
@@ -1756,10 +1846,11 @@ fun IndividualOutputCard(
     onSave: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = FlippTheme.colors
     BrutalistShadowBox(
         modifier = modifier.fillMaxWidth(),
-        backgroundColor = WhiteColor,
-        cornerRadius = 10.dp
+        backgroundColor = colors.surfaceContainerLowest,
+        cornerRadius = FlippRadius.Default
     ) {
         Row(
             modifier = Modifier
@@ -1773,16 +1864,15 @@ fun IndividualOutputCard(
                     contentDescription = "Page thumbnail for $title",
                     modifier = Modifier
                         .size(56.dp)
-                        .background(CreamColor, RoundedCornerShape(6.dp))
-                        .border(1.5.dp, BlackColor, RoundedCornerShape(6.dp))
+                        .background(colors.surfaceContainerLow, RoundedCornerShape(6.dp))
+                        .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
             Text(
                 text = title,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = BlackColor,
+                style = FlippTheme.typography.titleMd,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1791,16 +1881,13 @@ fun IndividualOutputCard(
             BrutalistButton(
                 text = "Save",
                 onClick = onSave,
-                backgroundColor = FlippYellow,
+                backgroundColor = CandyYellow,
                 modifier = Modifier.widthIn(min = 90.dp)
             )
         }
     }
 }
 
-/**
- * Error State Card: High-contrast error message and retry action.
- */
 @Composable
 fun ErrorCard(
     errorMessage: String,
@@ -1808,44 +1895,42 @@ fun ErrorCard(
     onDismissOrRetry: (() -> Unit)? = null,
     retryButtonText: String = "Try Again"
 ) {
+    val colors = FlippTheme.colors
+    val container = MaterialTheme.colorScheme.errorContainer
+    val onContainer = MaterialTheme.colorScheme.onErrorContainer
     BrutalistShadowBox(
         modifier = modifier.fillMaxWidth(),
-        backgroundColor = Color(0xFFFFEBEA),
-        cornerRadius = 12.dp
+        backgroundColor = container,
+        cornerRadius = FlippRadius.Default
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp)
+                .padding(FlippSpacing.GutterLg)
         ) {
             Text(
                 text = "⚠️ Operation Failed",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Black,
-                color = RedColor
+                style = FlippTheme.typography.titleMd,
+                color = onContainer
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = errorMessage,
-                fontSize = 13.sp,
-                color = BlackColor,
-                lineHeight = 18.sp
+                style = FlippTheme.typography.bodyMd,
+                color = onContainer
             )
             if (onDismissOrRetry != null) {
                 Spacer(modifier = Modifier.height(14.dp))
                 BrutalistButton(
                     text = retryButtonText,
                     onClick = onDismissOrRetry,
-                    backgroundColor = WhiteColor
+                    backgroundColor = colors.surfaceContainerLowest
                 )
             }
         }
     }
 }
 
-/**
- * Item card for multi-file tools (Merge PDF, Images to PDF) supporting reordering and removal.
- */
 @Composable
 fun MultiFileQueueCard(
     index: Int,
@@ -1858,10 +1943,11 @@ fun MultiFileQueueCard(
     canMoveUp: Boolean = true,
     canMoveDown: Boolean = true
 ) {
+    val colors = FlippTheme.colors
     BrutalistShadowBox(
         modifier = modifier.fillMaxWidth(),
-        backgroundColor = WhiteColor,
-        cornerRadius = 10.dp
+        backgroundColor = colors.surfaceContainerLowest,
+        cornerRadius = FlippRadius.Default
     ) {
         Row(
             modifier = Modifier
@@ -1872,32 +1958,30 @@ fun MultiFileQueueCard(
             Box(
                 modifier = Modifier
                     .size(28.dp)
-                    .background(FlippYellow, RoundedCornerShape(6.dp))
-                    .border(1.5.dp, BlackColor, RoundedCornerShape(6.dp)),
+                    .background(colors.candyYellow, RoundedCornerShape(6.dp))
+                    .border(1.5.dp, InkColor, RoundedCornerShape(6.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "${index + 1}",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Black,
-                    color = BlackColor
+                    style = FlippTheme.typography.monoSm,
+                    color = InkColor
                 )
             }
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = fileName,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = BlackColor,
+                    style = FlippTheme.typography.titleMd,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (fileSizeStr != null) {
                     Text(
                         text = fileSizeStr,
-                        fontSize = 11.sp,
-                        color = Color(0xFF666666)
+                        style = FlippTheme.typography.monoSm,
+                        color = colors.onSurfaceVariant
                     )
                 }
             }
@@ -1906,12 +1990,12 @@ fun MultiFileQueueCard(
                     IconButton(
                         onClick = onMoveUp,
                         enabled = canMoveUp,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(FlippSpacing.MinTouchTarget)
                     ) {
                         Icon(
                             imageVector = Icons.Default.KeyboardArrowUp,
                             contentDescription = "Move item ${index + 1} up",
-                            tint = if (canMoveUp) BlackColor else Color.LightGray,
+                            tint = if (canMoveUp) MaterialTheme.colorScheme.onSurface else colors.outlineVariant,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -1920,12 +2004,12 @@ fun MultiFileQueueCard(
                     IconButton(
                         onClick = onMoveDown,
                         enabled = canMoveDown,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(FlippSpacing.MinTouchTarget)
                     ) {
                         Icon(
                             imageVector = Icons.Default.KeyboardArrowDown,
                             contentDescription = "Move item ${index + 1} down",
-                            tint = if (canMoveDown) BlackColor else Color.LightGray,
+                            tint = if (canMoveDown) MaterialTheme.colorScheme.onSurface else colors.outlineVariant,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -1933,12 +2017,12 @@ fun MultiFileQueueCard(
                 if (onRemove != null) {
                     IconButton(
                         onClick = onRemove,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(FlippSpacing.MinTouchTarget)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Delete,
                             contentDescription = "Remove item ${index + 1}",
-                            tint = RedColor,
+                            tint = MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -1948,9 +2032,6 @@ fun MultiFileQueueCard(
     }
 }
 
-/**
- * Interactive thumbnail card for page management (Delete PDF Pages, Rearrange PDF).
- */
 @Composable
 fun InteractivePageThumbnailCard(
     pageIndex: Int,
@@ -1959,11 +2040,13 @@ fun InteractivePageThumbnailCard(
     isMarkedForDeletion: Boolean = false,
     onDeleteToggle: (() -> Unit)? = null
 ) {
-    val backgroundColor = if (isMarkedForDeletion) Color(0xFFFFD2D2) else WhiteColor
+    val colors = FlippTheme.colors
+    val backgroundColor = if (isMarkedForDeletion) MaterialTheme.colorScheme.errorContainer else colors.surfaceContainerLowest
+    val onBg = resolveOnSurfaceColor(backgroundColor)
     BrutalistShadowBox(
         modifier = modifier.fillMaxWidth(),
         backgroundColor = backgroundColor,
-        cornerRadius = 10.dp
+        cornerRadius = FlippRadius.Default
     ) {
         Column(
             modifier = Modifier
@@ -1975,8 +2058,8 @@ fun InteractivePageThumbnailCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(130.dp)
-                    .background(CreamColor, RoundedCornerShape(6.dp))
-                    .border(1.5.dp, BlackColor, RoundedCornerShape(6.dp)),
+                    .background(colors.surfaceContainerLow, RoundedCornerShape(6.dp))
+                    .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 if (bitmap != null) {
@@ -1988,9 +2071,8 @@ fun InteractivePageThumbnailCard(
                 } else {
                     Text(
                         text = "Page ${pageIndex + 1}",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BlackColor
+                        style = FlippTheme.typography.monoSm,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
                 if (isMarkedForDeletion) {
@@ -2002,8 +2084,7 @@ fun InteractivePageThumbnailCard(
                     ) {
                         Text(
                             text = "✕ DELETED",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Black,
+                            style = FlippTheme.typography.labelLg,
                             color = Color.White
                         )
                     }
@@ -2019,24 +2100,62 @@ fun InteractivePageThumbnailCard(
             ) {
                 Text(
                     text = "Page ${pageIndex + 1}",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Black,
-                    color = BlackColor
+                    style = FlippTheme.typography.monoSm,
+                    color = onBg
                 )
                 if (onDeleteToggle != null) {
                     IconButton(
                         onClick = onDeleteToggle,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(FlippSpacing.MinTouchTarget)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Delete,
                             contentDescription = if (isMarkedForDeletion) "Restore page ${pageIndex + 1}" else "Delete page ${pageIndex + 1}",
-                            tint = if (isMarkedForDeletion) Color.Gray else RedColor,
+                            tint = if (isMarkedForDeletion) colors.onSurfaceVariant else MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(18.dp)
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun StepItem(number: String, title: String, desc: String, accentColor: Color) {
+    val colors = FlippTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp, horizontal = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .background(accentColor, CircleShape)
+                .border(FlippBorders.Ui, InkColor, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = number,
+                style = FlippTheme.typography.monoSm,
+                color = InkColor
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = FlippTheme.typography.titleMd,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(bottom = 2.dp)
+            )
+            Text(
+                text = desc,
+                style = FlippTheme.typography.bodyMd,
+                color = colors.onSurfaceVariant
+            )
         }
     }
 }

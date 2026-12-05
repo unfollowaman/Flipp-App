@@ -11,6 +11,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -105,6 +106,7 @@ class EditPdfAnnotationGeometryTest {
         assertEquals(original, stateAfterRotation.annotationsByPage.toMap())
         assertEquals(setOf(1, 3), stateAfterRotation.annotationsByPage.keys.toSet())
         store.clear()
+        ShadowLooper.idleMainLooper()
     }
 
     @Test
