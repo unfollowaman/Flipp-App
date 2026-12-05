@@ -68,7 +68,7 @@ import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
-import com.example.ui.theme.PlusJakartaSansFontFamily
+import com.example.ui.theme.BricolageGrotesqueFontFamily
 import com.example.ui.theme.ShadowPinkColor
 
 /**
@@ -485,7 +485,7 @@ fun HeroPdfIllustration(
         // Crisp "PDF" badge typography aligned over the rotated pink pill
         Text(
             text = "PDF",
-            fontFamily = PlusJakartaSansFontFamily,
+            fontFamily = BricolageGrotesqueFontFamily,
             fontWeight = FontWeight.ExtraBold,
             fontSize = 12.sp,
             color = Color.White,

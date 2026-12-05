@@ -208,7 +208,7 @@ fun MyApplicationTheme(
         ) {
             CompositionLocalProvider(
                 LocalTextStyle provides TextStyle(
-                    fontFamily = RubikFontFamily,
+                    fontFamily = BricolageGrotesqueFontFamily,
                     color = MaterialTheme.colorScheme.onSurface
                 ),
                 content = content
