@@ -21,10 +21,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -224,71 +228,79 @@ fun SignPdfScreen(onBack: () -> Unit) {
             .fillMaxSize()
             .background(BackgroundColor)
     ) {
-        // App Bar
+        // Candy Brutalism sticky #FFFFFF App Bar with 2dp bottom border & 48dp touch target
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
                 .background(WhiteColor)
-                .border(2.dp, BlackColor)
-                .padding(horizontal = 16.dp)
+                .statusBarsPadding()
+                .height(FlippSpacing.NavbarHeight)
+                .bottomBorder(FlippBorders.Ui, BlackColor)
+                .padding(horizontal = FlippSpacing.GutterLg)
         ) {
             IconButton(
                 onClick = onBack,
-                modifier = Modifier
-                    .size(40.dp)
-                    .background(WhiteColor, RoundedCornerShape(8.dp))
-                    .border(2.dp, BlackColor, RoundedCornerShape(8.dp))
+                modifier = Modifier.size(FlippSpacing.MinTouchTarget)
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Navigate back",
-                    tint = BlackColor
-                )
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(WhiteColor, RoundedCornerShape(FlippRadius.Default))
+                        .border(FlippBorders.Ui, BlackColor, RoundedCornerShape(FlippRadius.Default)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Navigate back",
+                        tint = BlackColor
+                    )
+                }
             }
             Text(
                 text = "Sign PDF",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Black,
+                style = FlippTheme.typography.titleLg,
                 color = BlackColor,
                 modifier = Modifier
                     .weight(1f)
                     .padding(horizontal = 12.dp),
-                textAlign = TextAlign.Center,
-                letterSpacing = (-0.02).em
+                textAlign = TextAlign.Center
             )
-            ToolBadge(text = "SIGN", backgroundColor = YellowColor)
+            ToolBadge(text = "SIGN", backgroundColor = CandyCyan)
         }
 
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
+        ) {
         Column(
             modifier = Modifier
+                .widthIn(max = FlippSpacing.ContentMaxWidth)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(FlippSpacing.PageMargin),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Stage 1: File Selection
             if (stage == 1) {
                 BrutalistShadowBox(
                     modifier = Modifier.fillMaxWidth(),
-                    backgroundColor = YellowColor,
-                    cornerRadius = 16.dp
+                    backgroundColor = CandyCyan,
+                    cornerRadius = FlippRadius.Lg
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
                             text = "Sign PDF",
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Black,
-                            color = BlackColor,
-                            letterSpacing = (-0.02).em
+                            style = FlippTheme.typography.headlineLg,
+                            color = BlackColor
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "Draw, type, or upload your handwritten signature and position it cleanly on your PDF.",
-                            fontSize = 13.sp,
-                            color = Color(0xFF222222),
-                            lineHeight = 18.sp
+                            style = FlippTheme.typography.bodyMd,
+                            color = SubduedTextColor
                         )
                     }
                 }
@@ -296,7 +308,7 @@ fun SignPdfScreen(onBack: () -> Unit) {
                 SingleFileDropZone(
                     mimeTypes = arrayOf("application/pdf"),
                     prompt = "Drop your PDF here or browse files",
-                    badgeColor = YellowColor,
+                    badgeColor = CandyCyan,
                     onFileSelected = { uri ->
                         selectedPdfUri = uri
                         inspectUri(uri)
@@ -634,6 +646,7 @@ fun SignPdfScreen(onBack: () -> Unit) {
                     }
                 )
             }
+        }
         }
     }
 }

@@ -42,11 +42,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.BlackColor
 import com.example.ui.theme.CreamColor
+import com.example.ui.theme.FlippBorders
+import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.MintColor
+import com.example.ui.theme.MutedTextColor
 import com.example.ui.theme.PinkColor
 import com.example.ui.theme.SkyBlueColor
+import com.example.ui.theme.SubduedTextColor
+import com.example.ui.theme.SuccessColor
 import com.example.ui.theme.WhiteColor
 import com.example.ui.theme.YellowColor
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -157,7 +164,7 @@ fun CompressPdfScreen(onBack: () -> Unit) {
         desc = "Reduce file size while optimizing for maximal PDF quality.",
         badgeLabel = "COMPRESS",
         onBack = onBack,
-        badgeColor = PinkColor
+        badgeColor = YellowColor
     ) {
         when (stage) {
             1 -> {
@@ -174,7 +181,7 @@ fun CompressPdfScreen(onBack: () -> Unit) {
                     Text(
                         text = "Compress streams and objects completely offline with zero data leakage.",
                         fontSize = 13.sp,
-                        color = Color.Gray
+                        color = MutedTextColor
                     )
 
                     SingleFileDropZone(
@@ -224,10 +231,10 @@ fun CompressPdfScreen(onBack: () -> Unit) {
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text(
-                                text = "HOW IT WORKS 📦",
+                                text = "HOW IT WORKS",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF888888),
+                                color = MutedTextColor,
                                 modifier = Modifier.padding(bottom = 8.dp)
                             )
                             StepItem("01", "Select PDF file", "Pick any large PDF document from your device.", PinkColor)
@@ -249,7 +256,7 @@ fun CompressPdfScreen(onBack: () -> Unit) {
                         fileName = pdfFileName.ifEmpty { "document.pdf" },
                         pageCount = totalPages,
                         fileSize = formatBytes(originalSizeBytes),
-                        accentColor = PinkColor
+                        accentColor = YellowColor
                     )
 
                     if (progressVal > 0f && progressVal < 1f) {
@@ -260,7 +267,7 @@ fun CompressPdfScreen(onBack: () -> Unit) {
                     BrutalistShadowBox(
                         modifier = Modifier.fillMaxWidth(),
                         backgroundColor = WhiteColor,
-                        cornerRadius = 12.dp
+                        cornerRadius = FlippRadius.Default
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text(
@@ -276,7 +283,7 @@ fun CompressPdfScreen(onBack: () -> Unit) {
                                 onOptionSelected = { compressionPreset = it },
                                 labelProvider = { if (it == "RECOMMENDED") "Recommended" else "Maximum Compression" },
                                 sublabelProvider = { if (it == "RECOMMENDED") "Good quality, ~40% smaller" else "Smallest size, max savings" },
-                                activeColor = PinkColor
+                                activeColor = YellowColor
                             )
                         }
                     }
@@ -335,25 +342,46 @@ fun CompressPdfScreen(onBack: () -> Unit) {
                         accentColor = MintColor
                     )
 
-                    // Savings breakdown card
+                    // Savings breakdown card with Candy Brutalist size savings bar (Doc 03)
                     BrutalistShadowBox(
                         modifier = Modifier.fillMaxWidth(),
                         backgroundColor = CreamColor,
-                        cornerRadius = 16.dp
+                        cornerRadius = FlippRadius.Lg
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text(
                                 text = "COMPRESSION STATS",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF666666),
+                                color = MutedTextColor,
                                 modifier = Modifier.padding(bottom = 8.dp)
                             )
+                            val sizeRatio = if (originalSizeBytes > 0L) {
+                                (compressedSizeBytes.toFloat() / originalSizeBytes.toFloat()).coerceIn(0.05f, 1f)
+                            } else {
+                                1f
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 12.dp)
+                                    .height(16.dp)
+                                    .clip(CircleShape)
+                                    .background(WhiteColor, CircleShape)
+                                    .border(FlippBorders.Ui, BlackColor, CircleShape)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(sizeRatio)
+                                        .height(16.dp)
+                                        .background(MintColor, CircleShape)
+                                )
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Original Size:", fontSize = 13.sp, color = Color(0xFF555555))
+                                Text("Original Size:", fontSize = 13.sp, color = SubduedTextColor)
                                 Text(formatBytes(originalSizeBytes), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BlackColor)
                             }
                             Spacer(modifier = Modifier.height(4.dp))
@@ -361,16 +389,16 @@ fun CompressPdfScreen(onBack: () -> Unit) {
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Compressed Size:", fontSize = 13.sp, color = Color(0xFF555555))
-                                Text(formatBytes(compressedSizeBytes), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MintColor)
+                                Text("Compressed Size:", fontSize = 13.sp, color = SubduedTextColor)
+                                Text(formatBytes(compressedSizeBytes), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SuccessColor)
                             }
                             Spacer(modifier = Modifier.height(4.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Total Saved:", fontSize = 13.sp, color = Color(0xFF555555))
-                                Text("$savingsPercent% reduction", fontSize = 13.sp, fontWeight = FontWeight.Black, color = BlackColor)
+                                Text("Total Saved:", fontSize = 13.sp, color = SubduedTextColor)
+                                Text("$savingsPercent% reduction", fontSize = 13.sp, fontWeight = FontWeight.Black, color = SuccessColor)
                             }
                         }
                     }

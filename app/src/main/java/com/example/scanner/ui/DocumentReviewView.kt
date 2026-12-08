@@ -284,8 +284,8 @@ private fun ReviewPageCard(
             .testTag("review_page_card_${pageIndex + 1}"),
         containerColor = colors.surfaceContainerLowest,
         borderColor = InkColor,
-        shadowColor = colors.shadowPink,
-        shadowOffset = FlippShadow.Pink,
+        shadowColor = colors.shadow,
+        shadowOffset = FlippShadow.DropZone,
         shape = RoundedCornerShape(FlippRadius.Md)
     ) {
         Column(

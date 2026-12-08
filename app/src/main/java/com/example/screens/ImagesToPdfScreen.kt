@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.theme.BlackColor
 import com.example.ui.theme.MintColor
 import com.example.ui.theme.PinkColor
+import com.example.ui.theme.SkyBlueColor
 import com.example.ui.theme.WhiteColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -98,7 +99,7 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
         desc = "Combine one or more PNG or JPG images into a single PDF. Reorder pages by dragging before you convert.",
         badgeLabel = "IMG → PDF",
         onBack = onBack,
-        badgeColor = PinkColor
+        badgeColor = SkyBlueColor
     ) {
         when (stage) {
             1 -> {
@@ -106,7 +107,7 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
                 DropZone(
                     onBrowseClick = { filePicker.launch(arrayOf("image/*")) },
                     prompt = "Combine multiple PNG/JPG into one PDF.",
-                    badgeColor = PinkColor
+                    badgeColor = SkyBlueColor
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))

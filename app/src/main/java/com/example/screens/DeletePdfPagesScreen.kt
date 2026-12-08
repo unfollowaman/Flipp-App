@@ -54,11 +54,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.BlackColor
+import com.example.ui.theme.CandyCoral
 import com.example.ui.theme.CreamColor
+import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.MintColor
+import com.example.ui.theme.MutedTextColor
 import com.example.ui.theme.PinkColor
 import com.example.ui.theme.RedColor
 import com.example.ui.theme.SkyBlueColor
+import com.example.ui.theme.SuccessColor
 import com.example.ui.theme.WhiteColor
 import com.example.ui.theme.YellowColor
 import kotlinx.coroutines.Dispatchers
@@ -163,7 +167,7 @@ fun DeletePdfPagesScreen(onBack: () -> Unit) {
         desc = "Remove unwanted pages from your PDF document.",
         badgeLabel = "DELETE",
         onBack = onBack,
-        badgeColor = RedColor
+        badgeColor = CandyCoral
     ) {
         when (stage) {
             1 -> {
@@ -180,7 +184,7 @@ fun DeletePdfPagesScreen(onBack: () -> Unit) {
                     Text(
                         text = "Remove pages without quality loss or server uploads.",
                         fontSize = 13.sp,
-                        color = Color.Gray
+                        color = MutedTextColor
                     )
 
                     SingleFileDropZone(
@@ -234,13 +238,13 @@ fun DeletePdfPagesScreen(onBack: () -> Unit) {
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text(
-                                text = "HOW IT WORKS ✂️",
+                                text = "HOW IT WORKS",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF888888),
+                                color = MutedTextColor,
                                 modifier = Modifier.padding(bottom = 8.dp)
                             )
-                            StepItem("01", "Select PDF file", "Pick any document from your device.", RedColor)
+                            StepItem("01", "Select PDF file", "Pick any document from your device.", CandyCoral)
                             Spacer(modifier = Modifier.height(8.dp))
                             StepItem("02", "Tap pages to delete", "Tap any page thumbnail to flag it for removal.", YellowColor)
                             Spacer(modifier = Modifier.height(8.dp))
@@ -259,7 +263,7 @@ fun DeletePdfPagesScreen(onBack: () -> Unit) {
                         fileName = pdfFileName.ifEmpty { "document.pdf" },
                         pageCount = totalPages,
                         fileSize = pdfFileSize.ifEmpty { "PDF" },
-                        accentColor = RedColor
+                        accentColor = CandyCoral
                     )
 
                     if (progressVal > 0f && progressVal < 1f) {
@@ -271,7 +275,7 @@ fun DeletePdfPagesScreen(onBack: () -> Unit) {
                     BrutalistShadowBox(
                         modifier = Modifier.fillMaxWidth(),
                         backgroundColor = if (markedForDeletion.isEmpty()) CreamColor else RedColor,
-                        cornerRadius = 12.dp
+                        cornerRadius = FlippRadius.Default
                     ) {
                         Row(
                             modifier = Modifier
@@ -294,7 +298,7 @@ fun DeletePdfPagesScreen(onBack: () -> Unit) {
                                 Text(
                                     text = "$remainingCount of $totalPages pages will remain",
                                     fontSize = 11.sp,
-                                    color = if (markedForDeletion.isEmpty()) Color(0xFF666666) else WhiteColor.copy(alpha = 0.85f)
+                                    color = if (markedForDeletion.isEmpty()) MutedTextColor else WhiteColor.copy(alpha = 0.88f)
                                 )
                             }
 
@@ -439,7 +443,7 @@ fun DeletePdfPagesScreen(onBack: () -> Unit) {
                                 text = "CHANGES SUMMARY",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF666666),
+                                color = MutedTextColor,
                                 modifier = Modifier.padding(bottom = 8.dp)
                             )
                             Text(
@@ -458,7 +462,7 @@ fun DeletePdfPagesScreen(onBack: () -> Unit) {
                                 text = "Remaining Pages: $remainingCount",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MintColor
+                                color = SuccessColor
                             )
                         }
                     }

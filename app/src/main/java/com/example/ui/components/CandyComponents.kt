@@ -1,6 +1,12 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,10 +40,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -61,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.BricolageGrotesqueFontFamily
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippMotion
 import com.example.ui.theme.FlippRadius
@@ -68,12 +79,13 @@ import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
-import com.example.ui.theme.BricolageGrotesqueFontFamily
 import com.example.ui.theme.ShadowPinkColor
+import com.example.ui.theme.rememberPrefersReducedMotion
 
 /**
- * Core Candy Brutalism surface with crisp 2dp border, hard-offset solid shadow (zero blur),
- * and mechanical 100ms keycap press-snap (+2dp/+2dp collapsing shadow to 1dp residual).
+ * Core Candy Brutalism surface with crisp 2dp #0D0D0D border, hard-offset solid #0D0D0D shadow
+ * (zero blur), reduced-motion-aware keycap press-snap, and standardized disabled state (0.5 alpha,
+ * zero shadow).
  */
 @Composable
 fun CandyShadowSurface(
@@ -84,39 +96,52 @@ fun CandyShadowSurface(
     shadowOffset: Dp = FlippShadow.Md,
     borderWidth: Dp = FlippBorders.Ui,
     shape: Shape = RoundedCornerShape(FlippRadius.Md),
+    enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
     testTag: String? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
+    val reducedMotion = rememberPrefersReducedMotion()
+    val effectiveBaseShadow = if (enabled) shadowOffset else FlippShadow.None
 
     if (onClick != null) {
         val interactionSource = remember { MutableInteractionSource() }
         val isPressed by interactionSource.collectIsPressedAsState()
         val pressShift by animateDpAsState(
-            targetValue = if (isPressed) FlippMotion.PressTranslation.coerceAtMost(shadowOffset) else 0.dp,
-            animationSpec = FlippMotion.pressSnapDpSpec(),
+            targetValue = if (enabled && isPressed) {
+                FlippMotion.PressTranslation.coerceAtMost(effectiveBaseShadow)
+            } else {
+                0.dp
+            },
+            animationSpec = FlippMotion.pressSnapDpSpec(reducedMotion),
             label = "candyPressShift"
         )
-        val effectiveShadow = (shadowOffset - pressShift).coerceAtLeast(FlippShadow.PressedResidual)
+        val effectiveShadow = if (enabled) {
+            (effectiveBaseShadow - pressShift).coerceAtLeast(FlippShadow.PressedResidual.coerceAtMost(effectiveBaseShadow))
+        } else {
+            FlippShadow.None
+        }
 
         Box(
-            modifier = modifier.padding(end = shadowOffset, bottom = shadowOffset),
+            modifier = modifier
+                .alpha(if (enabled) 1f else 0.5f)
+                .padding(end = shadowOffset, bottom = shadowOffset),
             propagateMinConstraints = true
         ) {
-            // Hard-offset solid shadow
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .graphicsLayer {
-                        val sx = (pressShift + effectiveShadow).toPx()
-                        translationX = sx
-                        translationY = sx
-                    }
-                    .background(shadowColor, shape)
-            )
-            // Foreground interactive keycap surface
+            if (effectiveShadow > 0.dp) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer {
+                            val sx = (pressShift + effectiveShadow).toPx()
+                            translationX = sx
+                            translationY = sx
+                        }
+                        .background(shadowColor, shape)
+                )
+            }
             Box(
                 modifier = Modifier
                     .graphicsLayer {
@@ -129,6 +154,7 @@ fun CandyShadowSurface(
                     .background(containerColor, shape)
                     .border(borderWidth, borderColor, shape)
                     .clickable(
+                        enabled = enabled,
                         interactionSource = interactionSource,
                         indication = null,
                         role = Role.Button,
@@ -147,15 +173,19 @@ fun CandyShadowSurface(
         }
     } else {
         Box(
-            modifier = modifier.padding(end = shadowOffset, bottom = shadowOffset),
+            modifier = modifier
+                .alpha(if (enabled) 1f else 0.5f)
+                .padding(end = shadowOffset, bottom = shadowOffset),
             propagateMinConstraints = true
         ) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .offset(x = shadowOffset, y = shadowOffset)
-                    .background(shadowColor, shape)
-            )
+            if (effectiveBaseShadow > 0.dp) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .offset(x = effectiveBaseShadow, y = effectiveBaseShadow)
+                        .background(shadowColor, shape)
+                )
+            }
             Box(
                 modifier = Modifier
                     .then(if (!testTag.isNullOrEmpty()) Modifier.testTag(testTag) else Modifier)
@@ -170,8 +200,7 @@ fun CandyShadowSurface(
 }
 
 /**
- * Square Candy Brutalism icon button (`button-icon` / `button-icon-yellow`).
- * Visually 44dp inside a guaranteed >= 48dp Android interactive touch target.
+ * Square Candy Brutalism icon button (`44dp` visual inside a guaranteed >= `48dp` touch target).
  */
 @Composable
 fun CandyIconButton(
@@ -183,6 +212,7 @@ fun CandyIconButton(
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     shadowColor: Color = FlippTheme.colors.shadow,
     visualSize: Dp = 44.dp,
+    enabled: Boolean = true,
     testTag: String? = null
 ) {
     Box(
@@ -194,7 +224,8 @@ fun CandyIconButton(
             containerColor = containerColor,
             shadowColor = shadowColor,
             shadowOffset = FlippShadow.Sm,
-            shape = RoundedCornerShape(FlippRadius.Md),
+            shape = RoundedCornerShape(FlippRadius.Default),
+            enabled = enabled,
             onClick = onClick,
             onClickLabel = contentDescription,
             testTag = testTag
@@ -215,8 +246,8 @@ fun CandyIconButton(
 }
 
 /**
- * Pill Candy Brutalism button (`button-pro-pill`, `"View All"` pill, or compact action pill).
- * Enforces >= 48dp touch height while keeping exact visual proportions.
+ * Pill Candy Brutalism button (`Pro`, `View All`, or compact action pill).
+ * Enforces >= 48dp touch height with crisp #0D0D0D hard-offset shadow (Option A).
  */
 @Composable
 fun CandyPillButton(
@@ -229,6 +260,7 @@ fun CandyPillButton(
     contentColor: Color = MaterialTheme.colorScheme.onPrimary,
     shadowColor: Color = FlippTheme.colors.shadow,
     visualHeight: Dp = 44.dp,
+    enabled: Boolean = true,
     testTag: String? = null
 ) {
     Box(
@@ -240,6 +272,7 @@ fun CandyPillButton(
             shadowColor = shadowColor,
             shadowOffset = FlippShadow.Sm,
             shape = CircleShape,
+            enabled = enabled,
             onClick = onClick,
             onClickLabel = text,
             testTag = testTag
@@ -278,8 +311,83 @@ fun CandyPillButton(
 }
 
 /**
+ * Candy Brutalism loading indicator (Doc 04 Critical #1):
+ * Crisp #0D0D0D ink ring with Candy Pink & Mint rotating arcs and reduced-motion static fallback.
+ */
+@Composable
+fun CandyLoadingSpinner(
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp
+) {
+    val colors = FlippTheme.colors
+    val reducedMotion = rememberPrefersReducedMotion()
+    val angle = if (reducedMotion) {
+        0f
+    } else {
+        val transition = rememberInfiniteTransition(label = "candySpinner")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "candySpinnerAngle"
+        ).value
+    }
+
+    Canvas(
+        modifier = modifier
+            .size(size)
+            .semantics { contentDescription = "Processing" }
+    ) {
+        val strokePx = 4.dp.toPx()
+        val inset = strokePx / 2f
+        val arcSize = Size(this.size.width - strokePx, this.size.height - strokePx)
+        val topLeft = Offset(inset, inset)
+
+        drawArc(
+            color = colors.line,
+            startAngle = 0f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokePx)
+        )
+        drawArc(
+            color = colors.ink,
+            startAngle = angle,
+            sweepAngle = 120f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = colors.candyPink,
+            startAngle = angle + 145f,
+            sweepAngle = 80f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = colors.candyMint,
+            startAngle = angle + 250f,
+            sweepAngle = 80f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+        )
+    }
+}
+
+/**
  * Signature 3-stroke pink comic spark accent (`16dp x 16dp`) used beside the Flipp wordmark
- * and the "All Tools" section header.
+ * and section headers.
  */
 @Composable
 fun CandyComicSpark(
@@ -315,7 +423,7 @@ fun CandyComicSpark(
 }
 
 /**
- * Flipp wordmark with 4dp pink rounded underline + offset comic spark.
+ * Flipp wordmark with 4dp Candy Pink rounded underline + offset comic spark.
  */
 @Composable
 fun FlippWordmark(
@@ -451,15 +559,15 @@ fun HeroPdfIllustration(
                     size = Size(46f * s, 22f * s),
                     cornerRadius = CornerRadius(6f * s, 6f * s)
                 )
-                // Document lines
+                // Document lines (--line #DCDCD4)
                 drawRoundRect(
-                    color = Color(0xFFC9C2B0),
+                    color = colors.line,
                     topLeft = Offset(50f * s, 77f * s),
                     size = Size(38f * s, 5f * s),
                     cornerRadius = CornerRadius(2.5f * s, 2.5f * s)
                 )
                 drawRoundRect(
-                    color = Color(0xFFC9C2B0),
+                    color = colors.line,
                     topLeft = Offset(50f * s, 87f * s),
                     size = Size(26f * s, 5f * s),
                     cornerRadius = CornerRadius(2.5f * s, 2.5f * s)
@@ -497,7 +605,8 @@ fun HeroPdfIllustration(
 }
 
 /**
- * Filter / category chip (`chip-action`) with >= 48dp accessible touch height.
+ * Filter / category chip (`chip-action`) with >= 48dp accessible touch height
+ * and canonical #0D0D0D hard-offset shadows (Option A).
  */
 @Composable
 fun CandyFilterChip(
@@ -508,7 +617,8 @@ fun CandyFilterChip(
     selectedColor: Color = MaterialTheme.colorScheme.primary,
     testTag: String? = null
 ) {
-    val bgColor = if (selected) selectedColor else FlippTheme.colors.surfaceContainerLowest
+    val colors = FlippTheme.colors
+    val bgColor = if (selected) selectedColor else colors.surfaceContainerLowest
     val textColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
     val borderColor = MaterialTheme.colorScheme.outline
 
@@ -526,8 +636,8 @@ fun CandyFilterChip(
         CandyShadowSurface(
             containerColor = bgColor,
             borderColor = borderColor,
-            shadowColor = if (selected) FlippTheme.colors.shadow else FlippTheme.colors.shadowPink,
-            shadowOffset = if (selected) FlippShadow.Sm else 2.dp,
+            shadowColor = colors.shadow,
+            shadowOffset = if (selected) FlippShadow.Sm else FlippShadow.PressedResidual,
             shape = CircleShape
         ) {
             Text(
@@ -541,7 +651,8 @@ fun CandyFilterChip(
 }
 
 /**
- * Candy Brutalism search input (`input-field-icon`) with clear button and >= 48dp height.
+ * Candy Brutalism search input (`input-field-icon`) with 3dp hard focus shadow (Doc 02/03),
+ * clear button, and >= 48dp height.
  */
 @Composable
 fun CandySearchBar(
@@ -552,13 +663,15 @@ fun CandySearchBar(
     testTag: String = "tools_search_input"
 ) {
     val colors = FlippTheme.colors
+    var isFocused by remember { mutableStateOf(false) }
+
     CandyShadowSurface(
         modifier = modifier.fillMaxWidth(),
         containerColor = colors.surfaceContainerLowest,
         borderColor = MaterialTheme.colorScheme.outline,
         shadowColor = colors.shadow,
-        shadowOffset = FlippShadow.Sm,
-        shape = RoundedCornerShape(FlippRadius.Md)
+        shadowOffset = if (isFocused) FlippShadow.DropZone else FlippShadow.Sm,
+        shape = RoundedCornerShape(FlippRadius.Default)
     ) {
         Row(
             modifier = Modifier
@@ -579,7 +692,7 @@ fun CandySearchBar(
                     Text(
                         text = placeholder,
                         style = FlippTheme.typography.bodyLg,
-                        color = colors.onSurfaceVariant
+                        color = colors.mutedText
                     )
                 }
                 BasicTextField(
@@ -592,6 +705,7 @@ fun CandySearchBar(
                     cursorBrush = SolidColor(ShadowPinkColor),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onFocusChanged { isFocused = it.isFocused }
                         .testTag(testTag)
                         .semantics { contentDescription = placeholder }
                 )

@@ -98,7 +98,7 @@ fun TextToPdfScreen(onBack: () -> Unit) {
         desc = "Convert your text into a PDF document.",
         badgeLabel = "TXT → PDF",
         onBack = onBack,
-        badgeColor = MintColor
+        badgeColor = PinkColor
     ) {
         when (stage) {
             1 -> {
@@ -171,7 +171,7 @@ fun TextToPdfScreen(onBack: () -> Unit) {
                     fileName = "text_document.pdf",
                     fileSizeStr = "${textInput.length} characters",
                     fileTypeBadge = "TXT",
-                    badgeColor = MintColor,
+                    badgeColor = PinkColor,
                     onChangeFile = { stage = 1 }
                 )
 

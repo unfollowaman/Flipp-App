@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.theme.BlackColor
 import com.example.ui.theme.CreamColor
 import com.example.ui.theme.MintColor
+import com.example.ui.theme.MutedTextColor
 import com.example.ui.theme.PinkColor
 import com.example.ui.theme.SkyBlueColor
 import com.example.ui.theme.WhiteColor
@@ -169,7 +170,7 @@ fun RearrangePdfScreen(onBack: () -> Unit) {
                     Text(
                         text = "Visually reorder pages on your device with 100% offline privacy.",
                         fontSize = 13.sp,
-                        color = Color.Gray
+                        color = MutedTextColor
                     )
 
                     SingleFileDropZone(
@@ -224,10 +225,10 @@ fun RearrangePdfScreen(onBack: () -> Unit) {
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text(
-                                text = "HOW IT WORKS 🔄",
+                                text = "HOW IT WORKS",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF888888),
+                                color = MutedTextColor,
                                 modifier = Modifier.padding(bottom = 8.dp)
                             )
                             StepItem("01", "Select PDF file", "Pick any multi-page PDF document.", MintColor)
@@ -451,7 +452,7 @@ fun RearrangePdfScreen(onBack: () -> Unit) {
                                 text = "ORDER MAPPING",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF666666),
+                                color = MutedTextColor,
                                 modifier = Modifier.padding(bottom = 8.dp)
                             )
                             Text(

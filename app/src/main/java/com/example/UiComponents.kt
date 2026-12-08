@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -41,6 +42,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -63,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.components.CandyLoadingSpinner
 import com.example.ui.theme.*
 
 /**
@@ -75,9 +78,8 @@ private fun resolveAdaptiveSurface(requested: Color): Color {
     if (!colors.isDark) return requested
     return when (requested) {
         WhiteColor, BackgroundColor -> colors.surfaceContainerLowest
-        CreamColor, DropZoneSurface, Color(0xFFFAFAFA) -> colors.surfaceContainerLow
-        ErrorBannerBackground, Color(0xFFFFEBEA) -> DarkErrorContainer
-        Color(0xFFFFD2D2) -> DarkErrorContainer
+        CreamColor, DropZoneSurface -> colors.surfaceContainerLow
+        ErrorBannerBackground, BlushPink -> DarkErrorContainer
         else -> requested
     }
 }
@@ -99,9 +101,12 @@ fun BrutalistShadowBox(
     onClickLabel: String? = null,
     testTag: String? = null,
     borderWidth: Dp = FlippBorders.Ui,
+    shadowSize: Dp = FlippShadow.Md,
+    enabled: Boolean = true,
     content: @Composable BoxScope.() -> Unit
 ) {
     val colors = FlippTheme.colors
+    val reducedMotion = rememberPrefersReducedMotion()
     val shape = RoundedCornerShape(cornerRadius)
     val resolvedBg = resolveAdaptiveSurface(backgroundColor)
     val resolvedBorder = if (shadowColor == BlackColor) {
@@ -110,33 +115,45 @@ fun BrutalistShadowBox(
         shadowColor
     }
     val resolvedShadow = if (shadowColor == BlackColor) colors.shadow else shadowColor
-    val shadowSize = FlippShadow.Md
+    val baseShadow = if (enabled) shadowSize else FlippShadow.None
     val haptic = LocalHapticFeedback.current
 
     if (onClick != null) {
         val interactionSource = remember { MutableInteractionSource() }
         val isPressed by interactionSource.collectIsPressedAsState()
         val pressShift by animateDpAsState(
-            targetValue = if (isPressed) FlippMotion.PressTranslation else 0.dp,
-            animationSpec = FlippMotion.pressSnapDpSpec(),
+            targetValue = if (enabled && isPressed) {
+                FlippMotion.PressTranslation.coerceAtMost(baseShadow)
+            } else {
+                0.dp
+            },
+            animationSpec = FlippMotion.pressSnapDpSpec(reducedMotion),
             label = "candyPressShift"
         )
-        val effectiveShadow = (shadowSize - pressShift).coerceAtLeast(FlippShadow.PressedResidual)
+        val effectiveShadow = if (enabled) {
+            (baseShadow - pressShift).coerceAtLeast(FlippShadow.PressedResidual.coerceAtMost(baseShadow))
+        } else {
+            FlippShadow.None
+        }
 
         Box(
-            modifier = modifier.padding(end = shadowSize, bottom = shadowSize),
+            modifier = modifier
+                .alpha(if (enabled) 1f else 0.5f)
+                .padding(end = shadowSize, bottom = shadowSize),
             propagateMinConstraints = true
         ) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .graphicsLayer {
-                        val sx = (pressShift + effectiveShadow).toPx()
-                        translationX = sx
-                        translationY = sx
-                    }
-                    .background(resolvedShadow, shape)
-            )
+            if (effectiveShadow > 0.dp) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer {
+                            val sx = (pressShift + effectiveShadow).toPx()
+                            translationX = sx
+                            translationY = sx
+                        }
+                        .background(resolvedShadow, shape)
+                )
+            }
             Box(
                 modifier = Modifier
                     .graphicsLayer {
@@ -149,6 +166,7 @@ fun BrutalistShadowBox(
                     .background(resolvedBg, shape)
                     .border(borderWidth, resolvedBorder, shape)
                     .clickable(
+                        enabled = enabled,
                         interactionSource = interactionSource,
                         indication = null,
                         role = Role.Button,
@@ -167,15 +185,19 @@ fun BrutalistShadowBox(
         }
     } else {
         Box(
-            modifier = modifier.padding(end = shadowSize, bottom = shadowSize),
+            modifier = modifier
+                .alpha(if (enabled) 1f else 0.5f)
+                .padding(end = shadowSize, bottom = shadowSize),
             propagateMinConstraints = true
         ) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .offset(shadowSize, shadowSize)
-                    .background(resolvedShadow, shape)
-            )
+            if (baseShadow > 0.dp) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .offset(baseShadow, baseShadow)
+                        .background(resolvedShadow, shape)
+                )
+            }
             Box(
                 modifier = Modifier
                     .then(if (!testTag.isNullOrEmpty()) Modifier.testTag(testTag) else Modifier)
@@ -195,6 +217,7 @@ fun BrutalistButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     backgroundColor: Color = CandyYellow,
+    enabled: Boolean = true,
     testTag: String? = null
 ) {
     val resolvedBg = resolveAdaptiveSurface(backgroundColor)
@@ -202,13 +225,15 @@ fun BrutalistButton(
     BrutalistShadowBox(
         modifier = modifier.heightIn(min = FlippSpacing.MinTouchTarget),
         backgroundColor = resolvedBg,
-        cornerRadius = FlippRadius.Md,
+        cornerRadius = FlippRadius.Default,
+        shadowSize = FlippShadow.Md,
+        enabled = enabled,
         onClick = onClick,
         testTag = testTag
     ) {
         Text(
             text = text,
-            style = FlippTheme.typography.titleMd,
+            style = FlippTheme.typography.ctaLabel,
             color = textColor,
             modifier = Modifier
                 .fillMaxWidth()
@@ -229,9 +254,9 @@ fun TopNavbar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
+            .background(colors.surfaceContainerLowest)
             .statusBarsPadding()
-            .height(64.dp)
+            .height(FlippSpacing.NavbarHeight)
             .bottomBorder(FlippBorders.Ui, outline)
             .padding(horizontal = FlippSpacing.GutterLg),
         verticalAlignment = Alignment.CenterVertically
@@ -403,87 +428,112 @@ fun DropZone(
     badgeColor: Color = WhiteColor
 ) {
     val colors = FlippTheme.colors
-    val outline = MaterialTheme.colorScheme.outline
+    val hasError = !errorText.isNullOrEmpty()
+    val outline = if (hasError) colors.amber else MaterialTheme.colorScheme.outline
+    val surfaceColor = if (hasError) colors.warningSurface else colors.surfaceContainerLowest
+    val shape = RoundedCornerShape(FlippRadius.Lg)
+    val shadowOffset = FlippShadow.DropZone
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 200.dp)
-            .background(colors.surfaceContainerLow, RoundedCornerShape(FlippRadius.Md))
-            .drawBehind {
-                val strokeWidth = FlippBorders.Ui.toPx()
-                drawRoundRect(
-                    color = outline,
-                    style = Stroke(width = strokeWidth, pathEffect = dropZonePathEffect),
-                    cornerRadius = CornerRadius(FlippRadius.Md.toPx())
-                )
-            }
-            .clickable(
-                role = Role.Button,
-                onClickLabel = "Select files",
-                onClick = onBrowseClick
-            )
+            .padding(end = shadowOffset, bottom = shadowOffset)
     ) {
-        Column(
+        // Hard-offset 3dp zero-blur shadow matching Doc 02/03 .drop-zone
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .offset(x = shadowOffset, y = shadowOffset)
+                .background(colors.shadow, shape)
+        )
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(FlippSpacing.GutterLg),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+                .heightIn(min = 216.dp)
+                .clip(shape)
+                .background(surfaceColor, shape)
+                .drawBehind {
+                    val strokeWidth = FlippBorders.Illustration.toPx()
+                    val half = strokeWidth / 2f
+                    drawRoundRect(
+                        color = outline,
+                        topLeft = Offset(half, half),
+                        size = androidx.compose.ui.geometry.Size(
+                            size.width - strokeWidth,
+                            size.height - strokeWidth
+                        ),
+                        style = Stroke(width = strokeWidth, pathEffect = dropZonePathEffect),
+                        cornerRadius = CornerRadius(FlippRadius.Lg.toPx())
+                    )
+                }
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "Select files",
+                    onClick = onBrowseClick
+                )
         ) {
-            Box(
+            Column(
                 modifier = Modifier
-                    .padding(bottom = FlippSpacing.GutterMd)
-                    .size(48.dp)
-                    .background(colors.candyYellow, RoundedCornerShape(FlippRadius.Default))
-                    .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default)),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .padding(horizontal = FlippSpacing.GutterLg, vertical = FlippSpacing.GutterXl),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = "Upload icon",
-                    modifier = Modifier.size(26.dp),
-                    tint = InkColor
-                )
-            }
+                Box(
+                    modifier = Modifier
+                        .padding(bottom = FlippSpacing.GutterMd)
+                        .size(48.dp)
+                        .background(colors.candyYellow, RoundedCornerShape(FlippRadius.Default))
+                        .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Upload icon",
+                        modifier = Modifier.size(26.dp),
+                        tint = InkColor
+                    )
+                }
 
-            Text(
-                text = prompt,
-                style = FlippTheme.typography.titleMd,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center
-            )
-            Text(
-                text = "Accepts .pdf or images",
-                style = FlippTheme.typography.bodyMd,
-                color = colors.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(bottom = FlippSpacing.GutterMd, top = 4.dp)
-            )
-
-            BrutalistShadowBox(
-                backgroundColor = colors.candyYellow,
-                cornerRadius = FlippRadius.Default,
-                onClick = onBrowseClick,
-                testTag = "browse_files_button",
-                borderWidth = FlippBorders.Ui
-            ) {
                 Text(
-                    text = browseText,
-                    style = FlippTheme.typography.labelLg,
-                    color = InkColor,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
-                )
-            }
-
-            errorText?.let {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = it,
-                    style = FlippTheme.typography.labelMd,
-                    color = MaterialTheme.colorScheme.error,
+                    text = prompt,
+                    style = FlippTheme.typography.titleMd,
+                    color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center
                 )
+                Text(
+                    text = "Accepts .pdf or images",
+                    style = FlippTheme.typography.bodyMd,
+                    color = colors.mutedText,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(bottom = FlippSpacing.GutterMd, top = 4.dp)
+                )
+
+                BrutalistShadowBox(
+                    backgroundColor = colors.candyYellow,
+                    cornerRadius = FlippRadius.Default,
+                    shadowSize = FlippShadow.Sm,
+                    onClick = onBrowseClick,
+                    testTag = "browse_files_button",
+                    borderWidth = FlippBorders.Ui
+                ) {
+                    Text(
+                        text = browseText,
+                        style = FlippTheme.typography.labelLg,
+                        color = InkColor,
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp)
+                    )
+                }
+
+                errorText?.let {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = it,
+                        style = FlippTheme.typography.labelMd,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         }
     }
@@ -522,11 +572,18 @@ fun StageProgressBar(
     label: String
 ) {
     val colors = FlippTheme.colors
+    val reducedMotion = rememberPrefersReducedMotion()
     val clamped = progress.coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = clamped,
+        animationSpec = FlippMotion.progressFloatSpec(reducedMotion),
+        label = "stageProgress"
+    )
     BrutalistShadowBox(
         modifier = Modifier.fillMaxWidth(),
         backgroundColor = colors.surfaceContainerLow,
-        cornerRadius = FlippRadius.Default
+        cornerRadius = FlippRadius.Default,
+        shadowSize = FlippShadow.DropZone
     ) {
         Column(
             modifier = Modifier
@@ -557,12 +614,13 @@ fun StageProgressBar(
                     .fillMaxWidth()
                     .height(12.dp)
                     .progressSemantics(clamped)
+                    .clip(CircleShape)
                     .background(colors.surfaceContainerLowest, CircleShape)
                     .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(clamped)
+                        .fillMaxWidth(animatedProgress)
                         .fillMaxHeight()
                         .background(colors.candyMint, CircleShape)
                 )
@@ -588,10 +646,11 @@ fun OptionPill(
     testTag: String? = null
 ) {
     val colors = FlippTheme.colors
+    val reducedMotion = rememberPrefersReducedMotion()
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val shape = RoundedCornerShape(FlippRadius.Default)
+    val shape = RoundedCornerShape(FlippRadius.Sm)
 
     val resolvedActiveColor = resolveAdaptiveSurface(selectedColor ?: activeColor)
     val resolvedInactiveColor = resolveAdaptiveSurface(inactiveColor)
@@ -604,43 +663,56 @@ fun OptionPill(
 
     val pressShift by animateDpAsState(
         targetValue = if (isPressed) FlippMotion.PressTranslation else 0.dp,
-        animationSpec = FlippMotion.pressSnapDpSpec(),
+        animationSpec = FlippMotion.pressSnapDpSpec(reducedMotion),
         label = "pillPress"
     )
+    val shadowOffset = if (selected) FlippShadow.Sm else FlippShadow.None
 
     val effectiveSubtext = subtext ?: sublabel
 
     Box(
-        modifier = modifier
-            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
-            .heightIn(min = FlippSpacing.MinTouchTarget)
-            .selectable(
-                selected = selected,
-                role = Role.RadioButton,
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = {
-                    try {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    } catch (_: Exception) {
-                    }
-                    onClick()
-                }
-            )
-            .graphicsLayer {
-                translationX = pressShift.toPx()
-                translationY = pressShift.toPx()
-            }
-            .clip(shape)
-            .background(currentBg, shape)
-            .border(
-                FlippBorders.Ui,
-                if (selected && currentBg.luminance() > 0.42f) InkColor else MaterialTheme.colorScheme.outline,
-                shape
-            )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
+        modifier = modifier.padding(end = FlippShadow.Sm, bottom = FlippShadow.Sm),
+        propagateMinConstraints = true
     ) {
+        if (shadowOffset > 0.dp) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .offset(x = shadowOffset, y = shadowOffset)
+                    .background(colors.shadow, shape)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+                .heightIn(min = FlippSpacing.MinTouchTarget)
+                .selectable(
+                    selected = selected,
+                    role = Role.RadioButton,
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = {
+                        try {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        } catch (_: Exception) {
+                        }
+                        onClick()
+                    }
+                )
+                .graphicsLayer {
+                    translationX = pressShift.toPx()
+                    translationY = pressShift.toPx()
+                }
+                .clip(shape)
+                .background(currentBg, shape)
+                .border(
+                    FlippBorders.Ui,
+                    if (selected && currentBg.luminance() > 0.42f) InkColor else MaterialTheme.colorScheme.outline,
+                    shape
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
@@ -682,6 +754,7 @@ fun OptionPill(
                     textAlign = TextAlign.Center
                 )
             }
+        }
         }
     }
 }
@@ -1202,9 +1275,9 @@ fun ToolScreenTemplate(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface)
+                .background(colors.surfaceContainerLowest)
                 .statusBarsPadding()
-                .height(64.dp)
+                .height(FlippSpacing.NavbarHeight)
                 .bottomBorder(FlippBorders.Ui, outline)
                 .padding(horizontal = FlippSpacing.GutterLg)
         ) {
@@ -1241,41 +1314,47 @@ fun ToolScreenTemplate(
             )
             ToolBadge(text = badgeLabel, backgroundColor = badgeColor)
         }
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = FlippSpacing.PageMargin, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterLg)
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
         ) {
-            val resolvedCardBg = resolveAdaptiveSurface(badgeColor)
-            val onCard = resolveOnSurfaceColor(resolvedCardBg)
-            BrutalistShadowBox(
-                modifier = Modifier.fillMaxWidth(),
-                backgroundColor = resolvedCardBg,
-                cornerRadius = FlippRadius.Md
+            Column(
+                modifier = Modifier
+                    .widthIn(max = FlippSpacing.ContentMaxWidth)
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = FlippSpacing.PageMargin, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterLg)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(FlippSpacing.GutterLg)
+                val resolvedCardBg = resolveAdaptiveSurface(badgeColor)
+                val onCard = resolveOnSurfaceColor(resolvedCardBg)
+                BrutalistShadowBox(
+                    modifier = Modifier.fillMaxWidth(),
+                    backgroundColor = resolvedCardBg,
+                    cornerRadius = FlippRadius.Lg
                 ) {
-                    Text(
-                        text = title,
-                        style = FlippTheme.typography.headlineMd,
-                        color = onCard,
-                        modifier = Modifier.padding(bottom = 4.dp)
-                    )
-                    Text(
-                        text = desc,
-                        style = FlippTheme.typography.bodyMd,
-                        color = onCard.copy(alpha = 0.85f)
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(FlippSpacing.GutterLg)
+                    ) {
+                        Text(
+                            text = title,
+                            style = FlippTheme.typography.headlineMd,
+                            color = onCard,
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                        Text(
+                            text = desc,
+                            style = FlippTheme.typography.bodyMd,
+                            color = onCard.copy(alpha = 0.85f)
+                        )
+                    }
                 }
+                content()
             }
-            content()
         }
     }
 }
@@ -1300,14 +1379,14 @@ fun FeaturePageScaffold(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
     ) {
-        // Candy Brutalism App Bar with statusBarsPadding & 48dp touch target back button
+        // Candy Brutalism sticky #FFFFFF App Bar with 2dp bottom border (Doc 02/03)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface)
+                .background(colors.surfaceContainerLowest)
                 .statusBarsPadding()
-                .height(64.dp)
+                .height(FlippSpacing.NavbarHeight)
                 .bottomBorder(FlippBorders.Ui, outline)
                 .padding(horizontal = FlippSpacing.GutterLg)
         ) {
@@ -1353,8 +1432,8 @@ fun FeaturePageScaffold(
         ) {
             Column(
                 modifier = Modifier
+                    .widthIn(max = FlippSpacing.ContentMaxWidth)
                     .fillMaxSize()
-                    .widthIn(max = 680.dp)
                     .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
                     .imePadding()
@@ -1640,30 +1719,45 @@ fun PositionGridSelector(
                         val isSelected = key == selectedPosition
                         val cellBg = if (isSelected) colors.candyYellow else colors.surfaceContainerLowest
                         val cellText = resolveOnSurfaceColor(cellBg)
+                        val cellShape = RoundedCornerShape(FlippRadius.Sm)
+                        val cellShadow = if (isSelected) FlippShadow.Sm else FlippShadow.PressedResidual
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = FlippSpacing.MinTouchTarget)
-                                .selectable(
-                                    selected = isSelected,
-                                    role = Role.RadioButton,
-                                    onClick = { onPositionSelected(key) }
-                                )
-                                .background(cellBg, RoundedCornerShape(FlippRadius.Sm))
-                                .border(
-                                    FlippBorders.Ui,
-                                    if (isSelected) InkColor else MaterialTheme.colorScheme.outline,
-                                    RoundedCornerShape(FlippRadius.Sm)
-                                )
-                                .padding(vertical = 12.dp, horizontal = 4.dp),
-                            contentAlignment = Alignment.Center
+                                .padding(end = FlippShadow.Sm, bottom = FlippShadow.Sm)
                         ) {
-                            Text(
-                                text = label,
-                                style = FlippTheme.typography.labelSm,
-                                color = cellText,
-                                textAlign = TextAlign.Center
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .offset(x = cellShadow, y = cellShadow)
+                                    .background(colors.shadow, cellShape)
                             )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = FlippSpacing.MinTouchTarget)
+                                    .selectable(
+                                        selected = isSelected,
+                                        role = Role.RadioButton,
+                                        onClick = { onPositionSelected(key) }
+                                    )
+                                    .clip(cellShape)
+                                    .background(cellBg, cellShape)
+                                    .border(
+                                        FlippBorders.Ui,
+                                        if (isSelected) InkColor else MaterialTheme.colorScheme.outline,
+                                        cellShape
+                                    )
+                                    .padding(vertical = 12.dp, horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = FlippTheme.typography.labelSm,
+                                    color = cellText,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
                 }
@@ -1745,6 +1839,8 @@ fun ProcessingStageCard(
                 .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            CandyLoadingSpinner(size = 40.dp)
+            Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = statusText,
                 style = FlippTheme.typography.titleLg,
@@ -1903,29 +1999,42 @@ fun ErrorCard(
         backgroundColor = container,
         cornerRadius = FlippRadius.Default
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(FlippSpacing.GutterLg)
+                .height(IntrinsicSize.Min)
         ) {
-            Text(
-                text = "⚠️ Operation Failed",
-                style = FlippTheme.typography.titleMd,
-                color = onContainer
+            // 4dp semantic left stripe matching Doc 02/03 error callouts
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(MaterialTheme.colorScheme.error)
             )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = errorMessage,
-                style = FlippTheme.typography.bodyMd,
-                color = onContainer
-            )
-            if (onDismissOrRetry != null) {
-                Spacer(modifier = Modifier.height(14.dp))
-                BrutalistButton(
-                    text = retryButtonText,
-                    onClick = onDismissOrRetry,
-                    backgroundColor = colors.surfaceContainerLowest
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(FlippSpacing.GutterLg)
+            ) {
+                Text(
+                    text = "⚠️ Operation Failed",
+                    style = FlippTheme.typography.titleMd,
+                    color = onContainer
                 )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = errorMessage,
+                    style = FlippTheme.typography.bodyMd,
+                    color = onContainer
+                )
+                if (onDismissOrRetry != null) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    BrutalistButton(
+                        text = retryButtonText,
+                        onClick = onDismissOrRetry,
+                        backgroundColor = colors.surfaceContainerLowest
+                    )
+                }
             }
         }
     }

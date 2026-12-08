@@ -46,7 +46,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.theme.BlackColor
 import com.example.ui.theme.FlippYellow
 import com.example.ui.theme.MintColor
-import com.example.ui.theme.SkyBlueColor
+import com.example.ui.theme.PinkColor
 import com.example.ui.theme.WhiteColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -123,7 +123,7 @@ fun AddWatermarkScreen(onBack: () -> Unit) {
         desc = "Stamp images or text.",
         badgeLabel = "WATERMARK",
         onBack = onBack,
-        badgeColor = SkyBlueColor
+        badgeColor = PinkColor
     ) {
         when (stage) {
             1 -> {
@@ -131,7 +131,7 @@ fun AddWatermarkScreen(onBack: () -> Unit) {
                 SingleFileDropZone(
                     mimeTypes = arrayOf("image/*"),
                     prompt = "Please select an image file to watermark.",
-                    badgeColor = SkyBlueColor,
+                    badgeColor = PinkColor,
                     onFileSelected = { uri ->
                         selectedImageUri = uri
                         fileName = FileUtils.getFileName(context, uri)
@@ -162,7 +162,7 @@ fun AddWatermarkScreen(onBack: () -> Unit) {
                     fileName = fileName.ifEmpty { "image.jpg" },
                     fileSizeStr = fileSizeStr,
                     fileTypeBadge = "IMG",
-                    badgeColor = SkyBlueColor,
+                    badgeColor = PinkColor,
                     previewBitmap = baseImageBitmap,
                     onChangeFile = {
                         selectedImageUri = null
@@ -178,7 +178,7 @@ fun AddWatermarkScreen(onBack: () -> Unit) {
                         selectedOption = watermarkType,
                         onOptionSelected = { watermarkType = it },
                         labelProvider = { if (it == "text") "Text Watermark" else "Image Watermark" },
-                        selectedColor = SkyBlueColor
+                        selectedColor = PinkColor
                     )
 
                     Spacer(modifier = Modifier.height(14.dp))
@@ -378,7 +378,7 @@ fun AddWatermarkScreen(onBack: () -> Unit) {
                             }
                         }
                     },
-                    backgroundColor = SkyBlueColor,
+                    backgroundColor = PinkColor,
                     modifier = Modifier.fillMaxWidth()
                 )
             }

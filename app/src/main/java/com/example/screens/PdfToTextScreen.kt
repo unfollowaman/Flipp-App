@@ -39,10 +39,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.BlackColor
+import com.example.ui.theme.CandyLavender
 import com.example.ui.theme.CreamColor
 import com.example.ui.theme.FlippYellow
 import com.example.ui.theme.MintColor
-import com.example.ui.theme.SkyBlueColor
 import com.example.ui.theme.WhiteColor
 import com.example.ui.theme.YellowColor
 import kotlinx.coroutines.Dispatchers
@@ -99,7 +99,7 @@ fun PdfToTextScreen(onBack: () -> Unit) {
         desc = "Extract all text from a PDF document.",
         badgeLabel = "PDF → TXT",
         onBack = onBack,
-        badgeColor = SkyBlueColor
+        badgeColor = CandyLavender
     ) {
         when (stage) {
             1 -> {
@@ -108,7 +108,7 @@ fun PdfToTextScreen(onBack: () -> Unit) {
                     mimeTypes = arrayOf("application/pdf"),
                     prompt = "Drag files here or",
                     onCancelledMessage = "",
-                    badgeColor = SkyBlueColor,
+                    badgeColor = CandyLavender,
                     onFileSelected = { uri ->
                         selectedPdfUri = uri
                         fileName = FileUtils.getFileName(context, uri)
@@ -148,7 +148,7 @@ fun PdfToTextScreen(onBack: () -> Unit) {
                     fileSizeStr = fileSizeStr,
                     pageCount = totalPages,
                     fileTypeBadge = "PDF",
-                    badgeColor = SkyBlueColor,
+                    badgeColor = CandyLavender,
                     previewBitmap = previewThumbnail,
                     onChangeFile = {
                         selectedPdfUri = null

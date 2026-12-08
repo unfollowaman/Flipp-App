@@ -40,9 +40,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.BlackColor
 import com.example.ui.theme.CreamColor
+import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.MintColor
+import com.example.ui.theme.MutedTextColor
 import com.example.ui.theme.PinkColor
 import com.example.ui.theme.SkyBlueColor
+import com.example.ui.theme.SubduedTextColor
 import com.example.ui.theme.WhiteColor
 import com.example.ui.theme.YellowColor
 import kotlinx.coroutines.Dispatchers
@@ -149,7 +152,7 @@ fun PdfToWordScreen(onBack: () -> Unit) {
                     Text(
                         text = "Converts locally to standard OpenXML Word .docx format.",
                         fontSize = 13.sp,
-                        color = Color.Gray
+                        color = MutedTextColor
                     )
 
                     SingleFileDropZone(
@@ -202,10 +205,10 @@ fun PdfToWordScreen(onBack: () -> Unit) {
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text(
-                                text = "HOW IT WORKS 📄",
+                                text = "HOW IT WORKS",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF888888),
+                                color = MutedTextColor,
                                 modifier = Modifier.padding(bottom = 8.dp)
                             )
                             StepItem("01", "Select PDF file", "Pick any document from your local storage.", SkyBlueColor)
@@ -238,7 +241,7 @@ fun PdfToWordScreen(onBack: () -> Unit) {
                     BrutalistShadowBox(
                         modifier = Modifier.fillMaxWidth(),
                         backgroundColor = WhiteColor,
-                        cornerRadius = 12.dp
+                        cornerRadius = FlippRadius.Default
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text(
@@ -317,7 +320,7 @@ fun PdfToWordScreen(onBack: () -> Unit) {
                                 text = "EXPORT SUMMARY",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF666666),
+                                color = MutedTextColor,
                                 modifier = Modifier.padding(bottom = 8.dp)
                             )
                             Text(
@@ -335,7 +338,7 @@ fun PdfToWordScreen(onBack: () -> Unit) {
                             Text(
                                 text = "Compatibility: Word 2007+, Office 365, Google Docs, LibreOffice",
                                 fontSize = 12.sp,
-                                color = Color(0xFF555555)
+                                color = SubduedTextColor
                             )
                         }
                     }

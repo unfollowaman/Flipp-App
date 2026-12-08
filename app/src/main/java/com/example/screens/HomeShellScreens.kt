@@ -61,6 +61,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.bottomBorder
 import com.example.ui.components.CandyComicSpark
 import com.example.ui.components.CandyFilterChip
 import com.example.ui.components.CandyIconButton
@@ -77,6 +78,7 @@ import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
+import com.example.ui.theme.rememberPrefersReducedMotion
 
 enum class RootTab(
     val route: String,
@@ -105,12 +107,13 @@ fun FlippTopShellHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
+            .background(colors.surfaceContainerLowest)
             .statusBarsPadding()
+            .bottomBorder(FlippBorders.Ui, MaterialTheme.colorScheme.outline)
             .padding(
                 start = FlippSpacing.GutterLg,
                 end = FlippSpacing.GutterLg,
-                top = FlippSpacing.GutterMd,
+                top = FlippSpacing.GutterSm,
                 bottom = FlippSpacing.GutterSm
             ),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -176,10 +179,10 @@ fun FlippBottomNavBar(
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
             .drawBehind {
-                // Signature #FF4D94 pink top-right shadow offset accent behind docked bar
+                // Canonical #0D0D0D top-offset accent behind docked bar (Option A)
                 drawRoundRect(
-                    color = colors.shadowPink,
-                    topLeft = Offset(3.dp.toPx(), (-3).dp.toPx()),
+                    color = colors.shadow,
+                    topLeft = Offset(0f, (-3).dp.toPx()),
                     size = size,
                     cornerRadius = CornerRadius(FlippRadius.Xl.toPx(), FlippRadius.Xl.toPx())
                 )
@@ -518,7 +521,7 @@ fun CandyHomeScreen(
                         onClick = onViewAllToolsClick,
                         containerColor = colors.surfaceContainerLowest,
                         contentColor = MaterialTheme.colorScheme.onSurface,
-                        shadowColor = colors.shadowPink,
+                        shadowColor = colors.shadow,
                         visualHeight = 36.dp,
                         testTag = "home_view_all_button"
                     )
@@ -688,8 +691,8 @@ private fun PreviewToolTile(
         modifier = modifier,
         containerColor = colors.surfaceContainerLowest,
         borderColor = MaterialTheme.colorScheme.outline,
-        shadowColor = colors.shadowPink,
-        shadowOffset = FlippShadow.Pink,
+        shadowColor = colors.shadow,
+        shadowOffset = FlippShadow.Sm,
         shape = RoundedCornerShape(FlippRadius.Md),
         onClick = onClick,
         onClickLabel = "Open ${tool.title} tool",
@@ -741,6 +744,9 @@ fun CandyBottomSheet(
 ) {
     val colors = FlippTheme.colors
     val outline = MaterialTheme.colorScheme.outline
+    val reducedMotion = rememberPrefersReducedMotion()
+    val enterMs = if (reducedMotion) 0 else FlippMotion.SheetEnterDurationMs
+    val exitMs = if (reducedMotion) 0 else FlippMotion.SheetExitDurationMs
     val sheetShape = RoundedCornerShape(topStart = FlippRadius.Xl, topEnd = FlippRadius.Xl)
 
     if (visible) {
@@ -751,13 +757,13 @@ fun CandyBottomSheet(
         visible = visible,
         enter = fadeIn(
             animationSpec = tween(
-                durationMillis = FlippMotion.SheetEnterDurationMs,
+                durationMillis = enterMs,
                 easing = FlippMotion.SheetEnterEasing
             )
         ),
         exit = fadeOut(
             animationSpec = tween(
-                durationMillis = FlippMotion.SheetExitDurationMs,
+                durationMillis = exitMs,
                 easing = FlippMotion.SheetExitEasing
             )
         )
@@ -765,7 +771,7 @@ fun CandyBottomSheet(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(InkColor.copy(alpha = 0.55f))
+                .background(InkColor.copy(alpha = 0.50f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -778,14 +784,14 @@ fun CandyBottomSheet(
                 enter = slideInVertically(
                     initialOffsetY = { it },
                     animationSpec = tween(
-                        durationMillis = FlippMotion.SheetEnterDurationMs,
+                        durationMillis = enterMs,
                         easing = FlippMotion.SheetEnterEasing
                     )
                 ),
                 exit = slideOutVertically(
                     targetOffsetY = { it },
                     animationSpec = tween(
-                        durationMillis = FlippMotion.SheetExitDurationMs,
+                        durationMillis = exitMs,
                         easing = FlippMotion.SheetExitEasing
                     )
                 )

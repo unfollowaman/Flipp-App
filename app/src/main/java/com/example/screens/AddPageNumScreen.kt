@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.theme.AmberColor
 import com.example.ui.theme.BlackColor
 import com.example.ui.theme.MintColor
+import com.example.ui.theme.YellowColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -94,7 +95,7 @@ fun AddPageNumScreen(onBack: () -> Unit) {
         desc = "Add page numbers to an existing PDF. Choose the page to start from and exactly where the numbers should appear.",
         badgeLabel = "PAGES",
         onBack = onBack,
-        badgeColor = AmberColor
+        badgeColor = YellowColor
     ) {
         when (stage) {
             1 -> {
@@ -102,7 +103,7 @@ fun AddPageNumScreen(onBack: () -> Unit) {
                 SingleFileDropZone(
                     mimeTypes = arrayOf("application/pdf"),
                     prompt = "Stamp page numbers with customizable position and offset start page.",
-                    badgeColor = MintColor,
+                    badgeColor = YellowColor,
                     onFileSelected = { uri ->
                         selectedPdfUri = uri
                         fileName = FileUtils.getFileName(context, uri)
@@ -142,7 +143,7 @@ fun AddPageNumScreen(onBack: () -> Unit) {
                     fileSizeStr = fileSizeStr,
                     pageCount = totalPages,
                     fileTypeBadge = "PDF",
-                    badgeColor = AmberColor,
+                    badgeColor = YellowColor,
                     previewBitmap = previewThumbnail,
                     onChangeFile = {
                         selectedPdfUri = null

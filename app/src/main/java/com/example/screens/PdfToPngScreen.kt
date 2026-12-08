@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.theme.BlackColor
 import com.example.ui.theme.FlippYellow
 import com.example.ui.theme.MintColor
+import com.example.ui.theme.PinkColor
 import com.example.ui.theme.WhiteColor
 import com.example.ui.theme.YellowColor
 import kotlinx.coroutines.Dispatchers
@@ -109,7 +110,7 @@ fun PdfToPngScreen(onBack: () -> Unit) {
         desc = "Convert every page of a PDF into high-quality PNG images. Perfect for previews, thumbnails, or sharing individual pages.",
         badgeLabel = "PDF → PNG",
         onBack = onBack,
-        badgeColor = FlippYellow
+        badgeColor = PinkColor
     ) {
         when (stage) {
             1 -> {
@@ -117,7 +118,7 @@ fun PdfToPngScreen(onBack: () -> Unit) {
                 SingleFileDropZone(
                     mimeTypes = arrayOf("application/pdf"),
                     prompt = "Please select a PDF file.",
-                    badgeColor = FlippYellow,
+                    badgeColor = PinkColor,
                     onFileSelected = { uri ->
                         selectedPdfUri = uri
                         fileName = FileUtils.getFileName(context, uri)
@@ -160,7 +161,7 @@ fun PdfToPngScreen(onBack: () -> Unit) {
                     fileSizeStr = fileSizeStr,
                     pageCount = if (totalPages > 0) totalPages else pdfThumbnails.size.takeIf { it > 0 },
                     fileTypeBadge = "PDF",
-                    badgeColor = FlippYellow,
+                    badgeColor = PinkColor,
                     previewBitmap = pdfThumbnails.firstOrNull(),
                     onChangeFile = {
                         selectedPdfUri = null

@@ -75,11 +75,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.theme.BlackColor
+import com.example.ui.theme.CandyLavender
 import com.example.ui.theme.CreamColor
 import com.example.ui.theme.MintColor
+import com.example.ui.theme.MutedTextColor
 import com.example.ui.theme.PinkColor
 import com.example.ui.theme.RedColor
 import com.example.ui.theme.SkyBlueColor
+import com.example.ui.theme.SubduedTextColor
 import com.example.ui.theme.WhiteColor
 import com.example.ui.theme.YellowColor
 import kotlinx.coroutines.Dispatchers
@@ -248,7 +251,7 @@ fun EditPdfScreen(onBack: () -> Unit) {
         desc = "Add text, annotations, and shapes directly onto PDF pages.",
         badgeLabel = "EDIT",
         onBack = onBack,
-        badgeColor = YellowColor
+        badgeColor = CandyLavender
     ) {
         when (stage) {
             1 -> {
@@ -265,7 +268,7 @@ fun EditPdfScreen(onBack: () -> Unit) {
                     Text(
                         text = "Annotate, mark up, and edit pages 100% locally.",
                         fontSize = 13.sp,
-                        color = Color.Gray
+                        color = MutedTextColor
                     )
 
                     SingleFileDropZone(
@@ -324,13 +327,13 @@ fun EditPdfScreen(onBack: () -> Unit) {
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text(
-                                text = "HOW IT WORKS ✏️",
+                                text = "HOW IT WORKS",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF888888),
+                                color = MutedTextColor,
                                 modifier = Modifier.padding(bottom = 8.dp)
                             )
-                            StepItem("01", "Select PDF file", "Pick any document from your local storage.", YellowColor)
+                            StepItem("01", "Select PDF file", "Pick any document from your local storage.", CandyLavender)
                             Spacer(modifier = Modifier.height(8.dp))
                             StepItem("02", "Annotate & mark up", "Draw freehand or position custom text notes on any page.", PinkColor)
                             Spacer(modifier = Modifier.height(8.dp))
@@ -349,7 +352,7 @@ fun EditPdfScreen(onBack: () -> Unit) {
                         fileName = pdfFileName.ifEmpty { "document.pdf" },
                         pageCount = totalPages,
                         fileSize = pdfFileSize.ifEmpty { "PDF" },
-                        accentColor = YellowColor
+                        accentColor = CandyLavender
                     )
 
                     if (progressVal > 0f && progressVal < 1f) {
@@ -741,7 +744,7 @@ fun EditPdfScreen(onBack: () -> Unit) {
                                 text = "CHANGES APPLIED",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF666666),
+                                color = MutedTextColor,
                                 modifier = Modifier.padding(bottom = 8.dp)
                             )
                             Text(
@@ -761,7 +764,7 @@ fun EditPdfScreen(onBack: () -> Unit) {
                                 Text(
                                     text = "Drawings: $totalStrokeCount stroke(s) embedded",
                                     fontSize = 12.sp,
-                                    color = Color(0xFF555555)
+                                    color = SubduedTextColor
                                 )
                             }
                             val textAnnotationCount = annotationsByPage.values.count { !it.text?.text.isNullOrBlank() }
@@ -769,7 +772,7 @@ fun EditPdfScreen(onBack: () -> Unit) {
                                 Text(
                                     text = "Text notes: $textAnnotationCount",
                                     fontSize = 12.sp,
-                                    color = Color(0xFF555555)
+                                    color = SubduedTextColor
                                 )
                             }
                         }

@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.theme.BlackColor
 import com.example.ui.theme.FlippYellow
 import com.example.ui.theme.MintColor
+import com.example.ui.theme.MutedTextColor
 import com.example.ui.theme.RedColor
 import com.example.ui.theme.YellowColor
 import kotlinx.coroutines.Dispatchers
@@ -223,7 +224,7 @@ fun ProtectPdfScreen(onBack: () -> Unit) {
                         text = "🔒 Security: 256-bit AES encryption block. This password cannot be retrieved by anyone if lost. Keep it safe.",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
-                        color = Color(0xFF666666),
+                        color = MutedTextColor,
                         lineHeight = 16.sp
                     )
                 }

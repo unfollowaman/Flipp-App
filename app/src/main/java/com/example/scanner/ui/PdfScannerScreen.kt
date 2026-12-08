@@ -16,9 +16,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,6 +40,7 @@ import com.example.scanner.PreparedExportResult
 import com.example.scanner.ScannerExportFormat
 import com.example.scanner.ScannerShareHelper
 import com.example.scanner.ScannerStep
+import com.example.ui.components.CandyLoadingSpinner
 import com.example.ui.components.CandyPillButton
 import com.example.ui.components.CandyShadowSurface
 import com.example.ui.theme.FlippBorders
@@ -400,11 +401,7 @@ fun PdfScannerScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
                     ) {
-                        CircularProgressIndicator(
-                            color = colors.shadowPink,
-                            trackColor = colors.surfaceContainer,
-                            modifier = Modifier.size(36.dp)
-                        )
+                        CandyLoadingSpinner(size = 40.dp)
                         Text(
                             text = uiState.busyMessage.ifBlank { "Processing..." },
                             style = FlippTheme.typography.titleMd,
@@ -414,12 +411,12 @@ fun PdfScannerScreen(
                         if (progress != null) {
                             LinearProgressIndicator(
                                 progress = { progress.coerceIn(0f, 1f) },
-                                color = colors.shadowPink,
+                                color = colors.candyMint,
                                 trackColor = colors.surfaceContainer,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .border(1.dp, InkColor, RoundedCornerShape(4.dp))
+                                    .clip(CircleShape)
+                                    .border(FlippBorders.Ui, InkColor, CircleShape)
                             )
                         }
                     }

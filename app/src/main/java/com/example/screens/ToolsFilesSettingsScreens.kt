@@ -247,8 +247,8 @@ private fun DirectoryToolCard(
         modifier = modifier,
         containerColor = colors.surfaceContainerLowest,
         borderColor = MaterialTheme.colorScheme.outline,
-        shadowColor = colors.shadowPink,
-        shadowOffset = FlippShadow.Pink,
+        shadowColor = colors.shadow,
+        shadowOffset = FlippShadow.DropZone,
         shape = RoundedCornerShape(FlippRadius.Md),
         onClick = onClick,
         onClickLabel = "Open ${tool.title} tool",
@@ -283,14 +283,14 @@ private fun DirectoryToolCard(
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(colors.surfaceContainerLow)
-                        .border(1.5.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                        .background(tool.candyColor)
+                        .border(FlippBorders.Compact, InkColor, CircleShape)
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
                         text = tool.badge,
                         style = FlippTheme.typography.monoSm,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = InkColor
                     )
                 }
             }
@@ -574,8 +574,8 @@ private fun SessionFileCard(
         modifier = Modifier.fillMaxWidth(),
         containerColor = colors.surfaceContainerLowest,
         borderColor = MaterialTheme.colorScheme.outline,
-        shadowColor = colors.shadowPink,
-        shadowOffset = FlippShadow.Pink,
+        shadowColor = colors.shadow,
+        shadowOffset = FlippShadow.DropZone,
         shape = RoundedCornerShape(FlippRadius.Md)
     ) {
         Column(
