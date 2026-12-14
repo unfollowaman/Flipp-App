@@ -1,7 +1,7 @@
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
-  alias(libs.plugins.roborazzi)
+  // alias(libs.plugins.roborazzi) // Skip test-only screenshot plugin during assembleDebug
 }
 
 android {

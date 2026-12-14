@@ -2,5 +2,5 @@
 plugins {
   alias(libs.plugins.android.application) apply false
   alias(libs.plugins.kotlin.compose) apply false
-  alias(libs.plugins.roborazzi) apply false
+  // alias(libs.plugins.roborazzi) apply false // Only needed for record/verifyRoborazzi tasks; skip on assembleDebug
 }
