@@ -70,14 +70,17 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable
-fun RearrangePdfScreen(onBack: () -> Unit) {
+fun RearrangePdfScreen(
+    onBack: () -> Unit,
+    initialUri: Uri? = null
+) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
 
     // 1: Idle, 2: Reorder, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(1) }
-    var selectedPdfUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var stage by rememberSaveable { mutableIntStateOf(if (initialUri != null) 2 else 1) }
+    var selectedPdfUri by rememberSaveable { mutableStateOf(initialUri) }
     var pdfFileName by rememberSaveable { mutableStateOf("") }
     var pdfFileSize by rememberSaveable { mutableStateOf("") }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
@@ -90,6 +93,23 @@ fun RearrangePdfScreen(onBack: () -> Unit) {
 
     val tempReorderedFileState = rememberScratchArtifactState()
     var tempReorderedFile by tempReorderedFileState
+
+    LaunchedEffect(initialUri) {
+        if (initialUri != null && pageOrder.isEmpty()) {
+            pdfFileName = FileUtils.getFileName(context, initialUri)
+            pdfFileSize = FileUtils.getFileSizeString(context, initialUri) ?: ""
+            val count = withContext(Dispatchers.IO) {
+                try {
+                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
+                } catch (_: Exception) {
+                    1
+                }
+            }
+            totalPages = count
+            pageOrder.clear()
+            pageOrder.addAll(1..count)
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {

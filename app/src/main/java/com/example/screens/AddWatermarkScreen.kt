@@ -81,13 +81,16 @@ private enum class PdfWatermarkPlacement(val label: String, val rotation: Float,
 }
 
 @Composable
-fun AddWatermarkScreen(onBack: () -> Unit) {
+fun AddWatermarkScreen(
+    onBack: () -> Unit,
+    initialUri: Uri? = null
+) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
     // 1: Idle, 2: File Selected & Settings, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(1) }
-    var selectedFileUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    var stage by rememberSaveable { mutableIntStateOf(if (initialUri != null) 2 else 1) }
+    var selectedFileUriString by rememberSaveable { mutableStateOf(initialUri?.toString()) }
     val selectedFileUri = remember(selectedFileUriString) { selectedFileUriString?.let(Uri::parse) }
     var isPdfTarget by rememberSaveable { mutableStateOf(true) }
     var fileName by rememberSaveable { mutableStateOf("") }
@@ -116,6 +119,29 @@ fun AddWatermarkScreen(onBack: () -> Unit) {
     var errorMessage by remember { mutableStateOf("") }
     val tempResultFileState = rememberScratchArtifactState()
     var tempResultFile by tempResultFileState
+
+    LaunchedEffect(initialUri) {
+        if (initialUri != null && fileName.isEmpty()) {
+            val resolvedName = FileUtils.getFileName(context, initialUri)
+            val mimeType = context.contentResolver.getType(initialUri)
+            val detectedPdf = mimeType?.contains("pdf", ignoreCase = true) == true ||
+                resolvedName.endsWith(".pdf", ignoreCase = true)
+            isPdfTarget = detectedPdf
+            fileName = resolvedName
+            fileSizeStr = FileUtils.getFileSizeString(context, initialUri)
+            totalPages = if (detectedPdf) {
+                withContext(Dispatchers.IO) {
+                    try {
+                        PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
+                    } catch (_: Exception) {
+                        1
+                    }
+                }
+            } else {
+                1
+            }
+        }
+    }
 
     // Recover gracefully if configuration change disposed in-memory scratch file
     LaunchedEffect(stage, tempResultFile) {

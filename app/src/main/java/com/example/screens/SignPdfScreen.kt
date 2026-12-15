@@ -119,13 +119,16 @@ private data class SessionSignaturePreset(
 )
 
 @Composable
-fun SignPdfScreen(onBack: () -> Unit) {
+fun SignPdfScreen(
+    onBack: () -> Unit,
+    initialUri: Uri? = null
+) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
     // 1: Idle, 2: Workspace, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(1) }
-    var selectedPdfUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    var stage by rememberSaveable { mutableIntStateOf(if (initialUri != null) 2 else 1) }
+    var selectedPdfUriString by rememberSaveable { mutableStateOf(initialUri?.toString()) }
     val selectedPdfUri = remember(selectedPdfUriString) { selectedPdfUriString?.let(Uri::parse) }
     var pdfFileName by rememberSaveable { mutableStateOf("document.pdf") }
     var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
@@ -172,6 +175,20 @@ fun SignPdfScreen(onBack: () -> Unit) {
     var progressVal by remember { mutableFloatStateOf(0f) }
     val tempSignedFileState = rememberScratchArtifactState()
     var tempSignedFile by tempSignedFileState
+
+    LaunchedEffect(initialUri) {
+        if (initialUri != null && fileSizeStr == null) {
+            pdfFileName = FileUtils.getFileName(context, initialUri)
+            fileSizeStr = FileUtils.getFileSizeString(context, initialUri)
+            totalPages = withContext(Dispatchers.IO) {
+                try {
+                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
+                } catch (_: Exception) {
+                    1
+                }
+            }
+        }
+    }
 
     // Recover gracefully if configuration change disposed in-memory scratch artifact
     LaunchedEffect(stage, tempSignedFile) {

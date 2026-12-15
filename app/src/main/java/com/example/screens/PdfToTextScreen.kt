@@ -53,14 +53,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun PdfToTextScreen(onBack: () -> Unit) {
+fun PdfToTextScreen(
+    onBack: () -> Unit,
+    initialUri: Uri? = null
+) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
 
     // 1: Idle, 2: Ready, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(1) }
-    var selectedPdfUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var stage by rememberSaveable { mutableIntStateOf(if (initialUri != null) 2 else 1) }
+    var selectedPdfUri by rememberSaveable { mutableStateOf(initialUri) }
     var fileName by rememberSaveable { mutableStateOf("") }
     var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
@@ -69,6 +72,20 @@ fun PdfToTextScreen(onBack: () -> Unit) {
     var progressVal by remember { mutableFloatStateOf(0f) }
     var errorMessage by remember { mutableStateOf("") }
     var savedNotice by remember { mutableStateOf<String?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(initialUri) {
+        if (initialUri != null && fileName.isEmpty()) {
+            fileName = FileUtils.getFileName(context, initialUri)
+            fileSizeStr = FileUtils.getFileSizeString(context, initialUri)
+            totalPages = withContext(Dispatchers.IO) {
+                try {
+                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
+                } catch (_: Exception) {
+                    1
+                }
+            }
+        }
+    }
 
     fun resetState() {
         selectedPdfUri = null

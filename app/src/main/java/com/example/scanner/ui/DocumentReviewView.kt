@@ -200,7 +200,9 @@ fun DocumentReviewView(
                 }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("review_pages_grid"),
                     contentPadding = PaddingValues(
                         horizontal = FlippSpacing.PageMargin,
                         vertical = FlippSpacing.GutterSm
@@ -292,7 +294,7 @@ private fun ReviewPageCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(FlippSpacing.GutterMd),
-            verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+            verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterXs)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

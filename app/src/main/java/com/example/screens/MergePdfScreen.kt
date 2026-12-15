@@ -67,14 +67,17 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable
-fun MergePdfScreen(onBack: () -> Unit) {
+fun MergePdfScreen(
+    onBack: () -> Unit,
+    initialUris: List<Uri> = emptyList()
+) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
 
     // 1: Idle, 2: Files Selected & Queue, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(1) }
-    val selectedPdfUris = remember { mutableStateListOf<Uri>() }
+    var stage by rememberSaveable { mutableIntStateOf(if (initialUris.isNotEmpty()) 2 else 1) }
+    val selectedPdfUris = remember { mutableStateListOf<Uri>().apply { addAll(initialUris) } }
     val pdfPageCounts = remember { mutableStateMapOf<Uri, Int>() }
 
     var progressVal by remember { mutableFloatStateOf(0f) }
@@ -84,6 +87,25 @@ fun MergePdfScreen(onBack: () -> Unit) {
 
     val tempPdfFileState = rememberScratchArtifactState()
     var tempPdfFile by tempPdfFileState
+
+    LaunchedEffect(initialUris) {
+        if (initialUris.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                initialUris.forEach { uri ->
+                    if (!pdfPageCounts.containsKey(uri)) {
+                        val count = try {
+                            PdfUtils.getPdfPageCount(context, uri)
+                        } catch (_: Exception) {
+                            1
+                        }
+                        withContext(Dispatchers.Main) {
+                            pdfPageCounts[uri] = count
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     // Recover cleanly after configuration changes if a completed scratch artifact was disposed
     LaunchedEffect(stage, tempPdfFile) {

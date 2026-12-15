@@ -124,13 +124,16 @@ private enum class EditToolMode(
 }
 
 @Composable
-fun EditPdfScreen(onBack: () -> Unit) {
+fun EditPdfScreen(
+    onBack: () -> Unit,
+    initialUri: Uri? = null
+) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
     // 1: Idle, 2: Editor, 3: Exporting, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(1) }
-    var selectedPdfUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    var stage by rememberSaveable { mutableIntStateOf(if (initialUri != null) 2 else 1) }
+    var selectedPdfUriString by rememberSaveable { mutableStateOf(initialUri?.toString()) }
     val selectedPdfUri = remember(selectedPdfUriString) { selectedPdfUriString?.let(Uri::parse) }
     var pdfFileName by rememberSaveable { mutableStateOf("") }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
@@ -173,6 +176,19 @@ fun EditPdfScreen(onBack: () -> Unit) {
     var progressVal by remember { mutableFloatStateOf(0f) }
     val tempEditedFileState = rememberScratchArtifactState()
     var tempEditedFile by tempEditedFileState
+
+    LaunchedEffect(initialUri) {
+        if (initialUri != null && pdfFileName.isEmpty()) {
+            pdfFileName = FileUtils.getFileName(context, initialUri)
+            totalPages = withContext(Dispatchers.IO) {
+                try {
+                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
+                } catch (_: Exception) {
+                    1
+                }
+            }
+        }
+    }
 
     // Recover cleanly if a configuration change disposed the in-memory exported scratch artifact
     LaunchedEffect(stage, tempEditedFile) {
@@ -232,14 +248,17 @@ fun EditPdfScreen(onBack: () -> Unit) {
         try {
             val bitmap = withContext(Dispatchers.IO) {
                 loadPdfPageBitmap(context, uri, currentPageIndex - 1)
-                    ?: throw IllegalStateException("Could not render this PDF page")
             }
-            currentPageBitmap = bitmap
+            withContext(Dispatchers.Main) {
+                currentPageBitmap = bitmap
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             AppLogger.e("EditPdfScreen", "Error rendering PDF page", error)
-            Toast.makeText(context, "Error rendering PDF page: ${error.message}", Toast.LENGTH_LONG).show()
+            withContext(Dispatchers.Main) {
+                Toast.makeText(context, "Error rendering PDF page: ${error.message}", Toast.LENGTH_LONG).show()
+            }
         }
     }
 

@@ -106,13 +106,16 @@ internal fun validateProtectPasswords(password: String, confirmPassword: String)
 }
 
 @Composable
-fun ProtectPdfScreen(onBack: () -> Unit) {
+fun ProtectPdfScreen(
+    onBack: () -> Unit,
+    initialUri: Uri? = null
+) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
     // 1: Idle, 2: File Selected & Settings, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(1) }
-    var selectedPdfUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    var stage by rememberSaveable { mutableIntStateOf(if (initialUri != null) 2 else 1) }
+    var selectedPdfUriString by rememberSaveable { mutableStateOf(initialUri?.toString()) }
     val selectedPdfUri = remember(selectedPdfUriString) { selectedPdfUriString?.let(Uri::parse) }
     var fileName by rememberSaveable { mutableStateOf("") }
     var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
@@ -128,6 +131,20 @@ fun ProtectPdfScreen(onBack: () -> Unit) {
     var errorMessage by remember { mutableStateOf("") }
     val tempPdfFileState = rememberScratchArtifactState()
     var tempPdfFile by tempPdfFileState
+
+    LaunchedEffect(initialUri) {
+        if (initialUri != null && fileName.isEmpty()) {
+            fileName = FileUtils.getFileName(context, initialUri)
+            fileSizeStr = FileUtils.getFileSizeString(context, initialUri)
+            totalPages = withContext(Dispatchers.IO) {
+                try {
+                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
+                } catch (_: Exception) {
+                    1
+                }
+            }
+        }
+    }
 
     // Recover gracefully if a configuration change disposed the in-memory scratch artifact
     LaunchedEffect(stage, tempPdfFile) {

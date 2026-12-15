@@ -75,14 +75,17 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable
-fun DeletePdfPagesScreen(onBack: () -> Unit) {
+fun DeletePdfPagesScreen(
+    onBack: () -> Unit,
+    initialUri: Uri? = null
+) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
 
     // 1: Idle, 2: Select Pages, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(1) }
-    var selectedPdfUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var stage by rememberSaveable { mutableIntStateOf(if (initialUri != null) 2 else 1) }
+    var selectedPdfUri by rememberSaveable { mutableStateOf(initialUri) }
     var pdfFileName by rememberSaveable { mutableStateOf("") }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
     val thumbnails = remember { mutableStateListOf<Bitmap>() }
@@ -94,6 +97,19 @@ fun DeletePdfPagesScreen(onBack: () -> Unit) {
 
     val tempPrunedFileState = rememberScratchArtifactState()
     var tempPrunedFile by tempPrunedFileState
+
+    LaunchedEffect(initialUri) {
+        if (initialUri != null && pdfFileName.isEmpty()) {
+            pdfFileName = FileUtils.getFileName(context, initialUri)
+            totalPages = withContext(Dispatchers.IO) {
+                try {
+                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
+                } catch (_: Exception) {
+                    1
+                }
+            }
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {

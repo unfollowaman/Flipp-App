@@ -56,14 +56,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun PdfToWordScreen(onBack: () -> Unit) {
+fun PdfToWordScreen(
+    onBack: () -> Unit,
+    initialUri: Uri? = null
+) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
 
     // 1: Idle, 2: Ready, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(1) }
-    var selectedPdfUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var stage by rememberSaveable { mutableIntStateOf(if (initialUri != null) 2 else 1) }
+    var selectedPdfUri by rememberSaveable { mutableStateOf(initialUri) }
     var pdfFileName by rememberSaveable { mutableStateOf("") }
     var pdfFileSize by rememberSaveable { mutableStateOf("") }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
@@ -75,6 +78,20 @@ fun PdfToWordScreen(onBack: () -> Unit) {
 
     val tempDocxFileState = rememberScratchArtifactState()
     var tempDocxFile by tempDocxFileState
+
+    LaunchedEffect(initialUri) {
+        if (initialUri != null && pdfFileName.isEmpty()) {
+            pdfFileName = FileUtils.getFileName(context, initialUri)
+            pdfFileSize = FileUtils.getFileSizeString(context, initialUri) ?: ""
+            totalPages = withContext(Dispatchers.IO) {
+                try {
+                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
+                } catch (_: Exception) {
+                    1
+                }
+            }
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {

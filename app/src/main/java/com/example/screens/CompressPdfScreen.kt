@@ -65,14 +65,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun CompressPdfScreen(onBack: () -> Unit) {
+fun CompressPdfScreen(
+    onBack: () -> Unit,
+    initialUri: Uri? = null
+) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
 
     // 1: Idle, 2: Ready, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(1) }
-    var selectedPdfUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var stage by rememberSaveable { mutableIntStateOf(if (initialUri != null) 2 else 1) }
+    var selectedPdfUri by rememberSaveable { mutableStateOf(initialUri) }
     var pdfFileName by rememberSaveable { mutableStateOf("") }
     var originalSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
     var compressedSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
@@ -85,6 +88,27 @@ fun CompressPdfScreen(onBack: () -> Unit) {
 
     val tempCompressedFileState = rememberScratchArtifactState()
     var tempCompressedFile by tempCompressedFileState
+
+    LaunchedEffect(initialUri) {
+        if (initialUri != null && pdfFileName.isEmpty()) {
+            pdfFileName = FileUtils.getFileName(context, initialUri)
+            val (sizeBytes, count) = withContext(Dispatchers.IO) {
+                val sz = try {
+                    context.contentResolver.openAssetFileDescriptor(initialUri, "r")?.use { it.length.coerceAtLeast(0L) } ?: 0L
+                } catch (_: Exception) {
+                    0L
+                }
+                val pages = try {
+                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
+                } catch (_: Exception) {
+                    1
+                }
+                sz to pages
+            }
+            originalSizeBytes = sizeBytes
+            totalPages = count
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {

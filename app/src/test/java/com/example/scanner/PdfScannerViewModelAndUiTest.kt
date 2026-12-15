@@ -6,7 +6,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
@@ -181,14 +181,16 @@ class PdfScannerViewModelAndUiTest {
         assertEquals(2, vm.uiState.value.pages.size)
 
         // Delete confirmation dialog on page 2
-        composeTestRule.onNodeWithTag("page_delete_2").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("review_pages_grid").performScrollToIndex(1)
+        composeTestRule.onNodeWithTag("page_delete_2").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("delete_page_confirm_button").performClick()
         composeTestRule.waitForIdle()
         assertEquals(1, vm.uiState.value.pages.size)
 
         // Stage C: Annotate
-        composeTestRule.onNodeWithTag("page_annotate_1").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("review_pages_grid").performScrollToIndex(0)
+        composeTestRule.onNodeWithTag("page_annotate_1").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("scanner_annotate_screen").assertExists()
         composeTestRule.onNodeWithTag("annotate_tool_eraser").performClick()

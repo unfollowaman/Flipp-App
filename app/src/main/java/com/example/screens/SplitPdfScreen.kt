@@ -69,14 +69,17 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SplitPdfScreen(onBack: () -> Unit) {
+fun SplitPdfScreen(
+    onBack: () -> Unit,
+    initialUri: Uri? = null
+) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
 
     // 1: Idle, 2: Configured, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(1) }
-    var selectedPdfUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var stage by rememberSaveable { mutableIntStateOf(if (initialUri != null) 2 else 1) }
+    var selectedPdfUri by rememberSaveable { mutableStateOf(initialUri) }
     var fileName by rememberSaveable { mutableStateOf("") }
     var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
@@ -93,6 +96,22 @@ fun SplitPdfScreen(onBack: () -> Unit) {
 
     val tempPdfFileState = rememberScratchArtifactState()
     var tempPdfFile by tempPdfFileState
+
+    LaunchedEffect(initialUri) {
+        if (initialUri != null && fileName.isEmpty()) {
+            fileName = FileUtils.getFileName(context, initialUri)
+            fileSizeStr = FileUtils.getFileSizeString(context, initialUri)
+            val count = withContext(Dispatchers.IO) {
+                try {
+                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
+                } catch (_: Exception) {
+                    1
+                }
+            }
+            totalPages = count
+            endPageStr = count.toString()
+        }
+    }
 
     LaunchedEffect(stage, tempPdfFile) {
         if (stage == 4 && !tempPdfFileState.isAvailable) {
