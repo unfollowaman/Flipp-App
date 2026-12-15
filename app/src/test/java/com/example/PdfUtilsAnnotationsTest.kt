@@ -123,6 +123,73 @@ class PdfUtilsAnnotationsTest {
     }
 
     @Test
+    fun rotatedPageTextAndShapeAnnotationsExportWithCorrectOrientationMatrix() {
+        val context = RuntimeEnvironment.getApplication()
+        val source = File.createTempFile("edit_all_rotations_src", ".pdf").apply { deleteOnExit() }
+        val document = Document(PageSize.LETTER)
+        PdfWriter.getInstance(document, FileOutputStream(source))
+        document.open()
+        for (page in 1..4) {
+            if (page > 1) document.newPage()
+            document.add(Paragraph("Base page $page"))
+        }
+        document.close()
+
+        val rotatedFile = File.createTempFile("edit_all_rotations", ".pdf").apply { deleteOnExit() }
+        val setupReader = PdfReader(source.readBytes())
+        val setupStamper = PdfStamper(setupReader, FileOutputStream(rotatedFile))
+        try {
+            setupReader.getPageN(1).put(PdfName.ROTATE, PdfNumber(0))
+            setupReader.getPageN(2).put(PdfName.ROTATE, PdfNumber(90))
+            setupReader.getPageN(3).put(PdfName.ROTATE, PdfNumber(180))
+            setupReader.getPageN(4).put(PdfName.ROTATE, PdfNumber(270))
+        } finally {
+            setupStamper.close()
+            setupReader.close()
+        }
+
+        val annotations = mapOf(
+            1 to PageAnnotationSet(
+                text = PdfTextAnnotation("Rot0 Note", PagePoint(0.2f, 0.2f), Color.RED, 0.04f),
+                shapes = listOf(PdfShapeAnnotation(PdfShapeKind.RECTANGLE, PagePoint(0.1f, 0.1f), PagePoint(0.5f, 0.5f), Color.BLUE, 0.01f))
+            ),
+            2 to PageAnnotationSet(
+                text = PdfTextAnnotation("Rot90 Note", PagePoint(0.2f, 0.2f), Color.RED, 0.04f),
+                shapes = listOf(PdfShapeAnnotation(PdfShapeKind.OVAL, PagePoint(0.2f, 0.2f), PagePoint(0.6f, 0.6f), Color.GREEN, 0.01f))
+            ),
+            3 to PageAnnotationSet(
+                text = PdfTextAnnotation("Rot180 Note", PagePoint(0.2f, 0.2f), Color.RED, 0.04f),
+                strokes = listOf(PdfStroke(listOf(PagePoint(0.1f, 0.3f), PagePoint(0.7f, 0.3f)), 0x73FFE01B, 0.03f))
+            ),
+            4 to PageAnnotationSet(
+                text = PdfTextAnnotation("Rot270 Note", PagePoint(0.2f, 0.2f), Color.RED, 0.04f),
+                shapes = listOf(PdfShapeAnnotation(PdfShapeKind.LINE, PagePoint(0.1f, 0.1f), PagePoint(0.8f, 0.8f), Color.BLACK, 0.01f))
+            )
+        )
+
+        val output = ByteArrayOutputStream()
+        PdfUtils.stampAnnotationsOnPdfPages(context, Uri.fromFile(rotatedFile), annotations, output)
+
+        val reader = PdfReader(output.toByteArray())
+        try {
+            assertEquals(4, reader.numberOfPages)
+            assertTrue(PdfTextExtractor.getTextFromPage(reader, 1).contains("Rot0 Note"))
+            assertTrue(PdfTextExtractor.getTextFromPage(reader, 2).contains("Rot90 Note"))
+            assertTrue(PdfTextExtractor.getTextFromPage(reader, 3).contains("Rot180 Note"))
+            assertTrue(PdfTextExtractor.getTextFromPage(reader, 4).contains("Rot270 Note"))
+
+            val p2Stream = String(reader.getPageContent(2), Charsets.ISO_8859_1)
+            val p3Stream = String(reader.getPageContent(3), Charsets.ISO_8859_1)
+            val p4Stream = String(reader.getPageContent(4), Charsets.ISO_8859_1)
+            assertTrue("90-deg page must emit 90-deg text matrix", p2Stream.contains("0 1 -1 0 "))
+            assertTrue("180-deg page must emit 180-deg text matrix", p3Stream.contains("-1 0 0 -1 "))
+            assertTrue("270-deg page must emit 270-deg text matrix", p4Stream.contains("0 -1 1 0 "))
+        } finally {
+            reader.close()
+        }
+    }
+
+    @Test
     fun annotationExportRejectsAnInvalidPageNumber() {
         val context = RuntimeEnvironment.getApplication()
         val source = createRotatedThreePagePdf()

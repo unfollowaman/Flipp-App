@@ -36,7 +36,6 @@ import com.example.screens.CandyPrivacyDetailsSection
 import com.example.screens.FilesHubScreen
 import com.example.screens.FlippBottomNavBar
 import com.example.screens.FlippNavigationRail
-import com.example.screens.FlippProInfoSheet
 import com.example.screens.FlippQuickMenuSheet
 import com.example.screens.FlippTopShellHeader
 import com.example.screens.RootTab
@@ -102,13 +101,12 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun MainApp(
-    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    themeMode: AppThemeMode = AppThemeMode.LIGHT,
     onThemeModeChange: (AppThemeMode) -> Unit = {}
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(RootTab.HOME) }
     var activeToolScreen by rememberSaveable { mutableStateOf<String?>(null) }
     var showMenuSheet by rememberSaveable { mutableStateOf(false) }
-    var showProSheet by rememberSaveable { mutableStateOf(false) }
     val sessionFiles = remember { mutableStateListOf<SessionInspectedFile>() }
 
     // Back press exits tool screens back to their parent tab, or returns to Home from non-Home tabs
@@ -137,26 +135,21 @@ fun MainApp(
                 .background(MaterialTheme.colorScheme.surface)
         ) {
             when (activeToolScreen) {
-                // Phase 1: High Traffic Conversion
                 "pdf_png" -> PdfToPngScreen(onBack = onBackFromTool)
                 "image_pdf" -> ImagesToPdfScreen(onBack = onBackFromTool)
                 "merge_pdf" -> MergePdfScreen(onBack = onBackFromTool)
                 "split_pdf" -> SplitPdfScreen(onBack = onBackFromTool)
-                // Phase 2: Security & Stamping
                 "protect_pdf" -> ProtectPdfScreen(onBack = onBackFromTool)
                 "unlock_pdf" -> UnlockPdfScreen(onBack = onBackFromTool)
                 "add_page_num" -> AddPageNumScreen(onBack = onBackFromTool)
                 "add_watermark" -> AddWatermarkScreen(onBack = onBackFromTool)
                 "sign_pdf" -> SignPdfScreen(onBack = onBackFromTool)
-                // Phase 3: Content Extraction & Text Conversion
                 "pdf_text" -> PdfToTextScreen(onBack = onBackFromTool)
                 "text_pdf" -> TextToPdfScreen(onBack = onBackFromTool)
                 "pdf_word" -> PdfToWordScreen(onBack = onBackFromTool)
-                // Phase 4: Page Management & Optimization
                 "compress_pdf" -> CompressPdfScreen(onBack = onBackFromTool)
                 "delete_pdf" -> DeletePdfPagesScreen(onBack = onBackFromTool)
                 "rearrange_pdf" -> RearrangePdfScreen(onBack = onBackFromTool)
-                // Phase 5: Interactive Editor & Offline Document Scanner
                 "edit_pdf" -> EditPdfScreen(onBack = onBackFromTool)
                 "pdf_scanner" -> PdfScannerScreen(onBack = onBackFromTool)
                 else -> activeToolScreen = null
@@ -187,8 +180,7 @@ fun MainApp(
                     FlippTopShellHeader(
                         onMenuClick = { showMenuSheet = true },
                         onLogoClick = { selectedTab = RootTab.HOME },
-                        onSearchClick = { selectedTab = RootTab.TOOLS },
-                        onProClick = { showProSheet = true }
+                        onSearchClick = { selectedTab = RootTab.TOOLS }
                     )
                 },
                 bottomBar = {
@@ -217,6 +209,9 @@ fun MainApp(
                             sessionFiles.removeAll { it.uri == inspected.uri }
                             sessionFiles.add(0, inspected)
                         },
+                        onRemoveFile = { uri ->
+                            sessionFiles.removeAll { it.uri == uri }
+                        },
                         onToolClick = openTool,
                         contentPadding = innerPadding
                     )
@@ -235,12 +230,6 @@ fun MainApp(
             onNavigateTab = { selectedTab = it },
             onOpenTool = openTool,
             onDismiss = { showMenuSheet = false }
-        )
-
-        FlippProInfoSheet(
-            visible = showProSheet,
-            onOpenSettings = { selectedTab = RootTab.SETTINGS },
-            onDismiss = { showProSheet = false }
         )
     }
 }

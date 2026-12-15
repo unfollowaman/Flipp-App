@@ -3,24 +3,34 @@ package com.example
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -28,29 +38,45 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.ui.theme.BlackColor
-import com.example.ui.theme.FlippYellow
-import com.example.ui.theme.MintColor
-import com.example.ui.theme.PinkColor
-import com.example.ui.theme.WhiteColor
+import com.example.ui.components.CandyIcons
+import com.example.ui.components.CandyPillButton
+import com.example.ui.components.CandyShadowSurface
+import com.example.ui.components.StitchCompletionCard
+import com.example.ui.components.StitchConfigCard
+import com.example.ui.components.StitchErrorCard
+import com.example.ui.components.StitchInfoCallout
+import com.example.ui.components.StitchInlineProgressCard
+import com.example.ui.components.StitchSelectedDocumentCard
+import com.example.ui.components.StitchStickyActionFooter
+import com.example.ui.components.StitchToolScaffold
+import com.example.ui.components.formatByteSize
+import com.example.ui.components.shareScratchArtifact
+import com.example.ui.theme.FlippRadius
+import com.example.ui.theme.FlippShadow
+import com.example.ui.theme.FlippSpacing
+import com.example.ui.theme.FlippTheme
+import com.example.ui.theme.InkColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val TEXT_TO_PDF_TAG = "TextToPdfScreen"
 
 @Composable
 fun TextToPdfScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val colors = FlippTheme.colors
 
-    // 1: Idle/Input, 2: Document Settings, 3: Processing, 4: Completed, 5: Error
+    // 1: Composer, 2: Formatting Options, 3: Processing, 4: Completed, 5: Error
     var stage by rememberSaveable { mutableIntStateOf(1) }
     var textInput by rememberSaveable { mutableStateOf("") }
 
@@ -60,283 +86,452 @@ fun TextToPdfScreen(onBack: () -> Unit) {
     var alignment by rememberSaveable { mutableStateOf("left") } // left, center, right, justified
 
     var progressVal by remember { mutableFloatStateOf(0f) }
-    var errorMessage by remember { mutableStateOf("") }
-    val tempPdfFileState = rememberScratchArtifactState()
-    var tempPdfFile by tempPdfFileState
+    var errorMessage by rememberSaveable { mutableStateOf("") }
+    var outputSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
+    var savedCount by rememberSaveable { mutableIntStateOf(0) }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            tempPdfFile?.close()
+    val tempPdfFileState = rememberScratchArtifactState()
+    val tempPdfFile by tempPdfFileState
+
+    LaunchedEffect(stage, tempPdfFile) {
+        if (stage == 4 && !tempPdfFileState.isAvailable) {
+            stage = if (textInput.isNotBlank()) 2 else 1
         }
+    }
+
+    fun resetTool() {
+        textInput = ""
+        pageSizeSelection = "A4"
+        marginOption = "normal"
+        fontSizeStr = "12"
+        alignment = "left"
+        progressVal = 0f
+        errorMessage = ""
+        outputSizeBytes = 0L
+        savedCount = 0
+        tempPdfFileState.clear()
+        stage = 1
     }
 
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
             val scratchArtifact = tempPdfFile
-            if (uri != null && scratchArtifact != null) {
+            if (uri != null && scratchArtifact != null && scratchArtifact.file.exists()) {
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
+                        // Keep scratch artifact open for repeated Save / Share
                         scratchArtifact.copyTo(context, uri)
-                        scratchArtifact.close()
-                        if (tempPdfFile === scratchArtifact) tempPdfFile = null
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Text to PDF saved successfully!", Toast.LENGTH_SHORT).show()
+                            savedCount += 1
+                            Toast.makeText(context, "PDF saved successfully!", Toast.LENGTH_SHORT).show()
                         }
                     } catch (e: Exception) {
+                        AppLogger.e(TEXT_TO_PDF_TAG, "Error saving generated text PDF", e)
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving: ${e.message}", Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, "Error saving PDF. Please try again.", Toast.LENGTH_LONG).show()
                         }
                     }
                 }
+            } else if (uri != null) {
+                Toast.makeText(context, "Generated file expired. Please generate again.", Toast.LENGTH_SHORT).show()
+                stage = if (textInput.isNotBlank()) 2 else 1
             }
         }
     )
 
-    FeaturePageScaffold(
-        title = "Text to PDF",
-        desc = "Convert your text into a PDF document.",
-        badgeLabel = "TXT → PDF",
-        onBack = onBack,
-        badgeColor = PinkColor
-    ) {
-        when (stage) {
-            1 -> {
-                // State 1: Input / Idle
-                Text(
-                    text = "Enter your text:",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = BlackColor,
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
+    val wordCount = remember(textInput) {
+        textInput.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
+    }
+    val parsedFontSize = fontSizeStr.toFloatOrNull()
+    val fontSizeValid = parsedFontSize != null && parsedFontSize in 6f..72f
 
-                OutlinedTextField(
-                    value = textInput,
-                    onValueChange = { textInput = it },
-                    placeholder = { Text("Type or paste text here...", color = Color.Gray) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(200.dp)
-                        .border(2.dp, BlackColor, RoundedCornerShape(8.dp))
-                        .semantics { contentDescription = "Text content for PDF" },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color.Transparent,
-                        unfocusedBorderColor = Color.Transparent
-                    )
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "${textInput.length} characters",
-                        fontSize = 12.sp,
-                        color = Color.Gray
-                    )
-                    BrutalistButton(
-                        text = "Clear Text",
-                        onClick = { textInput = "" },
-                        backgroundColor = PinkColor
-                    )
+    fun startGeneration() {
+        val size = parsedFontSize?.takeIf { it in 6f..72f } ?: return
+        if (textInput.isBlank()) return
+        stage = 3
+        progressVal = 0.5f
+        savedCount = 0
+        coroutineScope.launch(Dispatchers.IO) {
+            try {
+                val marginFloat = when (marginOption) {
+                    "small" -> 18f
+                    "normal" -> 36f
+                    "large" -> 72f
+                    else -> 36f
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "text_gen_", ".pdf") { fileOut ->
+                    PdfUtils.textToPdf(
+                        context = context,
+                        text = textInput,
+                        pageSizeOption = pageSizeSelection,
+                        fontSize = size,
+                        margin = marginFloat,
+                        alignment = alignment,
+                        outputStream = fileOut
+                    )
+                }
+                val bytes = artifact.file.length()
+                tempPdfFileState.publish(artifact)
 
-                FeatureHowItWorksCard(
-                    step1 = "Type or paste your document text",
-                    step2 = "Customize typography, page size, and margins",
-                    step3 = "Generate and download print-ready PDF"
-                )
+                withContext(Dispatchers.Main) {
+                    outputSizeBytes = bytes
+                    progressVal = 1f
+                    stage = 4
+                }
+            } catch (e: Exception) {
+                AppLogger.e(TEXT_TO_PDF_TAG, "Text to PDF generation failed", e)
+                withContext(Dispatchers.Main) {
+                    tempPdfFileState.clear()
+                    errorMessage = "Could not generate PDF from this text. Check formatting values and try again."
+                    stage = 5
+                }
+            }
+        }
+    }
 
-                BrutalistButton(
-                    text = "Next: Configure Options ➔",
+    val stickyFooter: (@Composable () -> Unit)? = when (stage) {
+        1 -> {
+            {
+                StitchStickyActionFooter(
+                    text = "Configure Formatting",
+                    icon = Icons.AutoMirrored.Rounded.ArrowForward,
                     onClick = {
                         if (textInput.isNotBlank()) {
                             stage = 2
                         } else {
-                            Toast.makeText(context, "Please enter some text.", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Please enter some text first.", Toast.LENGTH_SHORT).show()
                         }
                     },
-                    backgroundColor = MintColor,
-                    modifier = Modifier.fillMaxWidth()
+                    containerColor = colors.candyYellow,
+                    contentColor = InkColor,
+                    enabled = textInput.isNotBlank(),
+                    testTag = "text_to_pdf_next_button"
+                )
+            }
+        }
+
+        2 -> {
+            {
+                StitchStickyActionFooter(
+                    text = "Generate PDF",
+                    icon = CandyIcons.TextSnippet,
+                    onClick = ::startGeneration,
+                    containerColor = colors.candyCoral,
+                    contentColor = InkColor,
+                    enabled = fontSizeValid && textInput.isNotBlank(),
+                    testTag = "text_to_pdf_generate_button"
+                )
+            }
+        }
+
+        else -> null
+    }
+
+    StitchToolScaffold(
+        title = "Text to PDF",
+        onBack = onBack,
+        onReset = if (textInput.isNotEmpty() || stage > 1) ::resetTool else null,
+        resetLabel = "Clear text",
+        bottomBar = stickyFooter
+    ) {
+        when (stage) {
+            1 -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                ) {
+                    Box(
+                        modifier = Modifier.width(IntrinsicSize.Max),
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 3.dp)
+                                .height(12.dp)
+                                .background(colors.candyPink, CircleShape)
+                        )
+                        Text(
+                            text = "Text to PDF",
+                            style = FlippTheme.typography.displayLgMobile,
+                            color = InkColor,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = FlippSpacing.GutterXs)
+                        )
+                    }
+                    Text(
+                        text = "Type or paste plain text and export a clean, print-ready PDF offline.",
+                        style = FlippTheme.typography.bodyLg,
+                        color = colors.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                StitchConfigCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(FlippSpacing.GutterLg),
+                        verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "DOCUMENT CONTENT",
+                                style = FlippTheme.typography.labelLg,
+                                color = colors.onSurfaceVariant
+                            )
+                            Text(
+                                text = "$wordCount words • ${textInput.length} chars",
+                                style = FlippTheme.typography.monoSm,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = textInput,
+                            onValueChange = { textInput = it },
+                            placeholder = {
+                                Text(
+                                    text = "Type or paste text here...",
+                                    style = FlippTheme.typography.bodyMd,
+                                    color = colors.onSurfaceVariant
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 210.dp)
+                                .testTag("text_to_pdf_content_input")
+                                .semantics { contentDescription = "Text content for PDF" },
+                            shape = RoundedCornerShape(FlippRadius.Default),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = InkColor,
+                                unfocusedBorderColor = InkColor,
+                                focusedContainerColor = colors.surfaceContainerLow,
+                                unfocusedContainerColor = colors.surfaceContainerLow
+                            )
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            CandyPillButton(
+                                text = "Clear Text",
+                                leadingIcon = Icons.Rounded.Close,
+                                onClick = { textInput = "" },
+                                containerColor = colors.candyPink,
+                                contentColor = InkColor,
+                                enabled = textInput.isNotEmpty(),
+                                testTag = "text_to_pdf_clear_button"
+                            )
+                        }
+                    }
+                }
+
+                StitchInfoCallout(
+                    text = "Next you can choose page size, margins, alignment, and font size before saving."
                 )
             }
 
             2 -> {
-                // State 2 & 3: File Selected & Settings
-                SelectedFileCard(
+                StitchSelectedDocumentCard(
                     fileName = "text_document.pdf",
-                    fileSizeStr = "${textInput.length} characters",
-                    fileTypeBadge = "TXT",
-                    badgeColor = PinkColor,
-                    onChangeFile = { stage = 1 }
+                    metadata = "$wordCount words • ${textInput.length} characters",
+                    badgeIcon = CandyIcons.TextSnippet,
+                    badgeColor = colors.candyPink,
+                    changeLabel = "Edit Text",
+                    onChangeClick = { stage = 1 }
                 )
 
-                CollapsibleSettingsCard(title = "Document Formatting Options") {
-                    NeobrutalistPillGroup(
-                        title = "PAGE SIZE",
-                        options = listOf("A4", "LETTER", "LEGAL"),
-                        selectedOption = pageSizeSelection,
-                        onOptionSelected = { pageSizeSelection = it },
-                        labelProvider = { it },
-                        selectedColor = FlippYellow
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    NeobrutalistPillGroup(
-                        title = "MARGINS",
-                        options = listOf("small", "normal", "large"),
-                        selectedOption = marginOption,
-                        onOptionSelected = { marginOption = it },
-                        labelProvider = {
-                            when (it) {
-                                "small" -> "Small (18pt)"
-                                "normal" -> "Normal (36pt)"
-                                "large" -> "Large (72pt)"
-                                else -> it
-                            }
-                        },
-                        selectedColor = FlippYellow
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    NeobrutalistPillGroup(
-                        title = "TEXT ALIGNMENT",
-                        options = listOf("left", "center", "right", "justified"),
-                        selectedOption = alignment,
-                        onOptionSelected = { alignment = it },
-                        labelProvider = { it.replaceFirstChar { c -> c.uppercase() } },
-                        selectedColor = FlippYellow
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Text(
-                        text = "Font Size (pt):",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BlackColor,
-                        modifier = Modifier.padding(bottom = 4.dp)
-                    )
-
-                    OutlinedTextField(
-                        value = fontSizeStr,
-                        onValueChange = { fontSizeStr = it },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = BlackColor,
-                            unfocusedBorderColor = BlackColor
-                        ),
+                StitchConfigCard {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .semantics { contentDescription = "Font size in points" },
-                        singleLine = true
-                    )
-                }
+                            .padding(FlippSpacing.GutterLg),
+                        verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterLg)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)) {
+                            Text(
+                                text = "PAGE SIZE",
+                                style = FlippTheme.typography.labelLg,
+                                color = colors.onSurfaceVariant
+                            )
+                            TextOptionPillRow(
+                                options = listOf("A4" to "A4", "LETTER" to "Letter", "LEGAL" to "Legal"),
+                                selectedKey = pageSizeSelection,
+                                onSelect = { pageSizeSelection = it },
+                                testTagPrefix = "text_page_size_"
+                            )
+                        }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    BrutalistButton(
-                        text = "← Edit Text",
-                        onClick = { stage = 1 },
-                        backgroundColor = WhiteColor,
-                        modifier = Modifier.weight(1f)
-                    )
+                        Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)) {
+                            Text(
+                                text = "MARGINS",
+                                style = FlippTheme.typography.labelLg,
+                                color = colors.onSurfaceVariant
+                            )
+                            TextOptionPillRow(
+                                options = listOf(
+                                    "small" to "Small\n18pt",
+                                    "normal" to "Normal\n36pt",
+                                    "large" to "Large\n72pt"
+                                ),
+                                selectedKey = marginOption,
+                                onSelect = { marginOption = it },
+                                testTagPrefix = "text_margin_"
+                            )
+                        }
 
-                    BrutalistButton(
-                        text = "Generate PDF →",
-                        onClick = {
-                            val size = fontSizeStr.toFloatOrNull()
-                            if (size != null && size > 0) {
-                                stage = 3
-                                progressVal = 0.5f
-                                coroutineScope.launch(Dispatchers.IO) {
-                                    try {
-                                        val marginFloat = when (marginOption) {
-                                            "small" -> 18f
-                                            "normal" -> 36f
-                                            "large" -> 72f
-                                            else -> 36f
-                                        }
-
-                                        val artifact = ScratchFileManager.createArtifact(context.cacheDir, "text_gen_", ".pdf") { fileOut ->
-                                            PdfUtils.textToPdf(
-                                                context = context,
-                                                text = textInput,
-                                                pageSizeOption = pageSizeSelection,
-                                                fontSize = size,
-                                                margin = marginFloat,
-                                                alignment = alignment,
-                                                outputStream = fileOut
-                                            )
-                                        }
-                                        tempPdfFileState.publish(artifact)
-
-                                        withContext(Dispatchers.Main) {
-                                            progressVal = 1f
-                                            stage = 4
-                                        }
-                                    } catch (e: Exception) {
-                                        tempPdfFile?.close()
-                                        tempPdfFile = null
-                                        withContext(Dispatchers.Main) {
-                                            errorMessage = "Error: ${e.message}"
-                                            stage = 5
-                                            Toast.makeText(context, errorMessage, Toast.LENGTH_LONG).show()
-                                        }
-                                    }
-                                }
-                            } else {
-                                Toast.makeText(context, "Please enter a valid font size.", Toast.LENGTH_SHORT).show()
+                        Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)) {
+                            Text(
+                                text = "TEXT ALIGNMENT",
+                                style = FlippTheme.typography.labelLg,
+                                color = colors.onSurfaceVariant
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)) {
+                                TextOptionPillRow(
+                                    options = listOf("left" to "Left", "center" to "Center"),
+                                    selectedKey = alignment,
+                                    onSelect = { alignment = it },
+                                    testTagPrefix = "text_align_"
+                                )
+                                TextOptionPillRow(
+                                    options = listOf("right" to "Right", "justified" to "Justified"),
+                                    selectedKey = alignment,
+                                    onSelect = { alignment = it },
+                                    testTagPrefix = "text_align_"
+                                )
                             }
-                        },
-                        backgroundColor = MintColor,
-                        modifier = Modifier.weight(1f)
-                    )
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)) {
+                            Text(
+                                text = "FONT SIZE (6–72 PT)",
+                                style = FlippTheme.typography.labelLg,
+                                color = colors.onSurfaceVariant
+                            )
+                            OutlinedTextField(
+                                value = fontSizeStr,
+                                onValueChange = { input ->
+                                    if (input.length <= 5 && input.all { it.isDigit() || it == '.' }) {
+                                        fontSizeStr = input
+                                    }
+                                },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                isError = !fontSizeValid,
+                                singleLine = true,
+                                shape = RoundedCornerShape(FlippRadius.Default),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = InkColor,
+                                    unfocusedBorderColor = InkColor,
+                                    errorBorderColor = MaterialTheme.colorScheme.error,
+                                    focusedContainerColor = colors.surfaceContainerLow,
+                                    unfocusedContainerColor = colors.surfaceContainerLow
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("text_font_size_input")
+                                    .semantics { contentDescription = "Font size in points" }
+                            )
+                            if (!fontSizeValid) {
+                                Text(
+                                    text = "Enter a font size between 6 and 72 points.",
+                                    style = FlippTheme.typography.labelMd,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
             3 -> {
-                // State 4: Processing
-                ProcessingStageCard(
+                StitchInlineProgressCard(
+                    label = "Generating PDF...",
                     progress = progressVal,
-                    statusText = "Generating PDF...",
-                    stepDetails = "Formatting typography, calculating page breaks, and rendering PDF locally"
+                    detail = "Formatting typography and pagination locally on your device"
                 )
             }
 
             4 -> {
-                // State 5: Completed
-                CompletedHeroCard(
-                    title = "🎉 PDF Generated Successfully!",
-                    subtitle = "Your text has been converted into a formatted PDF document.",
-                    primaryButtonText = "Download Combined PDF 📁",
-                    onPrimaryClick = { pdfSaver.launch("text_generated.pdf") },
-                    secondaryButtonText = "Convert another file ↺",
-                    onSecondaryClick = {
-                        tempPdfFile?.close()
-                        textInput = ""
-                        tempPdfFile = null
-                        stage = 1
+                StitchCompletionCard(
+                    title = "PDF Generated!",
+                    metadata = "$pageSizeSelection • ${fontSizeStr}pt • ${formatByteSize(outputSizeBytes)}",
+                    saveLabel = "Save Generated PDF",
+                    resetLabel = "Create Another",
+                    savedNotice = if (savedCount > 0) "Saved to your chosen folder ($savedCount×). You can save another copy or share." else null,
+                    onSaveClick = { pdfSaver.launch("text_generated.pdf") },
+                    onShareClick = {
+                        shareScratchArtifact(
+                            context = context,
+                            artifact = tempPdfFile,
+                            mimeType = "application/pdf",
+                            chooserTitle = "Share Generated PDF"
+                        )
                     },
-                    accentColor = MintColor
+                    onResetClick = ::resetTool
                 )
             }
 
             5 -> {
-                // Error State
-                ErrorCard(
-                    errorMessage = errorMessage.ifEmpty { "Failed to generate PDF from text input." },
-                    onDismissOrRetry = { stage = 2 },
-                    retryButtonText = "Review Options"
+                StitchErrorCard(
+                    message = errorMessage.ifBlank { "Failed to generate PDF from your text." },
+                    onRetry = { stage = 2 },
+                    retryLabel = "Review Formatting"
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TextOptionPillRow(
+    options: List<Pair<String, String>>,
+    selectedKey: String,
+    onSelect: (String) -> Unit,
+    testTagPrefix: String
+) {
+    val colors = FlippTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+    ) {
+        options.forEach { (key, label) ->
+            val selected = selectedKey == key
+            CandyShadowSurface(
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("$testTagPrefix$key")
+                    .selectable(
+                        selected = selected,
+                        role = Role.RadioButton,
+                        onClick = { onSelect(key) }
+                    ),
+                containerColor = if (selected) colors.candyYellow else colors.surfaceContainerLow,
+                shadowOffset = if (selected) FlippShadow.Sm else 0.dp,
+                shape = RoundedCornerShape(FlippRadius.Default)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = FlippSpacing.MinTouchTarget)
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        style = FlippTheme.typography.labelMd,
+                        color = InkColor,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         }
     }

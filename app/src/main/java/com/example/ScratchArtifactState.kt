@@ -37,6 +37,15 @@ class ScratchArtifactState internal constructor(initialArtifact: ScratchArtifact
 
     override fun component2(): (ScratchArtifact?) -> Unit = { value = it }
 
+    val isAvailable: Boolean
+        get() = synchronized(lock) {
+            !disposed && state.value?.file?.exists() == true
+        }
+
+    fun clear() {
+        value = null
+    }
+
     internal fun dispose() {
         synchronized(lock) {
             if (disposed) return

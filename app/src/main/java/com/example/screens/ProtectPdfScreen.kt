@@ -1,24 +1,31 @@
 package com.example
 
-import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -27,25 +34,76 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.ui.theme.BlackColor
-import com.example.ui.theme.FlippYellow
-import com.example.ui.theme.MintColor
-import com.example.ui.theme.MutedTextColor
-import com.example.ui.theme.RedColor
-import com.example.ui.theme.YellowColor
+import com.example.ui.components.CandyIcons
+import com.example.ui.components.StitchCompletionCard
+import com.example.ui.components.StitchConfigCard
+import com.example.ui.components.StitchErrorCard
+import com.example.ui.components.StitchInfoCallout
+import com.example.ui.components.StitchInlineProgressCard
+import com.example.ui.components.StitchSelectedDocumentCard
+import com.example.ui.components.StitchStickyActionFooter
+import com.example.ui.components.StitchToolEmptyState
+import com.example.ui.components.StitchToolScaffold
+import com.example.ui.components.ToolFeatureHighlight
+import com.example.ui.components.ToolHeroKind
+import com.example.ui.components.formatByteSize
+import com.example.ui.components.shareScratchArtifact
+import com.example.ui.theme.CandyCoral
+import com.example.ui.theme.CandyLavender
+import com.example.ui.theme.CandyMint
+import com.example.ui.theme.CandyYellow
+import com.example.ui.theme.FlippSpacing
+import com.example.ui.theme.FlippTheme
+import com.example.ui.theme.InkColor
+import com.example.ui.theme.LightSurfaceContainer
+import com.example.ui.theme.LightSurfaceContainerLow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+internal enum class PasswordStrengthLevel(
+    val label: String,
+    val badgeColor: Color
+) {
+    EMPTY("Enter password", LightSurfaceContainer),
+    WEAK("Weak", CandyCoral),
+    FAIR("Fair", CandyYellow),
+    STRONG("Strong (AES-256)", CandyMint)
+}
+
+internal fun evaluatePasswordStrength(password: String): PasswordStrengthLevel {
+    if (password.isEmpty()) return PasswordStrengthLevel.EMPTY
+    val hasLower = password.any { it.isLowerCase() }
+    val hasUpper = password.any { it.isUpperCase() }
+    val hasDigit = password.any { it.isDigit() }
+    val hasSymbol = password.any { !it.isLetterOrDigit() }
+    val classes = listOf(hasLower, hasUpper, hasDigit, hasSymbol).count { it }
+    return when {
+        password.length >= 12 || (password.length >= 8 && classes >= 3) -> PasswordStrengthLevel.STRONG
+        password.length >= 6 && classes >= 2 -> PasswordStrengthLevel.FAIR
+        password.length >= 8 -> PasswordStrengthLevel.FAIR
+        else -> PasswordStrengthLevel.WEAK
+    }
+}
+
+internal fun validateProtectPasswords(password: String, confirmPassword: String): String? {
+    if (password.isBlank()) return "Please enter a document password."
+    if (confirmPassword.isBlank()) return "Please confirm your password."
+    if (password != confirmPassword) return "Passwords do not match."
+    return null
+}
 
 @Composable
 fun ProtectPdfScreen(onBack: () -> Unit) {
@@ -54,42 +112,88 @@ fun ProtectPdfScreen(onBack: () -> Unit) {
 
     // 1: Idle, 2: File Selected & Settings, 3: Processing, 4: Completed, 5: Error
     var stage by rememberSaveable { mutableIntStateOf(1) }
-    var selectedPdfUri by remember { mutableStateOf<Uri?>(null) }
-    var fileName by remember { mutableStateOf("") }
-    var fileSizeStr by remember { mutableStateOf<String?>(null) }
+    var selectedPdfUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedPdfUri = remember(selectedPdfUriString) { selectedPdfUriString?.let(Uri::parse) }
+    var fileName by rememberSaveable { mutableStateOf("") }
+    var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
-    var previewThumbnail by remember { mutableStateOf<Bitmap?>(null) }
+    var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
 
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var isPasswordVisible by remember { mutableStateOf(false) }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     var progressVal by remember { mutableFloatStateOf(0f) }
     var errorMessage by remember { mutableStateOf("") }
     val tempPdfFileState = rememberScratchArtifactState()
     var tempPdfFile by tempPdfFileState
 
-    DisposableEffect(Unit) {
-        onDispose {
-            tempPdfFile?.close()
-            previewThumbnail?.recycle()
+    // Recover gracefully if a configuration change disposed the in-memory scratch artifact
+    LaunchedEffect(stage, tempPdfFile) {
+        if (stage == 4 && !tempPdfFileState.isAvailable) {
+            stage = if (selectedPdfUri != null) 2 else 1
         }
     }
+
+    fun resetAll() {
+        selectedPdfUriString = null
+        fileName = ""
+        fileSizeStr = null
+        totalPages = 1
+        savedNotice = null
+        password = ""
+        confirmPassword = ""
+        isPasswordVisible = false
+        validationError = null
+        tempPdfFile = null
+        errorMessage = ""
+        stage = 1
+    }
+
+    val pdfPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri ->
+            if (uri != null) {
+                tempPdfFile = null
+                savedNotice = null
+                selectedPdfUriString = uri.toString()
+                fileName = FileUtils.getFileName(context, uri)
+                fileSizeStr = FileUtils.getFileSizeString(context, uri)
+                validationError = null
+
+                coroutineScope.launch(Dispatchers.IO) {
+                    try {
+                        val pages = PdfUtils.getPdfPageCount(context, uri)
+                        withContext(Dispatchers.Main) {
+                            totalPages = pages
+                            stage = 2
+                        }
+                    } catch (e: Exception) {
+                        AppLogger.w("ProtectPdfScreen", "Could not read preview metadata for PDF: ${e.message}")
+                        withContext(Dispatchers.Main) {
+                            stage = 2
+                        }
+                    }
+                }
+            }
+        }
+    )
 
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
             val scratchArtifact = tempPdfFile
-            if (uri != null && scratchArtifact != null) {
+            if (uri != null && scratchArtifact != null && scratchArtifact.file.exists()) {
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
                         scratchArtifact.copyTo(context, uri)
-                        scratchArtifact.close()
-                        if (tempPdfFile === scratchArtifact) tempPdfFile = null
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Encrypted PDF protected successfully!", Toast.LENGTH_SHORT).show()
+                            savedNotice = "Saved via Android Files. You can save another copy or share anytime."
+                            Toast.makeText(context, "Protected PDF saved!", Toast.LENGTH_SHORT).show()
                         }
                     } catch (e: Exception) {
+                        AppLogger.e("ProtectPdfScreen", "Failed saving protected PDF", e)
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "Error saving: ${e.message}", Toast.LENGTH_LONG).show()
                         }
@@ -99,220 +203,300 @@ fun ProtectPdfScreen(onBack: () -> Unit) {
         }
     )
 
-    FeaturePageScaffold(
+    fun startProtect() {
+        val uri = selectedPdfUri ?: return
+        val error = validateProtectPasswords(password, confirmPassword)
+        if (error != null) {
+            validationError = error
+            return
+        }
+        validationError = null
+        savedNotice = null
+        stage = 3
+        progressVal = 0.5f
+
+        coroutineScope.launch(Dispatchers.IO) {
+            try {
+                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "protected_pdf_", ".pdf") { fos ->
+                    PdfUtils.protectPdf(
+                        context = context,
+                        pdfUri = uri,
+                        password = password,
+                        outputStream = fos
+                    )
+                }
+                tempPdfFileState.publish(artifact)
+                withContext(Dispatchers.Main) {
+                    progressVal = 1f
+                    stage = 4
+                }
+            } catch (e: Exception) {
+                AppLogger.e("ProtectPdfScreen", "PDF encryption failed", e)
+                withContext(Dispatchers.Main) {
+                    tempPdfFile = null
+                    errorMessage = if (e is SecurityException || e.message?.contains("password", ignoreCase = true) == true) {
+                        "This PDF is already encrypted. Unlock it first before setting a new password."
+                    } else {
+                        "Failed to encrypt PDF. Make sure it is a valid, unlocked PDF document."
+                    }
+                    stage = 5
+                }
+            }
+        }
+    }
+
+    val suggestedOutputName = remember(fileName) {
+        val stem = fileName.substringBeforeLast(".").ifBlank { "document" }
+        "${stem}_protected.pdf"
+    }
+
+    StitchToolScaffold(
         title = "Protect PDF",
-        desc = "Password-encrypt a PDF file. Encrypts documents to prevent unauthorized access.",
-        badgeLabel = "PROTECT",
         onBack = onBack,
-        badgeColor = YellowColor
+        onReset = if (stage != 1) ::resetAll else null,
+        bottomBar = {
+            if (stage == 2) {
+                StitchStickyActionFooter(
+                    text = "Lock & Save PDF",
+                    icon = Icons.Rounded.Lock,
+                    onClick = ::startProtect,
+                    containerColor = CandyCoral,
+                    shadowColor = CandyLavender,
+                    testTag = "protect_apply_button"
+                )
+            }
+        }
     ) {
         when (stage) {
             1 -> {
-                // State 1: Idle
-                SingleFileDropZone(
-                    mimeTypes = arrayOf("application/pdf"),
-                    prompt = "AES password-encrypt a PDF entirely on-device.",
-                    badgeColor = YellowColor,
-                    onFileSelected = { uri ->
-                        selectedPdfUri = uri
-                        fileName = FileUtils.getFileName(context, uri)
-                        fileSizeStr = FileUtils.getFileSizeString(context, uri)
-
-                        coroutineScope.launch(Dispatchers.IO) {
-                            try {
-                                val pages = PdfUtils.getPdfPageCount(context, uri)
-                                val thumbs = loadPdfThumbnails(context, uri, maxPages = 1)
-                                withContext(Dispatchers.Main) {
-                                    totalPages = pages
-                                    previewThumbnail = thumbs.firstOrNull()
-                                    stage = 2
-                                }
-                            } catch (_: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    stage = 2
-                                }
-                            }
-                        }
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                FeatureHowItWorksCard(
-                    step1 = "Select PDF document to encrypt",
-                    step2 = "Enter secure encryption password (256-bit AES)",
-                    step3 = "Download protected PDF document"
+                StitchToolEmptyState(
+                    heroKind = ToolHeroKind.PROTECT,
+                    title = "Protect PDF",
+                    subtitle = "Lock sensitive PDFs with AES-256 password encryption on your device.",
+                    primaryButtonText = "Set Password",
+                    primaryButtonIcon = Icons.Rounded.Lock,
+                    onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                    showDashedDropZone = true,
+                    dropZoneTitle = "Tap to choose a PDF",
+                    dropZoneSubtitle = "100% offline • AES-256 encryption",
+                    primaryButtonTestTag = "protect_choose_pdf_button",
+                    featureRows = listOf(
+                        ToolFeatureHighlight(
+                            icon = Icons.Rounded.Lock,
+                            badgeColor = CandyYellow,
+                            title = "Strong encryption",
+                            description = "Requires password before anyone can open."
+                        ),
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.VerifiedUserFilled,
+                            badgeColor = CandyMint,
+                            title = "Zero cloud exposure",
+                            description = "Passwords never leave your device."
+                        )
+                    )
                 )
             }
 
             2 -> {
-                // State 2 & 3: File Selected & Settings
-                SelectedFileCard(
-                    fileName = fileName.ifEmpty { "document.pdf" },
-                    fileSizeStr = fileSizeStr,
-                    pageCount = totalPages,
-                    fileTypeBadge = "PDF",
-                    badgeColor = YellowColor,
-                    previewBitmap = previewThumbnail,
-                    onChangeFile = {
-                        selectedPdfUri = null
-                        previewThumbnail = null
-                        stage = 1
+                val strength = remember(password) { evaluatePasswordStrength(password) }
+                val metaText = buildString {
+                    append("$totalPages ${if (totalPages == 1) "page" else "pages"}")
+                    if (!fileSizeStr.isNullOrBlank()) {
+                        append(" • ")
+                        append(fileSizeStr)
                     }
-                )
-
-                CollapsibleSettingsCard(title = "Configure Password Settings") {
-                    Text(
-                        text = "Set Document Password (AES-256):",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BlackColor,
-                        modifier = Modifier.padding(bottom = 6.dp)
-                    )
-
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        placeholder = { Text("Enter encryption password", color = Color.Gray) },
-                        visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { contentDescription = "Encryption password" },
-                        singleLine = true,
-                        trailingIcon = {
-                            IconButton(onClick = { isPasswordVisible = !isPasswordVisible }) {
-                                Icon(
-                                    imageVector = Icons.Default.Lock,
-                                    contentDescription = if (isPasswordVisible) "Hide password" else "Show password"
-                                )
-                            }
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = BlackColor,
-                            unfocusedBorderColor = BlackColor
-                        )
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Text(
-                        text = "Confirm Password:",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BlackColor,
-                        modifier = Modifier.padding(bottom = 6.dp)
-                    )
-
-                    OutlinedTextField(
-                        value = confirmPassword,
-                        onValueChange = { confirmPassword = it },
-                        placeholder = { Text("Re-enter password to confirm", color = Color.Gray) },
-                        visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { contentDescription = "Confirm encryption password" },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = BlackColor,
-                            unfocusedBorderColor = BlackColor
-                        )
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Text(
-                        text = "🔒 Security: 256-bit AES encryption block. This password cannot be retrieved by anyone if lost. Keep it safe.",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MutedTextColor,
-                        lineHeight = 16.sp
-                    )
                 }
 
-                BrutalistButton(
-                    text = "Convert All Pages →",
-                    onClick = {
-                        if (password.trim().isEmpty()) {
-                            Toast.makeText(context, "Please enter a password.", Toast.LENGTH_SHORT).show()
-                            return@BrutalistButton
-                        }
-                        if (confirmPassword.isNotEmpty() && password != confirmPassword) {
-                            Toast.makeText(context, "Passwords do not match.", Toast.LENGTH_SHORT).show()
-                            return@BrutalistButton
-                        }
+                StitchSelectedDocumentCard(
+                    fileName = fileName.ifEmpty { "document.pdf" },
+                    metadata = metaText,
+                    onChangeClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                    badgeIcon = CandyIcons.Description,
+                    badgeColor = CandyYellow,
+                    containerColor = CandyLavender
+                )
 
-                        stage = 3
-                        progressVal = 0.5f
-
-                        coroutineScope.launch(Dispatchers.IO) {
-                            try {
-                                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "protected_pdf_", ".pdf") { fos ->
-                                    PdfUtils.protectPdf(
-                                        context = context,
-                                        pdfUri = selectedPdfUri!!,
-                                        password = password,
-                                        outputStream = fos
+                StitchConfigCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(FlippSpacing.GutterLg),
+                        verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Document password",
+                                style = FlippTheme.typography.labelLg,
+                                color = InkColor
+                            )
+                            OutlinedTextField(
+                                value = password,
+                                onValueChange = {
+                                    password = it
+                                    if (validationError != null) validationError = null
+                                },
+                                placeholder = {
+                                    Text(
+                                        text = "Enter AES-256 password",
+                                        style = FlippTheme.typography.bodyLg,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                }
-                                tempPdfFileState.publish(artifact)
+                                },
+                                visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                singleLine = true,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("protect_password_input")
+                                    .semantics { contentDescription = "Encryption password" },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { isPasswordVisible = !isPasswordVisible },
+                                        modifier = Modifier.testTag("protect_toggle_password_visibility")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isPasswordVisible) CandyIcons.VisibilityOff else CandyIcons.Visibility,
+                                            contentDescription = if (isPasswordVisible) "Hide password" else "Show password",
+                                            tint = InkColor
+                                        )
+                                    }
+                                },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = LightSurfaceContainerLow,
+                                    unfocusedContainerColor = LightSurfaceContainerLow,
+                                    focusedBorderColor = InkColor,
+                                    unfocusedBorderColor = InkColor,
+                                    focusedTextColor = InkColor,
+                                    unfocusedTextColor = InkColor,
+                                    cursorColor = InkColor
+                                )
+                            )
+                        }
 
-                                withContext(Dispatchers.Main) {
-                                    Toast.makeText(context, "Document Protected!", Toast.LENGTH_SHORT).show()
-                                    stage = 4
-                                }
-                            } catch (e: Exception) {
-                                tempPdfFile?.close()
-                                tempPdfFile = null
-                                withContext(Dispatchers.Main) {
-                                    errorMessage = "Failed to load PDF. Is it a valid, non-encrypted file?"
-                                    stage = 5
-                                    Toast.makeText(context, errorMessage, Toast.LENGTH_LONG).show()
-                                }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Confirm password",
+                                style = FlippTheme.typography.labelLg,
+                                color = InkColor
+                            )
+                            OutlinedTextField(
+                                value = confirmPassword,
+                                onValueChange = {
+                                    confirmPassword = it
+                                    if (validationError != null) validationError = null
+                                },
+                                placeholder = {
+                                    Text(
+                                        text = "Re-enter password to confirm",
+                                        style = FlippTheme.typography.bodyLg,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                singleLine = true,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("protect_confirm_password_input")
+                                    .semantics { contentDescription = "Confirm encryption password" },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = LightSurfaceContainerLow,
+                                    unfocusedContainerColor = LightSurfaceContainerLow,
+                                    focusedBorderColor = InkColor,
+                                    unfocusedBorderColor = InkColor,
+                                    focusedTextColor = InkColor,
+                                    unfocusedTextColor = InkColor,
+                                    cursorColor = InkColor
+                                )
+                            )
+                        }
+
+                        if (validationError != null) {
+                            Text(
+                                text = validationError!!,
+                                style = FlippTheme.typography.labelMd,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.testTag("protect_validation_error")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Strength",
+                                style = FlippTheme.typography.labelMd,
+                                color = InkColor
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(strength.badgeColor)
+                                    .border(2.dp, InkColor, CircleShape)
+                                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                                    .testTag("protect_strength_badge")
+                            ) {
+                                Text(
+                                    text = strength.label,
+                                    style = FlippTheme.typography.labelSm.copy(fontWeight = FontWeight.Bold),
+                                    color = InkColor
+                                )
                             }
                         }
-                    },
-                    backgroundColor = FlippYellow,
-                    modifier = Modifier.fillMaxWidth()
+                    }
+                }
+
+                StitchInfoCallout(
+                    text = "You will pick a save location via Android Files after locking. Keep your password safe—Flipp never stores or recovers passwords.",
+                    icon = CandyIcons.Folder
                 )
             }
 
             3 -> {
-                // State 4: Processing
-                ProcessingStageCard(
+                StitchInlineProgressCard(
+                    label = "Encrypting PDF...",
                     progress = progressVal,
-                    statusText = "Signing keys... Encrypting pages natively...",
-                    stepDetails = "Applying 256-bit AES encryption locally on your device"
+                    detail = "Applying 256-bit AES encryption locally on your device"
                 )
             }
 
             4 -> {
-                // State 5: Completed
-                CompletedHeroCard(
-                    title = "🎉 PDF Locked Successfully!",
-                    subtitle = "Your PDF has been encrypted with 256-bit AES protection.",
-                    primaryButtonText = "Download Combined PDF 📁",
-                    onPrimaryClick = { pdfSaver.launch("encrypted_document.pdf") },
-                    secondaryButtonText = "Convert another file ↺",
-                    onSecondaryClick = {
-                        selectedPdfUri = null
-                        password = ""
-                        confirmPassword = ""
-                        tempPdfFile?.close()
-                        tempPdfFile = null
-                        stage = 1
+                val outSize = tempPdfFile?.file?.takeIf { it.exists() }?.length()?.let(::formatByteSize)
+                val completeMeta = buildString {
+                    append("256-bit AES encrypted")
+                    if (!outSize.isNullOrBlank()) {
+                        append(" • ")
+                        append(outSize)
+                    }
+                }
+                StitchCompletionCard(
+                    title = "PDF Locked Successfully!",
+                    metadata = completeMeta,
+                    saveLabel = "Save Protected PDF",
+                    resetLabel = "Protect Another",
+                    onSaveClick = { pdfSaver.launch(suggestedOutputName) },
+                    onShareClick = {
+                        shareScratchArtifact(
+                            context = context,
+                            artifact = tempPdfFile,
+                            mimeType = "application/pdf",
+                            chooserTitle = "Share Protected PDF"
+                        )
                     },
-                    accentColor = MintColor
+                    onResetClick = ::resetAll,
+                    savedNotice = savedNotice
                 )
             }
 
             5 -> {
-                // Error State
-                ErrorCard(
-                    errorMessage = errorMessage.ifEmpty { "Failed to encrypt the selected PDF document." },
-                    onDismissOrRetry = {
-                        stage = if (selectedPdfUri != null) 2 else 1
-                    },
-                    retryButtonText = "Try Again"
+                StitchErrorCard(
+                    message = errorMessage.ifEmpty { "Failed to encrypt the selected PDF document." },
+                    onRetry = { stage = if (selectedPdfUri != null) 2 else 1 },
+                    retryLabel = "Try Again"
                 )
             }
         }

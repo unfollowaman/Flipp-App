@@ -1,48 +1,47 @@
 package com.example
 
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.net.Uri
-import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -50,98 +49,211 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.*
-import kotlin.math.roundToInt
+import com.example.ui.components.CandyIconButton
+import com.example.ui.components.CandyIcons
+import com.example.ui.components.CandyPillButton
+import com.example.ui.components.StitchCompletionCard
+import com.example.ui.components.StitchConfigCard
+import com.example.ui.components.StitchErrorCard
+import com.example.ui.components.StitchInfoCallout
+import com.example.ui.components.StitchInlineProgressCard
+import com.example.ui.components.StitchSelectedDocumentCard
+import com.example.ui.components.StitchStickyActionFooter
+import com.example.ui.components.StitchToolEmptyState
+import com.example.ui.components.StitchToolScaffold
+import com.example.ui.components.ToolFeatureHighlight
+import com.example.ui.components.ToolHeroKind
+import com.example.ui.components.formatByteSize
+import com.example.ui.components.shareScratchArtifact
+import com.example.ui.theme.CandyCoral
+import com.example.ui.theme.CandyLavender
+import com.example.ui.theme.CandyMint
+import com.example.ui.theme.CandyYellow
+import com.example.ui.theme.FlippBorders
+import com.example.ui.theme.FlippRadius
+import com.example.ui.theme.FlippSpacing
+import com.example.ui.theme.FlippTheme
+import com.example.ui.theme.InkColor
+import com.example.ui.theme.LightOutlineVariant
+import com.example.ui.theme.LightSurfaceContainerLow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+
+private data class SessionSignaturePreset(
+    val id: String,
+    val label: String,
+    val mode: String, // "DRAW" or "TYPE"
+    val typedText: String = "",
+    val strokes: List<List<Offset>> = emptyList(),
+    val padWidth: Float = 400f,
+    val padHeight: Float = 160f,
+    val inkColorName: String = "Black"
+)
 
 @Composable
 fun SignPdfScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
+    // 1: Idle, 2: Workspace, 3: Processing, 4: Completed, 5: Error
     var stage by rememberSaveable { mutableIntStateOf(1) }
-    var selectedPdfUri by remember { mutableStateOf<Uri?>(null) }
-    var pdfFileName by remember { mutableStateOf("document.pdf") }
+    var selectedPdfUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedPdfUri = remember(selectedPdfUriString) { selectedPdfUriString?.let(Uri::parse) }
+    var pdfFileName by rememberSaveable { mutableStateOf("document.pdf") }
+    var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
     var currentPageIndex by rememberSaveable { mutableIntStateOf(1) }
     var pageThumb by remember { mutableStateOf<Bitmap?>(null) }
+    var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
+    var errorMessage by rememberSaveable { mutableStateOf("") }
 
-    // Sign Mode: "DRAW", "UPLOAD", "TYPE"
-    var signMode by rememberSaveable { mutableStateOf("TYPE") }
+    // Sign Mode: "DRAW", "TYPE", "UPLOAD"
+    var signMode by rememberSaveable { mutableStateOf("DRAW") }
     var signColorName by rememberSaveable { mutableStateOf("Black") }
     val activeInkColor = when (signColorName) {
         "Blue" -> Color(0xFF1E40AF)
         "Red" -> Color(0xFFDC2626)
         "Green" -> Color(0xFF15803D)
-        else -> BlackColor
+        else -> InkColor
     }
 
     // Type signature mode
     var typedName by rememberSaveable { mutableStateOf("Alex Morgan") }
-    var typeFontSize by rememberSaveable { mutableFloatStateOf(48f) }
 
-    // Draw signature mode
+    // Draw signature pad
     val drawPaths = remember { mutableStateListOf<List<Offset>>() }
-    var currentPath = remember { mutableStateListOf<Offset>() }
+    val currentPath = remember { mutableStateListOf<Offset>() }
+    var drawPadSize by remember { mutableStateOf(IntSize(400, 160)) }
 
     // Upload mode
     var uploadedSignatureBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
-    // Placed Signature on PDF
-    var signaturePlaced by rememberSaveable { mutableStateOf(false) }
-    var sigOffsetX by remember { mutableFloatStateOf(60f) }
-    var sigOffsetY by remember { mutableFloatStateOf(120f) }
+    // Session-only saved signatures (D8 Option A — in-memory only, zero DB)
+    val sessionSignatures = remember {
+        mutableStateListOf(
+            SessionSignaturePreset(id = "full_name", label = "Full Name", mode = "TYPE", typedText = "Alex Morgan"),
+            SessionSignaturePreset(id = "initials", label = "Initials", mode = "TYPE", typedText = "A.M.")
+        )
+    }
+    var selectedPresetId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    var isProcessing by remember { mutableStateOf(false) }
+    // Draggable placement in normalized [0..1] page coordinates
+    var sigPosX by rememberSaveable { mutableFloatStateOf(0.50f) }
+    var sigPosY by rememberSaveable { mutableFloatStateOf(0.72f) }
+
     var progressVal by remember { mutableFloatStateOf(0f) }
-    var progressLabel by remember { mutableStateOf("") }
     val tempSignedFileState = rememberScratchArtifactState()
     var tempSignedFile by tempSignedFileState
 
-    fun inspectUri(uri: Uri) {
-        try {
-            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (cursor.moveToFirst() && nameIndex != -1) {
-                    pdfFileName = cursor.getString(nameIndex) ?: "document.pdf"
-                }
-            }
-        } catch (_: Exception) {
-            pdfFileName = uri.lastPathSegment ?: "document.pdf"
+    // Recover gracefully if configuration change disposed in-memory scratch artifact
+    LaunchedEffect(stage, tempSignedFile) {
+        if (stage == 4 && !tempSignedFileState.isAvailable) {
+            stage = if (selectedPdfUri != null) 2 else 1
         }
     }
 
-    fun loadCurrentPageThumb(page: Int) {
-        coroutineScope.launch(Dispatchers.IO) {
-            val thumbs = loadPdfThumbnails(context, selectedPdfUri!!, maxPages = totalPages)
-            withContext(Dispatchers.Main) {
-                if (page in 1..thumbs.size) {
-                    pageThumb = thumbs[page - 1]
+    DisposableEffect(Unit) {
+        onDispose {
+            pageThumb?.recycle()
+            pageThumb = null
+            uploadedSignatureBitmap?.recycle()
+            uploadedSignatureBitmap = null
+        }
+    }
+
+    // Load page preview cleanly when page changes
+    LaunchedEffect(stage, selectedPdfUri, currentPageIndex) {
+        val uri = selectedPdfUri
+        if (stage != 2 || uri == null) return@LaunchedEffect
+        val old = pageThumb
+        pageThumb = null
+        old?.recycle()
+        try {
+            val bmp = withContext(Dispatchers.IO) {
+                loadPdfPageBitmap(context, uri, currentPageIndex - 1)
+            }
+            pageThumb = bmp
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLogger.w("SignPdfScreen", "Could not render page preview: ${e.message}")
+        }
+    }
+
+    fun resetAll() {
+        selectedPdfUriString = null
+        pdfFileName = "document.pdf"
+        fileSizeStr = null
+        totalPages = 1
+        currentPageIndex = 1
+        pageThumb?.recycle()
+        pageThumb = null
+        savedNotice = null
+        errorMessage = ""
+        tempSignedFile = null
+        stage = 1
+    }
+
+    val pdfPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri ->
+            if (uri != null) {
+                tempSignedFile = null
+                savedNotice = null
+                selectedPdfUriString = uri.toString()
+                pdfFileName = FileUtils.getFileName(context, uri)
+                fileSizeStr = FileUtils.getFileSizeString(context, uri)
+                coroutineScope.launch(Dispatchers.IO) {
+                    try {
+                        val pages = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
+                        withContext(Dispatchers.Main) {
+                            totalPages = pages
+                            currentPageIndex = 1
+                            stage = 2
+                        }
+                    } catch (e: Exception) {
+                        AppLogger.e("SignPdfScreen", "Failed opening PDF", e)
+                        withContext(Dispatchers.Main) {
+                            errorMessage = if (e is SecurityException || e.message?.contains("password", ignoreCase = true) == true) {
+                                "This PDF is password-protected. Unlock it first before signing."
+                            } else {
+                                "Could not open this PDF file."
+                            }
+                            stage = 5
+                        }
+                    }
                 }
             }
         }
-    }
+    )
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -150,7 +262,9 @@ fun SignPdfScreen(onBack: () -> Unit) {
                 coroutineScope.launch(Dispatchers.IO) {
                     val bmp = loadImageThumbnail(context, uri)
                     withContext(Dispatchers.Main) {
+                        uploadedSignatureBitmap?.recycle()
                         uploadedSignatureBitmap = bmp
+                        selectedPresetId = null
                     }
                 }
             }
@@ -161,16 +275,16 @@ fun SignPdfScreen(onBack: () -> Unit) {
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
             val scratchArtifact = tempSignedFile
-            if (uri != null && scratchArtifact != null) {
+            if (uri != null && scratchArtifact != null && scratchArtifact.file.exists()) {
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
                         scratchArtifact.copyTo(context, uri)
-                        scratchArtifact.close()
-                        if (tempSignedFile === scratchArtifact) tempSignedFile = null
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Signed PDF saved successfully!", Toast.LENGTH_SHORT).show()
+                            savedNotice = "Saved via Android Files. You can save another copy or share anytime."
+                            Toast.makeText(context, "Signed PDF saved!", Toast.LENGTH_SHORT).show()
                         }
                     } catch (e: Exception) {
+                        AppLogger.e("SignPdfScreen", "Error saving signed PDF", e)
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "Error saving PDF: ${e.message}", Toast.LENGTH_LONG).show()
                         }
@@ -181,472 +295,682 @@ fun SignPdfScreen(onBack: () -> Unit) {
     )
 
     fun createSignatureBitmap(): Bitmap {
-        val width = 400
-        val height = 160
+        val width = 480
+        val height = 180
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
+        val androidInk = when (signColorName) {
+            "Blue" -> android.graphics.Color.rgb(30, 64, 175)
+            "Red" -> android.graphics.Color.rgb(220, 38, 38)
+            "Green" -> android.graphics.Color.rgb(21, 128, 61)
+            else -> android.graphics.Color.rgb(17, 17, 17)
+        }
 
         if (signMode == "DRAW") {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = when (signColorName) {
-                    "Blue" -> android.graphics.Color.BLUE
-                    "Red" -> android.graphics.Color.RED
-                    "Green" -> android.graphics.Color.GREEN
-                    else -> android.graphics.Color.BLACK
-                }
-                strokeWidth = 6f
+                color = androidInk
+                strokeWidth = 7f
                 style = Paint.Style.STROKE
                 strokeCap = Paint.Cap.ROUND
                 strokeJoin = Paint.Join.ROUND
             }
+            val scaleX = width / drawPadSize.width.coerceAtLeast(1).toFloat()
+            val scaleY = height / drawPadSize.height.coerceAtLeast(1).toFloat()
             drawPaths.forEach { stroke ->
-                for (i in 0 until stroke.size - 1) {
-                    canvas.drawLine(stroke[i].x, stroke[i].y, stroke[i + 1].x, stroke[i + 1].y, paint)
+                if (stroke.size == 1) {
+                    canvas.drawCircle(stroke[0].x * scaleX, stroke[0].y * scaleY, 3.5f, paint)
+                } else {
+                    for (i in 0 until stroke.size - 1) {
+                        canvas.drawLine(
+                            stroke[i].x * scaleX,
+                            stroke[i].y * scaleY,
+                            stroke[i + 1].x * scaleX,
+                            stroke[i + 1].y * scaleY,
+                            paint
+                        )
+                    }
                 }
             }
         } else if (signMode == "UPLOAD" && uploadedSignatureBitmap != null) {
             return uploadedSignatureBitmap!!
         } else {
-            // Type mode
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = when (signColorName) {
-                    "Blue" -> android.graphics.Color.BLUE
-                    "Red" -> android.graphics.Color.RED
-                    "Green" -> android.graphics.Color.GREEN
-                    else -> android.graphics.Color.BLACK
-                }
-                textSize = 48f
-                typeface = android.graphics.Typeface.create(android.graphics.Typeface.SERIF, android.graphics.Typeface.ITALIC)
+                color = androidInk
+                textSize = 58f
+                typeface = android.graphics.Typeface.create(
+                    android.graphics.Typeface.SERIF,
+                    android.graphics.Typeface.ITALIC
+                )
             }
-            canvas.drawText(typedName.ifEmpty { "Alex Morgan" }, 20f, 100f, paint)
+            canvas.drawText(typedName.ifBlank { "Alex Morgan" }, 24f, 118f, paint)
         }
         return bitmap
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BackgroundColor)
-    ) {
-        // Candy Brutalism sticky #FFFFFF App Bar with 2dp bottom border & 48dp touch target
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(WhiteColor)
-                .statusBarsPadding()
-                .height(FlippSpacing.NavbarHeight)
-                .bottomBorder(FlippBorders.Ui, BlackColor)
-                .padding(horizontal = FlippSpacing.GutterLg)
-        ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier.size(FlippSpacing.MinTouchTarget)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .background(WhiteColor, RoundedCornerShape(FlippRadius.Default))
-                        .border(FlippBorders.Ui, BlackColor, RoundedCornerShape(FlippRadius.Default)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Navigate back",
-                        tint = BlackColor
-                    )
-                }
-            }
-            Text(
-                text = "Sign PDF",
-                style = FlippTheme.typography.titleLg,
-                color = BlackColor,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp),
-                textAlign = TextAlign.Center
+    fun saveCurrentSignatureToSession() {
+        val nextIndex = sessionSignatures.size + 1
+        val preset = if (signMode == "DRAW" && drawPaths.isNotEmpty()) {
+            SessionSignaturePreset(
+                id = "drawn_$nextIndex",
+                label = "Drawn #$nextIndex",
+                mode = "DRAW",
+                strokes = drawPaths.map { it.toList() },
+                padWidth = drawPadSize.width.coerceAtLeast(1).toFloat(),
+                padHeight = drawPadSize.height.coerceAtLeast(1).toFloat(),
+                inkColorName = signColorName
             )
-            ToolBadge(text = "SIGN", backgroundColor = CandyCyan)
+        } else {
+            val clean = typedName.trim().ifBlank { "Signature #$nextIndex" }
+            SessionSignaturePreset(
+                id = "typed_$nextIndex",
+                label = clean.take(16),
+                mode = "TYPE",
+                typedText = clean,
+                inkColorName = signColorName
+            )
+        }
+        sessionSignatures.add(preset)
+        selectedPresetId = preset.id
+        Toast.makeText(context, "Saved '${preset.label}' for this session", Toast.LENGTH_SHORT).show()
+    }
+
+    fun applySignature() {
+        val uri = selectedPdfUri ?: return
+        if (signMode == "DRAW" && drawPaths.isEmpty()) {
+            Toast.makeText(context, "Draw your signature or pick a saved signature first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (signMode == "UPLOAD" && uploadedSignatureBitmap == null) {
+            Toast.makeText(context, "Choose a signature image first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (signMode == "TYPE" && typedName.isBlank()) {
+            Toast.makeText(context, "Type your signature name first.", Toast.LENGTH_SHORT).show()
+            return
         }
 
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.TopCenter
-        ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = FlippSpacing.ContentMaxWidth)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(FlippSpacing.PageMargin),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Stage 1: File Selection
-            if (stage == 1) {
-                BrutalistShadowBox(
-                    modifier = Modifier.fillMaxWidth(),
-                    backgroundColor = CandyCyan,
-                    cornerRadius = FlippRadius.Lg
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "Sign PDF",
-                            style = FlippTheme.typography.headlineLg,
-                            color = BlackColor
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Draw, type, or upload your handwritten signature and position it cleanly on your PDF.",
-                            style = FlippTheme.typography.bodyMd,
-                            color = SubduedTextColor
-                        )
-                    }
+        savedNotice = null
+        stage = 3
+        progressVal = 0.5f
+
+        coroutineScope.launch(Dispatchers.IO) {
+            val ownsBitmap = signMode != "UPLOAD"
+            val sigBmp = createSignatureBitmap()
+            try {
+                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "signed_", ".pdf") { fos ->
+                    PdfUtils.signPdf(
+                        context = context,
+                        pdfUri = uri,
+                        signatureBitmap = sigBmp,
+                        pageIndex = currentPageIndex,
+                        xRatio = sigPosX.coerceIn(0.05f, 0.65f),
+                        yRatio = sigPosY.coerceIn(0.05f, 0.85f),
+                        widthRatio = 0.34f,
+                        heightRatio = 0.14f,
+                        outputStream = fos
+                    )
                 }
-
-                SingleFileDropZone(
-                    mimeTypes = arrayOf("application/pdf"),
-                    prompt = "Drop your PDF here or browse files",
-                    badgeColor = CandyCyan,
-                    onFileSelected = { uri ->
-                        selectedPdfUri = uri
-                        inspectUri(uri)
-                        coroutineScope.launch {
-                            val pages = withContext(Dispatchers.IO) {
-                                PdfUtils.getPdfPageCount(context, uri)
-                            }
-                            totalPages = pages.coerceAtLeast(1)
-                            currentPageIndex = 1
-                            loadCurrentPageThumb(1)
-                            stage = 2
-                        }
-                    }
-                )
-
-                // 3-step Guide Card
-                BrutalistShadowBox(
-                    modifier = Modifier.fillMaxWidth(),
-                    backgroundColor = CreamColor,
-                    cornerRadius = 16.dp
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "How to sign a PDF document",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Black,
-                            color = BlackColor,
-                            modifier = Modifier.padding(bottom = 12.dp)
-                        )
-                        StepItem("1", "Upload your document", "Select the PDF file you wish to sign.", YellowColor)
-                        Spacer(modifier = Modifier.height(10.dp))
-                        StepItem("2", "Create your signature", "Draw with your finger, type in cursive font, or upload an image.", SkyBlueColor)
-                        Spacer(modifier = Modifier.height(10.dp))
-                        StepItem("3", "Place and download", "Drag your signature directly onto the target page and download.", MintColor)
-                    }
+                tempSignedFileState.publish(artifact)
+                withContext(Dispatchers.Main) {
+                    progressVal = 1f
+                    stage = 4
+                }
+            } catch (e: Exception) {
+                AppLogger.e("SignPdfScreen", "Signing PDF failed", e)
+                withContext(Dispatchers.Main) {
+                    tempSignedFile = null
+                    errorMessage = "Signing failed: ${e.message ?: "Unable to stamp signature"}"
+                    stage = 5
+                }
+            } finally {
+                if (ownsBitmap && !sigBmp.isRecycled) {
+                    sigBmp.recycle()
                 }
             }
+        }
+    }
 
-            // Stage 2: Loaded / Signature Creator & Placement
+    val suggestedOutputName = remember(pdfFileName) {
+        val stem = pdfFileName.substringBeforeLast(".").ifBlank { "document" }
+        "${stem}_signed.pdf"
+    }
+
+    StitchToolScaffold(
+        title = "Sign PDF",
+        onBack = onBack,
+        onReset = if (stage != 1) ::resetAll else null,
+        bottomBar = {
             if (stage == 2) {
-                // Mode Selector Pills
-                NeobrutalistPillSelector(
-                    options = listOf("DRAW", "UPLOAD", "TYPE"),
-                    selectedOption = signMode,
-                    onOptionSelected = { signMode = it },
-                    labelProvider = {
-                        when (it) {
-                            "DRAW" -> "Draw"
-                            "UPLOAD" -> "Upload Image"
-                            else -> "Type"
+                StitchStickyActionFooter(
+                    text = "Sign & Save PDF",
+                    onClick = ::applySignature,
+                    containerColor = CandyCoral,
+                    shadowColor = CandyLavender,
+                    testTag = "sign_pdf_save_button"
+                )
+            }
+        }
+    ) {
+        when (stage) {
+            1 -> {
+                StitchToolEmptyState(
+                    heroKind = ToolHeroKind.SIGN_PDF,
+                    title = "Sign PDF",
+                    subtitle = "Draw or reuse your signature and place it anywhere on the page.",
+                    primaryButtonText = "Sign a Document",
+                    primaryButtonIcon = CandyIcons.Draw,
+                    onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                    showDashedDropZone = true,
+                    dropZoneTitle = "Tap to choose a PDF",
+                    dropZoneSubtitle = "100% offline • Stored only on device",
+                    primaryButtonTestTag = "sign_pdf_choose_button",
+                    featureRows = listOf(
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.Draw,
+                            badgeColor = CandyMint,
+                            title = "Smooth ink pad",
+                            description = "Draw with your finger or stylus, type, or upload."
+                        ),
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.WorkspacePremium,
+                            badgeColor = CandyLavender,
+                            title = "Session signature reuse",
+                            description = "Reuse your name or initials in one tap during this session."
+                        )
+                    )
+                )
+            }
+
+            2 -> {
+                val metaText = buildString {
+                    append("Page $currentPageIndex of $totalPages")
+                    if (!fileSizeStr.isNullOrBlank()) {
+                        append(" • ")
+                        append(fileSizeStr)
+                    }
+                }
+                StitchSelectedDocumentCard(
+                    fileName = pdfFileName.ifBlank { "document.pdf" },
+                    metadata = metaText,
+                    onChangeClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                    badgeIcon = CandyIcons.Description,
+                    badgeColor = CandyYellow,
+                    containerColor = CandyLavender
+                )
+
+                // Signature creation mode tabs (Draw / Type / Upload)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("DRAW" to "Draw", "TYPE" to "Type", "UPLOAD" to "Upload").forEach { (mode, label) ->
+                        val selected = signMode == mode
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(CircleShape)
+                                .background(if (selected) CandyYellow else LightSurfaceContainerLow)
+                                .border(FlippBorders.Ui, InkColor, CircleShape)
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = { signMode = mode }
+                                )
+                                .testTag("sign_mode_${mode.lowercase()}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = FlippTheme.typography.labelMd,
+                                color = InkColor
+                            )
                         }
                     }
-                )
+                }
 
-                // Ink Color Pills
-                NeobrutalistPillSelector(
-                    options = listOf("Black", "Blue", "Red", "Green"),
-                    selectedOption = signColorName,
-                    onOptionSelected = { signColorName = it },
-                    labelProvider = { it }
-                )
-
-                // Creation Workspace Card
-                BrutalistShadowBox(
-                    modifier = Modifier.fillMaxWidth(),
-                    backgroundColor = WhiteColor,
-                    cornerRadius = 16.dp
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                // Draw / Type / Upload Workspace Card
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (signMode == "DRAW") {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("DRAW SIGNATURE", fontSize = 12.sp, fontWeight = FontWeight.Black)
-                                BrutalistButton(
+                        Text(
+                            text = when (signMode) {
+                                "DRAW" -> "Draw signature"
+                                "UPLOAD" -> "Upload signature"
+                                else -> "Type signature"
+                            },
+                            style = FlippTheme.typography.titleLg,
+                            color = InkColor
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (signMode == "DRAW") {
+                                CandyPillButton(
                                     text = "Clear",
-                                    onClick = { drawPaths.clear() },
-                                    backgroundColor = WhiteColor,
-                                    modifier = Modifier.height(32.dp)
+                                    onClick = {
+                                        drawPaths.clear()
+                                        currentPath.clear()
+                                        selectedPresetId = null
+                                    },
+                                    containerColor = FlippTheme.colors.surfaceContainerLowest,
+                                    contentColor = InkColor,
+                                    visualHeight = 36.dp,
+                                    testTag = "sign_clear_button"
                                 )
                             }
-                            // Drawing canvas box
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(150.dp)
-                                    .border(2.dp, BlackColor, RoundedCornerShape(8.dp))
-                                    .background(CreamColor, RoundedCornerShape(8.dp))
-                                    .pointerInput(Unit) {
-                                        detectDragGestures(
-                                            onDragStart = { offset ->
-                                                currentPath.clear()
-                                                currentPath.add(offset)
-                                            },
-                                            onDrag = { change, _ ->
-                                                currentPath.add(change.position)
-                                            },
-                                            onDragEnd = {
-                                                drawPaths.add(currentPath.toList())
-                                                currentPath.clear()
+                            if (signMode != "UPLOAD") {
+                                CandyPillButton(
+                                    text = "Save",
+                                    onClick = ::saveCurrentSignatureToSession,
+                                    containerColor = CandyMint,
+                                    contentColor = InkColor,
+                                    visualHeight = 36.dp,
+                                    testTag = "sign_save_session_button"
+                                )
+                            }
+                        }
+                    }
+
+                    StitchConfigCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(FlippSpacing.GutterMd),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            when (signMode) {
+                                "DRAW" -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(140.dp)
+                                            .clip(RoundedCornerShape(FlippRadius.Default))
+                                            .background(LightSurfaceContainerLow)
+                                            .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default))
+                                            .onSizeChanged { drawPadSize = it }
+                                            .testTag("sign_draw_pad")
+                                            .pointerInput(Unit) {
+                                                detectDragGestures(
+                                                    onDragStart = { offset ->
+                                                        currentPath.clear()
+                                                        currentPath.add(offset)
+                                                        selectedPresetId = null
+                                                    },
+                                                    onDrag = { change, _ ->
+                                                        change.consume()
+                                                        currentPath.add(change.position)
+                                                    },
+                                                    onDragEnd = {
+                                                        if (currentPath.isNotEmpty()) {
+                                                            drawPaths.add(currentPath.toList())
+                                                            currentPath.clear()
+                                                        }
+                                                    },
+                                                    onDragCancel = { currentPath.clear() }
+                                                )
                                             }
+                                    ) {
+                                        ComposeCanvas(modifier = Modifier.fillMaxSize()) {
+                                            drawPaths.forEach { path ->
+                                                for (i in 0 until path.size - 1) {
+                                                    drawLine(
+                                                        color = activeInkColor,
+                                                        start = path[i],
+                                                        end = path[i + 1],
+                                                        strokeWidth = 6f,
+                                                        cap = StrokeCap.Round
+                                                    )
+                                                }
+                                            }
+                                            for (i in 0 until currentPath.size - 1) {
+                                                drawLine(
+                                                    color = activeInkColor,
+                                                    start = currentPath[i],
+                                                    end = currentPath[i + 1],
+                                                    strokeWidth = 6f,
+                                                    cap = StrokeCap.Round
+                                                )
+                                            }
+                                        }
+                                    }
+                                    HorizontalDivider(color = LightOutlineVariant, thickness = 1.5.dp)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "INK: ${signColorName.uppercase()}",
+                                            style = FlippTheme.typography.labelSm,
+                                            color = FlippTheme.colors.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "SIGN HERE",
+                                            style = FlippTheme.typography.labelSm,
+                                            color = FlippTheme.colors.onSurfaceVariant
                                         )
                                     }
-                            ) {
-                                androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
-                                    val drawColor = when (signColorName) {
-                                        "Blue" -> Color(0xFF1E40AF)
-                                        "Red" -> Color(0xFFDC2626)
-                                        "Green" -> Color(0xFF15803D)
-                                        else -> Color.Black
+                                }
+
+                                "TYPE" -> {
+                                    OutlinedTextField(
+                                        value = typedName,
+                                        onValueChange = {
+                                            typedName = it
+                                            selectedPresetId = null
+                                        },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("sign_typed_input")
+                                            .semantics { contentDescription = "Typed signature name" },
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedContainerColor = LightSurfaceContainerLow,
+                                            unfocusedContainerColor = LightSurfaceContainerLow,
+                                            focusedBorderColor = InkColor,
+                                            unfocusedBorderColor = InkColor,
+                                            focusedTextColor = InkColor,
+                                            unfocusedTextColor = InkColor
+                                        )
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(92.dp)
+                                            .clip(RoundedCornerShape(FlippRadius.Default))
+                                            .background(LightSurfaceContainerLow)
+                                            .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = typedName.ifBlank { "Alex Morgan" },
+                                            fontSize = 30.sp,
+                                            fontStyle = FontStyle.Italic,
+                                            fontWeight = FontWeight.Bold,
+                                            color = activeInkColor
+                                        )
                                     }
-                                    drawPaths.forEach { path ->
-                                        for (i in 0 until path.size - 1) {
-                                            drawLine(
-                                                color = drawColor,
-                                                start = path[i],
-                                                end = path[i + 1],
-                                                strokeWidth = 6f
+                                }
+
+                                else -> {
+                                    CandyPillButton(
+                                        text = if (uploadedSignatureBitmap != null) "Signature Image Ready" else "Choose Signature Image",
+                                        onClick = { imagePicker.launch(arrayOf("image/*")) },
+                                        containerColor = if (uploadedSignatureBitmap != null) CandyMint else LightSurfaceContainerLow,
+                                        contentColor = InkColor,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+
+                            // Ink color selector pills
+                            if (signMode != "UPLOAD") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    listOf("Black", "Blue", "Red", "Green").forEach { name ->
+                                        val selected = signColorName == name
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .defaultMinSize(minHeight = 44.dp)
+                                                .clip(CircleShape)
+                                                .background(if (selected) CandyYellow else LightSurfaceContainerLow)
+                                                .border(FlippBorders.Ui, InkColor, CircleShape)
+                                                .selectable(
+                                                    selected = selected,
+                                                    role = Role.RadioButton,
+                                                    onClick = { signColorName = name }
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = name,
+                                                style = FlippTheme.typography.labelSm,
+                                                color = InkColor
                                             )
                                         }
                                     }
                                 }
                             }
-                        } else if (signMode == "UPLOAD") {
-                            Text("UPLOAD SIGNATURE IMAGE", fontSize = 12.sp, fontWeight = FontWeight.Black)
-                            BrutalistButton(
-                                text = if (uploadedSignatureBitmap != null) "Signature Image Selected ✓" else "Choose Signature Image",
-                                onClick = { imagePicker.launch(arrayOf("image/*")) },
-                                backgroundColor = WhiteColor,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        } else {
-                            // Type mode
-                            Text("TYPE YOUR NAME", fontSize = 12.sp, fontWeight = FontWeight.Black)
-                            OutlinedTextField(
-                                value = typedName,
-                                onValueChange = { typedName = it },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .semantics { contentDescription = "Typed signature name" },
-                                singleLine = true,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = BlackColor,
-                                    unfocusedBorderColor = BlackColor
-                                )
-                            )
+                        }
+                    }
+                }
 
-                            // Cursive Preview Box
+                // Session-only Saved Signatures (g24 + D8 Option A)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Saved signatures (session)",
+                        style = FlippTheme.typography.titleLg,
+                        color = InkColor
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(sessionSignatures, key = { it.id }) { preset ->
+                            val selected = selectedPresetId == preset.id
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(100.dp)
-                                    .border(2.dp, BlackColor, RoundedCornerShape(8.dp))
-                                    .background(CreamColor, RoundedCornerShape(8.dp)),
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .clip(CircleShape)
+                                    .background(if (selected) CandyYellow else FlippTheme.colors.surfaceContainerLowest)
+                                    .border(FlippBorders.Ui, InkColor, CircleShape)
+                                    .selectable(
+                                        selected = selected,
+                                        role = Role.RadioButton,
+                                        onClick = {
+                                            selectedPresetId = preset.id
+                                            signColorName = preset.inkColorName
+                                            if (preset.mode == "DRAW") {
+                                                signMode = "DRAW"
+                                                drawPaths.clear()
+                                                drawPaths.addAll(preset.strokes)
+                                            } else {
+                                                signMode = "TYPE"
+                                                typedName = preset.typedText
+                                            }
+                                        }
+                                    )
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .testTag("sign_preset_${preset.id}"),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = typedName.ifEmpty { "Alex Morgan" },
-                                    fontSize = 32.sp,
-                                    fontStyle = FontStyle.Italic,
-                                    fontWeight = FontWeight.Bold,
-                                    color = activeInkColor
-                                )
-                            }
-                        }
-
-                        BrutalistButton(
-                            text = "Place Signature on PDF",
-                            onClick = { signaturePlaced = true },
-                            backgroundColor = MintColor,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-
-                // Page Jumper Bar
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = pdfFileName,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BlackColor
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = {
-                                if (currentPageIndex > 1) {
-                                    currentPageIndex--
-                                    loadCurrentPageThumb(currentPageIndex)
-                                }
-                            },
-                            enabled = currentPageIndex > 1
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Previous page")
-                        }
-                        Text(
-                            text = "Page $currentPageIndex of $totalPages",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        IconButton(
-                            onClick = {
-                                if (currentPageIndex < totalPages) {
-                                    currentPageIndex++
-                                    loadCurrentPageThumb(currentPageIndex)
-                                }
-                            },
-                            enabled = currentPageIndex < totalPages
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowForward, "Next page")
-                        }
-                    }
-                }
-
-                // Document Page with Draggable Signature Overlay
-                BrutalistShadowBox(
-                    modifier = Modifier.fillMaxWidth(),
-                    backgroundColor = WhiteColor,
-                    cornerRadius = 16.dp
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(340.dp)
-                            .background(BackgroundColor),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (pageThumb != null) {
-                            Image(
-                                bitmap = pageThumb!!.asImageBitmap(),
-                                contentDescription = "Page $currentPageIndex Preview",
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Fit
-                            )
-                        } else {
-                            Text("Page $currentPageIndex", fontWeight = FontWeight.Bold)
-                        }
-
-                        // Draggable signature overlay
-                        if (signaturePlaced) {
-                            Box(
-                                modifier = Modifier
-                                    .offset { IntOffset(sigOffsetX.roundToInt(), sigOffsetY.roundToInt()) }
-                                    .pointerInput(Unit) {
-                                        detectDragGestures { change, dragAmount ->
-                                            change.consume()
-                                            sigOffsetX += dragAmount.x
-                                            sigOffsetY += dragAmount.y
-                                        }
-                                    }
-                                    .background(WhiteColor.copy(alpha = 0.85f), RoundedCornerShape(4.dp))
-                                    .border(1.5.dp, activeInkColor, RoundedCornerShape(4.dp))
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = if (signMode == "TYPE") typedName.ifEmpty { "Alex Morgan" } else "✍️ Signature",
-                                    fontSize = 18.sp,
-                                    fontStyle = FontStyle.Italic,
-                                    fontWeight = FontWeight.Bold,
-                                    color = activeInkColor
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // CTA Download Signed PDF Button
-                BrutalistButton(
-                    text = "Download Signed PDF",
-                    onClick = {
-                        isProcessing = true
-                        progressVal = 0.3f
-                        progressLabel = "Stamping signature onto PDF..."
-                        coroutineScope.launch(Dispatchers.IO) {
-                            try {
-                                val sigBmp = createSignatureBitmap()
-                                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "signed_", ".pdf") { fos ->
-                                    PdfUtils.signPdf(
-                                        context = context,
-                                        pdfUri = selectedPdfUri!!,
-                                        signatureBitmap = sigBmp,
-                                        pageIndex = currentPageIndex,
-                                        xRatio = (sigOffsetX / 300f).coerceIn(0.1f, 0.8f),
-                                        yRatio = (sigOffsetY / 340f).coerceIn(0.1f, 0.8f),
-                                        widthRatio = 0.35f,
-                                        heightRatio = 0.15f,
-                                        outputStream = fos
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (selected) Icons.Rounded.Check else CandyIcons.Draw,
+                                        contentDescription = null,
+                                        tint = InkColor,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = preset.label,
+                                        style = FlippTheme.typography.labelLg,
+                                        color = InkColor
                                     )
                                 }
-                                tempSignedFileState.publish(artifact)
-                                withContext(Dispatchers.Main) {
-                                    isProcessing = false
-                                    stage = 3
-                                }
-                            } catch (e: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    isProcessing = false
-                                    Toast.makeText(context, "Signing failed: ${e.message}", Toast.LENGTH_LONG).show()
-                                }
                             }
                         }
-                    },
-                    backgroundColor = MintColor,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (isProcessing) {
-                    StageProgressBar(progress = progressVal, label = progressLabel)
-                }
-            }
-
-            // Stage 3: Results
-            if (stage == 3) {
-                ResultsHeroBanner(
-                    title = "✓ PDF Signed Successfully!",
-                    subtitle = "Your signature has been placed and stamped onto page $currentPageIndex.",
-                    primaryButtonText = "Download Signed PDF 📄",
-                    onPrimaryClick = { pdfSaver.launch("signed_${pdfFileName}") },
-                    secondaryButtonText = "Sign another file ↺",
-                    onSecondaryClick = {
-                        selectedPdfUri = null
-                        pageThumb = null
-                        signaturePlaced = false
-                        tempSignedFile = null
-                        stage = 1
                     }
+                }
+
+                // Page switcher + Draggable Signature Placement Preview
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Place on page $currentPageIndex",
+                            style = FlippTheme.typography.titleMd,
+                            color = InkColor
+                        )
+                        if (totalPages > 1) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                CandyIconButton(
+                                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Previous page",
+                                    onClick = { if (currentPageIndex > 1) currentPageIndex-- },
+                                    enabled = currentPageIndex > 1,
+                                    visualSize = 36.dp
+                                )
+                                Text(
+                                    text = "$currentPageIndex / $totalPages",
+                                    style = FlippTheme.typography.monoSm,
+                                    color = InkColor
+                                )
+                                CandyIconButton(
+                                    icon = Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = "Next page",
+                                    onClick = { if (currentPageIndex < totalPages) currentPageIndex++ },
+                                    enabled = currentPageIndex < totalPages,
+                                    visualSize = 36.dp
+                                )
+                            }
+                        }
+                    }
+
+                    StitchConfigCard {
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(300.dp)
+                                .padding(10.dp)
+                                .clip(RoundedCornerShape(FlippRadius.Default))
+                                .background(MaterialTheme.colorScheme.background)
+                                .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default))
+                        ) {
+                            val density = LocalDensity.current
+                            val boxWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                            val boxHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+                            val latestX by rememberUpdatedState(sigPosX)
+                            val latestY by rememberUpdatedState(sigPosY)
+
+                            val bmp = pageThumb
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = "Page $currentPageIndex preview",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Fit
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Page $currentPageIndex",
+                                        style = FlippTheme.typography.labelLg,
+                                        color = FlippTheme.colors.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .offset {
+                                        IntOffset(
+                                            (sigPosX * boxWidthPx).roundToInt(),
+                                            (sigPosY * boxHeightPx).roundToInt()
+                                        )
+                                    }
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(FlippTheme.colors.surfaceContainerLowest.copy(alpha = 0.92f))
+                                    .border(2.dp, activeInkColor, RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    .testTag("sign_draggable_overlay")
+                                    .semantics { contentDescription = "Draggable signature preview" }
+                                    .pointerInput(boxWidthPx, boxHeightPx) {
+                                        var startX = latestX
+                                        var startY = latestY
+                                        var accDx = 0f
+                                        var accDy = 0f
+                                        detectDragGestures(
+                                            onDragStart = {
+                                                startX = latestX
+                                                startY = latestY
+                                                accDx = 0f
+                                                accDy = 0f
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                accDx += dragAmount.x
+                                                accDy += dragAmount.y
+                                                sigPosX = (startX + accDx / boxWidthPx).coerceIn(0.05f, 0.65f)
+                                                sigPosY = (startY + accDy / boxHeightPx).coerceIn(0.05f, 0.82f)
+                                            }
+                                        )
+                                    }
+                            ) {
+                                Text(
+                                    text = if (signMode == "TYPE") typedName.ifBlank { "Alex Morgan" } else "Signature",
+                                    fontSize = 16.sp,
+                                    fontStyle = FontStyle.Italic,
+                                    fontWeight = FontWeight.Bold,
+                                    color = activeInkColor
+                                )
+                            }
+                        }
+                    }
+                }
+
+                StitchInfoCallout(
+                    text = "Drag the signature box to position it. You will choose the save folder with Android Files when exporting.",
+                    icon = CandyIcons.Folder
                 )
             }
-        }
+
+            3 -> {
+                StitchInlineProgressCard(
+                    label = "Stamping signature...",
+                    progress = progressVal,
+                    detail = "Embedding signature onto page $currentPageIndex locally on your device"
+                )
+            }
+
+            4 -> {
+                val outSize = tempSignedFile?.file?.takeIf { it.exists() }?.length()?.let(::formatByteSize)
+                val completeMeta = buildString {
+                    append("Signed page $currentPageIndex")
+                    if (!outSize.isNullOrBlank()) {
+                        append(" • ")
+                        append(outSize)
+                    }
+                }
+                StitchCompletionCard(
+                    title = "PDF Signed Successfully!",
+                    metadata = completeMeta,
+                    saveLabel = "Save Signed PDF",
+                    resetLabel = "Sign Another",
+                    onSaveClick = { pdfSaver.launch(suggestedOutputName) },
+                    onShareClick = {
+                        shareScratchArtifact(
+                            context = context,
+                            artifact = tempSignedFile,
+                            mimeType = "application/pdf",
+                            chooserTitle = "Share Signed PDF"
+                        )
+                    },
+                    onResetClick = ::resetAll,
+                    savedNotice = savedNotice
+                )
+            }
+
+            5 -> {
+                StitchErrorCard(
+                    message = errorMessage.ifEmpty { "Failed to sign the selected PDF document." },
+                    onRetry = { stage = if (selectedPdfUri != null) 2 else 1 },
+                    retryLabel = "Try Again"
+                )
+            }
         }
     }
 }

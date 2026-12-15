@@ -8,22 +8,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -33,20 +27,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.ui.theme.BlackColor
-import com.example.ui.theme.FlippYellow
-import com.example.ui.theme.MintColor
-import com.example.ui.theme.PinkColor
-import com.example.ui.theme.WhiteColor
-import com.example.ui.theme.YellowColor
+import com.example.ui.components.CandyFilterChip
+import com.example.ui.components.CandyIcons
+import com.example.ui.components.StitchCompletionCard
+import com.example.ui.components.StitchConfigCard
+import com.example.ui.components.StitchErrorCard
+import com.example.ui.components.StitchInlineProgressCard
+import com.example.ui.components.StitchOptionCard
+import com.example.ui.components.StitchSelectedDocumentCard
+import com.example.ui.components.StitchStickyActionFooter
+import com.example.ui.components.StitchToolEmptyState
+import com.example.ui.components.StitchToolScaffold
+import com.example.ui.components.ToolFeatureHighlight
+import com.example.ui.components.ToolHeroKind
+import com.example.ui.components.formatByteSize
+import com.example.ui.components.shareScratchArtifact
+import com.example.ui.theme.FlippBorders
+import com.example.ui.theme.FlippSpacing
+import com.example.ui.theme.FlippTheme
+import com.example.ui.theme.InkColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -55,20 +60,22 @@ import kotlinx.coroutines.withContext
 fun PdfToPngScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val colors = FlippTheme.colors
 
-    // 1: Idle, 2: File Selected & Settings, 3: Processing, 4: Completed, 5: Error
+    // 1: Idle, 2: Configured, 3: Processing, 4: Completed, 5: Error
     var stage by rememberSaveable { mutableIntStateOf(1) }
-    var selectedPdfUri by remember { mutableStateOf<Uri?>(null) }
-    var fileName by remember { mutableStateOf("") }
-    var fileSizeStr by remember { mutableStateOf<String?>(null) }
-    var totalPages by remember { mutableIntStateOf(0) }
+    var selectedPdfUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var fileName by rememberSaveable { mutableStateOf("") }
+    var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
+    var totalPages by rememberSaveable { mutableIntStateOf(0) }
 
-    var formatOption by rememberSaveable { mutableStateOf("PNG") }
-    var scaleOption by rememberSaveable { mutableIntStateOf(2) } // 1x, 2x, 3x
+    var formatOption by rememberSaveable { mutableStateOf("PNG") } // "PNG" or "JPG"
+    var scaleOption by rememberSaveable { mutableIntStateOf(2) } // 1, 2, 3
 
     var progressVal by remember { mutableFloatStateOf(0f) }
     var progressLabel by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf("") }
+    var savedNotice by remember { mutableStateOf<String?>(null) }
 
     val pdfThumbnails = remember { mutableStateListOf<Bitmap>() }
     val tempZipFileState = rememberScratchArtifactState()
@@ -76,28 +83,58 @@ fun PdfToPngScreen(onBack: () -> Unit) {
 
     DisposableEffect(Unit) {
         onDispose {
-            tempZipFile?.close()
-            pdfThumbnails.forEach { it.recycle() }
+            pdfThumbnails.forEach { if (!it.isRecycled) it.recycle() }
             pdfThumbnails.clear()
         }
     }
 
-    val fileSaver = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    LaunchedEffect(stage, tempZipFile) {
+        if (stage == 4 && !tempZipFileState.isAvailable) {
+            stage = if (selectedPdfUri != null) 2 else 1
+        }
+    }
+
+    fun resetState() {
+        pdfThumbnails.forEach { if (!it.isRecycled) it.recycle() }
+        pdfThumbnails.clear()
+        tempZipFile = null
+        selectedPdfUri = null
+        fileName = ""
+        fileSizeStr = null
+        totalPages = 0
+        progressVal = 0f
+        progressLabel = ""
+        errorMessage = ""
+        savedNotice = null
+        stage = 1
+    }
+
+    val pdfPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
-            val scratchArtifact = tempZipFile
-            if (uri != null && scratchArtifact != null) {
+            if (uri != null) {
+                selectedPdfUri = uri
+                fileName = FileUtils.getFileName(context, uri)
+                fileSizeStr = FileUtils.getFileSizeString(context, uri)
+                savedNotice = null
+                tempZipFile = null
+
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
-                        scratchArtifact.copyTo(context, uri)
-                        scratchArtifact.close()
-                        if (tempZipFile === scratchArtifact) tempZipFile = null
+                        val count = PdfUtils.getPdfPageCount(context, uri)
+                        val thumbs = loadPdfThumbnails(context, uri, maxPages = 4)
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "ZIP saved successfully!", Toast.LENGTH_SHORT).show()
+                            pdfThumbnails.forEach { if (!it.isRecycled) it.recycle() }
+                            pdfThumbnails.clear()
+                            pdfThumbnails.addAll(thumbs)
+                            totalPages = count
+                            stage = 2
                         }
                     } catch (e: Exception) {
+                        AppLogger.e("PdfToPngScreen", "Failed to open PDF", e)
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving zip: ${e.message}", Toast.LENGTH_LONG).show()
+                            errorMessage = "Failed to load PDF. Is it a valid, unencrypted document?"
+                            stage = 5
                         }
                     }
                 }
@@ -105,218 +142,259 @@ fun PdfToPngScreen(onBack: () -> Unit) {
         }
     )
 
-    FeaturePageScaffold(
+    val zipSaver = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+        onResult = { uri ->
+            val scratchArtifact = tempZipFile
+            if (uri != null && scratchArtifact != null && tempZipFileState.isAvailable) {
+                coroutineScope.launch(Dispatchers.IO) {
+                    try {
+                        scratchArtifact.copyTo(context, uri)
+                        withContext(Dispatchers.Main) {
+                            savedNotice = "ZIP saved via Android Files. You can save again or share."
+                            Toast.makeText(context, "Image ZIP saved!", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        AppLogger.e("PdfToPngScreen", "Error saving ZIP", e)
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Error saving ZIP: ${e.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+        }
+    )
+
+    fun startConversion() {
+        val uri = selectedPdfUri ?: return
+        stage = 3
+        progressVal = 0.1f
+        progressLabel = "Rendering pages..."
+        savedNotice = null
+
+        coroutineScope.launch(Dispatchers.IO) {
+            try {
+                val result = PdfUtils.convertPdfToImages(
+                    context = context,
+                    pdfUri = uri,
+                    format = formatOption,
+                    scale = scaleOption
+                ) { current, total ->
+                    val ratio = if (total > 0) current.toFloat() / total else 0.5f
+                    progressVal = ratio
+                    progressLabel = "Rendering page $current of $total ($formatOption)..."
+                }
+                // Release per-page scratch files immediately since we export the bundled ZIP
+                result.pages.forEach { page ->
+                    page.file.close()
+                    page.bitmap?.recycle()
+                }
+                tempZipFileState.publish(result.zipFile)
+                withContext(Dispatchers.Main) {
+                    progressVal = 1f
+                    stage = 4
+                }
+            } catch (e: Exception) {
+                AppLogger.e("PdfToPngScreen", "PDF to Images conversion failed", e)
+                withContext(Dispatchers.Main) {
+                    tempZipFile = null
+                    errorMessage = if (e is SecurityException || e.message?.contains("password", ignoreCase = true) == true) {
+                        "This PDF is password-protected. Unlock it first before converting."
+                    } else {
+                        "Conversion failed: ${e.message ?: "Invalid PDF file"}"
+                    }
+                    stage = 5
+                }
+            }
+        }
+    }
+
+    StitchToolScaffold(
         title = "PDF to Images",
-        desc = "Convert every page of a PDF into high-quality PNG images. Perfect for previews, thumbnails, or sharing individual pages.",
-        badgeLabel = "PDF → PNG",
         onBack = onBack,
-        badgeColor = PinkColor
+        onReset = if (stage != 1) ({ resetState() }) else null,
+        resetLabel = "Reset PDF to Images",
+        bottomBar = if (stage == 2) {
+            {
+                StitchStickyActionFooter(
+                    text = "Convert to $formatOption (${scaleOption}×)",
+                    icon = CandyIcons.Image,
+                    onClick = { startConversion() },
+                    containerColor = colors.candyCoral,
+                    shadowColor = colors.shadowLavender,
+                    testTag = "pdf_to_images_action_button"
+                )
+            }
+        } else {
+            null
+        }
     ) {
         when (stage) {
             1 -> {
-                // State 1: Idle / Empty
-                SingleFileDropZone(
-                    mimeTypes = arrayOf("application/pdf"),
-                    prompt = "Please select a PDF file.",
-                    badgeColor = PinkColor,
-                    onFileSelected = { uri ->
-                        selectedPdfUri = uri
-                        fileName = FileUtils.getFileName(context, uri)
-                        fileSizeStr = FileUtils.getFileSizeString(context, uri)
-                        stage = 2
-
-                        coroutineScope.launch {
-                            pdfThumbnails.clear()
-                            val thumbs = withContext(Dispatchers.IO) {
-                                try {
-                                    val count = PdfUtils.getPdfPageCount(context, uri)
-                                    totalPages = count
-                                } catch (_: Exception) {}
-                                loadPdfThumbnails(context, uri, maxPages = 6)
-                            }
-                            if (thumbs.isEmpty() && totalPages == 0) {
-                                errorMessage = "Failed to load PDF. Is it a valid, non-encrypted file?"
-                                stage = 5
-                                Toast.makeText(context, errorMessage, Toast.LENGTH_LONG).show()
-                            } else {
-                                pdfThumbnails.addAll(thumbs)
-                            }
-                        }
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                FeatureHowItWorksCard(
-                    step1 = "Select a PDF file from your device",
-                    step2 = "Choose resolution (1x, 2x, 3x) and options",
-                    step3 = "Export and download as a secure ZIP pack"
+                StitchToolEmptyState(
+                    heroKind = ToolHeroKind.PDF_TO_IMAGES,
+                    title = "PDF to Images",
+                    subtitle = "Turn PDF pages into crisp JPG or PNG images right on your device.",
+                    primaryButtonText = "Choose PDF",
+                    primaryButtonIcon = CandyIcons.Image,
+                    onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                    showDashedDropZone = true,
+                    dropZoneTitle = "Tap to choose a PDF",
+                    dropZoneSubtitle = "100% offline • Export all pages as ZIP",
+                    featureRows = listOf(
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.Image,
+                            badgeColor = colors.candyPink,
+                            title = "JPG or PNG export",
+                            description = "Pick lossless PNG or lighter JPG output."
+                        ),
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.Tune,
+                            badgeColor = colors.candyYellow,
+                            title = "1×, 2×, or 3× resolution",
+                            description = "Choose standard, recommended, or ultra-sharp rendering."
+                        ),
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.Download,
+                            badgeColor = colors.candyMint,
+                            title = "Packaged as a clean ZIP",
+                            description = "Save every page together with zero cloud uploads."
+                        )
+                    )
                 )
             }
 
             2 -> {
-                // State 2 & 3: File Selected & Settings
-                SelectedFileCard(
+                val meta = listOfNotNull(
+                    if (totalPages > 0) "$totalPages pages" else null,
+                    fileSizeStr
+                ).joinToString(" • ").ifBlank { "PDF ready" }
+
+                StitchSelectedDocumentCard(
                     fileName = fileName.ifEmpty { "document.pdf" },
-                    fileSizeStr = fileSizeStr,
-                    pageCount = if (totalPages > 0) totalPages else pdfThumbnails.size.takeIf { it > 0 },
-                    fileTypeBadge = "PDF",
-                    badgeColor = PinkColor,
-                    previewBitmap = pdfThumbnails.firstOrNull(),
-                    onChangeFile = {
-                        selectedPdfUri = null
-                        pdfThumbnails.clear()
-                        stage = 1
-                    }
+                    metadata = meta,
+                    badgeIcon = CandyIcons.Image,
+                    badgeColor = colors.candyPink,
+                    onChangeClick = { pdfPicker.launch(arrayOf("application/pdf")) }
                 )
 
-                CollapsibleSettingsCard(title = "Output Format & Resolution") {
-                    NeobrutalistPillGroup(
-                        title = "OUTPUT FORMAT",
-                        options = listOf("PNG — Best quality", "JPG — Smaller size"),
-                        selectedOption = if (formatOption == "PNG") "PNG — Best quality" else "JPG — Smaller size",
-                        onOptionSelected = { chosen ->
-                            formatOption = if (chosen.startsWith("PNG")) "PNG" else "JPG"
-                        },
-                        labelProvider = { it },
-                        selectedColor = FlippYellow
+                Text(
+                    text = "Output format",
+                    style = FlippTheme.typography.titleLg,
+                    color = InkColor
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                ) {
+                    StitchOptionCard(
+                        title = "PNG",
+                        subtitle = "Lossless quality",
+                        icon = CandyIcons.Image,
+                        selected = formatOption == "PNG",
+                        onClick = { formatOption = "PNG" },
+                        modifier = Modifier.weight(1f),
+                        testTag = "format_option_png"
                     )
+                    StitchOptionCard(
+                        title = "JPG",
+                        subtitle = "Smaller size",
+                        icon = CandyIcons.Image,
+                        selected = formatOption == "JPG",
+                        onClick = { formatOption = "JPG" },
+                        modifier = Modifier.weight(1f),
+                        testTag = "format_option_jpg"
+                    )
+                }
 
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    NeobrutalistPillGroup(
-                        title = "RESOLUTION",
-                        options = listOf(1, 2, 3),
-                        selectedOption = scaleOption,
-                        onOptionSelected = { scaleOption = it },
-                        labelProvider = { "${it}x" },
-                        subtextProvider = { scale ->
-                            when (scale) {
-                                1 -> "Standard"
-                                2 -> "Recommended"
-                                3 -> "Ultra-sharp"
-                                else -> null
+                StitchConfigCard(containerColor = colors.surfaceContainerLow) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(FlippSpacing.GutterMd),
+                        verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                    ) {
+                        Text(
+                            text = "Render scale",
+                            style = FlippTheme.typography.titleMd,
+                            color = InkColor
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                        ) {
+                            listOf(1 to "1× Standard", 2 to "2× Sharp", 3 to "3× Ultra").forEach { (scale, label) ->
+                                CandyFilterChip(
+                                    label = label,
+                                    selected = scaleOption == scale,
+                                    onClick = { scaleOption = scale },
+                                    modifier = Modifier.weight(1f),
+                                    testTag = "scale_option_${scale}x"
+                                )
                             }
-                        },
-                        selectedColor = FlippYellow
-                    )
+                        }
+                    }
                 }
 
                 if (pdfThumbnails.isNotEmpty()) {
                     Text(
-                        text = "Page Previews (${pdfThumbnails.size} pages loaded)",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BlackColor,
-                        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
+                        text = "Page preview",
+                        style = FlippTheme.typography.titleMd,
+                        color = InkColor
                     )
-
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(180.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
                     ) {
-                        items(pdfThumbnails) { bitmap ->
-                            Card(
-                                modifier = Modifier
-                                    .height(80.dp)
-                                    .border(1.5.dp, BlackColor, RoundedCornerShape(6.dp)),
-                                colors = CardDefaults.cardColors(containerColor = WhiteColor)
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                    Image(
-                                        bitmap = bitmap.asImageBitmap(),
-                                        contentDescription = "PDF Page Thumbnail",
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
+                        pdfThumbnails.take(4).forEachIndexed { idx, bmp ->
+                            if (!bmp.isRecycled) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = "Page ${idx + 1} preview",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(92.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .border(FlippBorders.Ui, InkColor, RoundedCornerShape(14.dp))
+                                )
                             }
                         }
                     }
                 }
-
-                BrutalistButton(
-                    text = "Convert All Pages →",
-                    onClick = {
-                        stage = 3
-                        progressVal = 0.1f
-                        progressLabel = "Starting conversion..."
-                        coroutineScope.launch(Dispatchers.IO) {
-                            try {
-                                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "converted_zip_", ".zip") { fos ->
-                                    PdfUtils.convertPdfToPngZip(
-                                        context = context,
-                                        pdfUri = selectedPdfUri!!,
-                                        scale = scaleOption,
-                                        outputStream = fos
-                                    ) { current, total ->
-                                        progressVal = current.toFloat() / total
-                                        progressLabel = "Converting page $current of $total... (${(progressVal * 100).toInt()}%)"
-                                    }
-                                }
-                                tempZipFileState.publish(artifact)
-
-                                withContext(Dispatchers.Main) {
-                                    Toast.makeText(context, "Processing complete!", Toast.LENGTH_SHORT).show()
-                                    stage = 4
-                                }
-                            } catch (e: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    errorMessage = if (e is SecurityException || e.message?.contains("password", ignoreCase = true) == true) {
-                                        "This PDF is password-protected. Please unlock it before converting."
-                                    } else {
-                                        "Conversion failed: ${e.message ?: "Invalid PDF file"}"
-                                    }
-                                    stage = 5
-                                    Toast.makeText(context, errorMessage, Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        }
-                    },
-                    backgroundColor = FlippYellow,
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
 
             3 -> {
-                // State 4: Processing
-                ProcessingStageCard(
+                StitchInlineProgressCard(
+                    label = progressLabel.ifEmpty { "Rendering pages to $formatOption..." },
                     progress = progressVal,
-                    statusText = progressLabel.ifEmpty { "Converting pages..." },
-                    stepDetails = "Rendering high-res bitmap (${scaleOption}x resolution) locally on your device"
+                    detail = "Rendering at ${scaleOption}× scale locally on your device"
                 )
             }
 
             4 -> {
-                // State 5: Completed
-                CompletedHeroCard(
-                    title = "✓ Conversion complete!",
-                    subtitle = "All pages have been converted locally to PNG images and compiled into a secure ZIP pack.",
-                    primaryButtonText = "Download All as ZIP 📦",
-                    onPrimaryClick = { fileSaver.launch("converted_pages.zip") },
-                    secondaryButtonText = "Convert another file ↺",
-                    onSecondaryClick = {
-                        selectedPdfUri = null
-                        pdfThumbnails.clear()
-                        tempZipFile?.close()
-                        tempZipFile = null
-                        stage = 1
+                val baseName = fileName.substringBeforeLast(".").ifBlank { "pages" }
+                val zipSize = tempZipFile?.length()?.let { formatByteSize(it) } ?: "Ready"
+                StitchCompletionCard(
+                    title = "Images Ready!",
+                    metadata = "$totalPages pages • $formatOption (${scaleOption}×) • $zipSize",
+                    saveLabel = "Save ZIP Archive",
+                    onSaveClick = { zipSaver.launch("${baseName}_${formatOption.lowercase()}.zip") },
+                    onShareClick = {
+                        shareScratchArtifact(context, tempZipFile, "application/zip", "Share image archive")
                     },
-                    accentColor = MintColor
+                    resetLabel = "Convert Another",
+                    onResetClick = { resetState() },
+                    savedNotice = savedNotice
                 )
             }
 
             5 -> {
-                // Error State
-                ErrorCard(
-                    errorMessage = errorMessage.ifEmpty { "An unexpected error occurred while processing the PDF." },
-                    onDismissOrRetry = {
-                        stage = 1
-                    },
-                    retryButtonText = "Select Another PDF"
+                StitchErrorCard(
+                    message = errorMessage.ifEmpty { "Could not convert PDF pages to images." },
+                    retryLabel = "Try Again",
+                    onRetry = { stage = if (selectedPdfUri != null) 2 else 1 }
                 )
             }
         }

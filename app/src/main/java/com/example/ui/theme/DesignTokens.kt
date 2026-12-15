@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 // -----------------------------------------------------------------------------
-// Spacing Grid (4dp Half-Step, 8dp Base — Doc 02)
+// Spacing Grid (4dp Half-Step, 8dp Base — Stitch Design System)
 // -----------------------------------------------------------------------------
 object FlippSpacing {
     val GutterXs: Dp = 4.dp
@@ -26,21 +26,23 @@ object FlippSpacing {
     val Section: Dp = 28.dp
     val PageMargin: Dp = 16.dp
     val NavbarHeight: Dp = 64.dp
-    val ContentMaxWidth: Dp = 680.dp
+    val ContentMaxWidth: Dp = 600.dp
     val MinTouchTarget: Dp = 48.dp
 }
 
 // -----------------------------------------------------------------------------
-// Corner Radii & Material 3 Shapes (Canonical 6 / 10 / 16 / 24dp — Doc 02)
+// Corner Radii & Material 3 Shapes (Authoritative Stitch Spec: 16 / 20 / 24 / 9999dp)
+// All buttons, icon badges, chips, inputs, and pills use CircleShape (9999dp).
+// All cards, containers, and dropzones use heavily rounded 24dp corners.
 // -----------------------------------------------------------------------------
 object FlippRadius {
-    val Xs: Dp = 6.dp         // --radius-sm (inputs, pills, badges, position cards)
-    val Sm: Dp = 6.dp         // --radius-sm
-    val Default: Dp = 10.dp   // --radius-md (CTAs, options bar, thumbs, result cards)
-    val Md: Dp = 16.dp        // --radius-lg (tool cards, drop zones, modals, studio)
-    val Lg: Dp = 16.dp        // --radius-lg
-    val Xl: Dp = 24.dp        // --radius-xl (sheets, docked bar, step cards)
-    val Full: Dp = 9999.dp    // pills, progress tracks, chips
+    val Xs: Dp = 12.dp        // compact inner doc thumbnails / page previews
+    val Sm: Dp = 16.dp        // rounded-sm (16px)
+    val Default: Dp = 20.dp   // rounded-DEFAULT (20px)
+    val Md: Dp = 24.dp        // rounded-md (24px)
+    val Lg: Dp = 24.dp        // rounded-lg (24px)
+    val Xl: Dp = 24.dp        // rounded-xl (24px)
+    val Full: Dp = 9999.dp    // rounded-full (buttons, badges, chips, inputs, pills)
 }
 
 val FlippShapes = Shapes(
@@ -52,28 +54,33 @@ val FlippShapes = Shapes(
 )
 
 // -----------------------------------------------------------------------------
-// Structural Borders & Zero-Blur Hard-Offset Shadows (Doc 02 & Option A)
+// Structural Borders & Zero-Blur Hard-Offset Shadows (Stitch CSS Tokens)
 // -----------------------------------------------------------------------------
 object FlippBorders {
-    val Hairline: Dp = 1.dp        // internal dividers & footer rules
+    val Hairline: Dp = 1.dp        // internal dividers & subtle rules
     val Compact: Dp = 1.5.dp       // compact badges, swatches, studio controls
-    val Ui: Dp = 2.dp              // --border-std (2px solid #0d0d0d)
-    val Illustration: Dp = 2.5.dp  // drop-zone dashed border & vector strokes
+    val Ui: Dp = 2.dp              // .cb-border (2px solid #111111)
+    val Illustration: Dp = 2.5.dp  // vector artwork & emphasized outlines
 }
 
 object FlippShadow {
     val None: Dp = 0.dp            // disabled / flat
-    val PressedResidual: Dp = 1.dp // active pressed CTA / pill
-    val Xs: Dp = 1.5.dp            // mode tabs, mini badges
-    val Sm: Dp = 2.dp              // compact buttons, resting option cards, secondary tiles
-    val DropZone: Dp = 3.dp        // resting drop zone, results header, focused input, floating pill
-    val Md: Dp = 4.dp              // --shadow-hard (4px 4px 0px #0d0d0d)
-    val Lg: Dp = 6.dp              // elevated drop zone
-    val Pink: Dp = 3.dp            // kept for source compatibility; shadow color is #0D0D0D (Option A)
+    val PressedResidual: Dp = 1.dp // pressed keycap residual shadow
+    val Xs: Dp = 2.dp              // compact badge / mini toggle shadow
+    val Sm: Dp = 3.dp              // .cb-shadow-sm (3px 3px 0 #111111)
+    val DropZone: Dp = 3.dp        // focused input & drop zone
+    val Md: Dp = 4.dp              // .cb-shadow-md (4px 4px 0 #111111)
+    val Lg: Dp = 5.dp              // prominent floating shell
+    val Pink: Dp = 3.dp            // .cb-shadow-pink (3px 3px 0 #FF4D94)
+    val PinkLgX: Dp = 2.dp         // .cb-shadow-pink-lg X (2px 4px 0 #FF4D94)
+    val PinkLgY: Dp = 4.dp         // .cb-shadow-pink-lg Y (2px 4px 0 #FF4D94)
+    val NavX: Dp = 0.dp            // .cb-shadow-nav X (0px 5px 0 #FF4D94)
+    val NavY: Dp = 5.dp            // .cb-shadow-nav Y (0px 5px 0 #FF4D94)
+    val Lavender: Dp = 4.dp        // .cb-shadow-lavender (4px 4px 0 #D9BFFF)
 }
 
 // -----------------------------------------------------------------------------
-// Motion Curves, Timings & Reduced-Motion Support (Doc 04)
+// Motion Curves, Timings & Reduced-Motion Support (Stitch Motion Spec)
 // -----------------------------------------------------------------------------
 object FlippMotion {
     const val PressSnapDurationMs: Int = 100

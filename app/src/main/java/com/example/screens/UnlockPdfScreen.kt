@@ -1,368 +1,435 @@
 package com.example
 
-import android.content.Context
 import android.net.Uri
-import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.sp
-import com.example.ui.theme.*
+import com.example.ui.components.CandyIcons
+import com.example.ui.components.StitchCompletionCard
+import com.example.ui.components.StitchConfigCard
+import com.example.ui.components.StitchErrorCard
+import com.example.ui.components.StitchInfoCallout
+import com.example.ui.components.StitchInlineProgressCard
+import com.example.ui.components.StitchSelectedDocumentCard
+import com.example.ui.components.StitchStickyActionFooter
+import com.example.ui.components.StitchToolEmptyState
+import com.example.ui.components.StitchToolScaffold
+import com.example.ui.components.ToolFeatureHighlight
+import com.example.ui.components.ToolHeroKind
+import com.example.ui.components.formatByteSize
+import com.example.ui.components.shareScratchArtifact
+import com.example.ui.theme.FlippRadius
+import com.example.ui.theme.FlippSpacing
+import com.example.ui.theme.FlippTheme
+import com.example.ui.theme.InkColor
+import com.itextpdf.text.exceptions.BadPasswordException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val UNLOCK_PDF_TAG = "UnlockPdfScreen"
+
+internal data class UnlockFailureClassification(
+    val isPasswordError: Boolean,
+    val message: String
+)
+
+/**
+ * Classifies decryption exceptions so password errors surface inline on the input field
+ * while invalid/corrupt PDF errors surface on the dedicated error card.
+ */
+internal fun classifyUnlockFailure(
+    throwable: Throwable,
+    passwordWasBlank: Boolean
+): UnlockFailureClassification {
+    val isBadPassword = generateSequence(throwable) { it.cause }
+        .any { it is BadPasswordException || it is SecurityException }
+    return if (isBadPassword) {
+        UnlockFailureClassification(
+            isPasswordError = true,
+            message = if (passwordWasBlank) {
+                "This PDF requires an open password. Enter the password to unlock it."
+            } else {
+                "Incorrect password. Check the password and try again."
+            }
+        )
+    } else {
+        UnlockFailureClassification(
+            isPasswordError = false,
+            message = "Could not read this PDF. Check that the file is a valid PDF document."
+        )
+    }
+}
 
 @Composable
 fun UnlockPdfScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val colors = FlippTheme.colors
 
+    // 1: Idle, 2: Password Setup, 3: Processing, 4: Completed, 5: Error
     var stage by rememberSaveable { mutableIntStateOf(1) }
-    var selectedPdfUri by remember { mutableStateOf<Uri?>(null) }
-    var pdfFileName by remember { mutableStateOf("encrypted.pdf") }
+    var selectedPdfUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedPdfUri = remember(selectedPdfUriString) { selectedPdfUriString?.let(Uri::parse) }
+    var pdfFileName by rememberSaveable { mutableStateOf("encrypted.pdf") }
+    var pdfFileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
+    var detectedEncrypted by rememberSaveable { mutableStateOf<Boolean?>(null) }
 
     var password by rememberSaveable { mutableStateOf("") }
     var isPasswordVisible by rememberSaveable { mutableStateOf(false) }
+    var inlinePasswordError by rememberSaveable { mutableStateOf<String?>(null) }
 
-    var isProcessing by remember { mutableStateOf(false) }
     var progressVal by remember { mutableFloatStateOf(0f) }
-    var progressLabel by remember { mutableStateOf("") }
-    val tempUnlockedFileState = rememberScratchArtifactState()
-    var tempUnlockedFile by tempUnlockedFileState
+    var errorMessage by rememberSaveable { mutableStateOf("") }
+    var outputSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
+    var savedCount by rememberSaveable { mutableIntStateOf(0) }
 
-    fun inspectUri(uri: Uri) {
-        try {
-            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (cursor.moveToFirst() && nameIndex != -1) {
-                    pdfFileName = cursor.getString(nameIndex) ?: "encrypted.pdf"
-                }
-            }
-        } catch (_: Exception) {
-            pdfFileName = uri.lastPathSegment ?: "encrypted.pdf"
+    val tempUnlockedFileState = rememberScratchArtifactState()
+    val tempUnlockedFile by tempUnlockedFileState
+
+    LaunchedEffect(stage, tempUnlockedFile) {
+        if (stage == 4 && !tempUnlockedFileState.isAvailable) {
+            stage = if (selectedPdfUri != null) 2 else 1
         }
     }
 
-    val pdfSaver = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/pdf"),
+    fun resetTool() {
+        selectedPdfUriString = null
+        pdfFileName = "encrypted.pdf"
+        pdfFileSizeStr = null
+        detectedEncrypted = null
+        password = ""
+        isPasswordVisible = false
+        inlinePasswordError = null
+        progressVal = 0f
+        errorMessage = ""
+        outputSizeBytes = 0L
+        savedCount = 0
+        tempUnlockedFileState.clear()
+        stage = 1
+    }
+
+    val pdfPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
-            val scratchArtifact = tempUnlockedFile
-            if (uri != null && scratchArtifact != null) {
+            if (uri != null) {
+                tempUnlockedFileState.clear()
+                selectedPdfUriString = uri.toString()
+                pdfFileName = FileUtils.getFileName(context, uri)
+                pdfFileSizeStr = FileUtils.getFileSizeString(context, uri)
+                password = ""
+                inlinePasswordError = null
+                savedCount = 0
+                detectedEncrypted = null
+                stage = 2
                 coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        scratchArtifact.copyTo(context, uri)
-                        scratchArtifact.close()
-                        if (tempUnlockedFile === scratchArtifact) tempUnlockedFile = null
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Unlocked PDF saved successfully!", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (e: Exception) {
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving PDF: ${e.message}", Toast.LENGTH_LONG).show()
-                        }
+                    val encrypted = PdfUtils.isPdfEncrypted(context, uri)
+                    withContext(Dispatchers.Main) {
+                        detectedEncrypted = encrypted
                     }
                 }
             }
         }
     )
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BackgroundColor)
-    ) {
-        // Candy Brutalism sticky #FFFFFF App Bar with 2dp bottom border & 48dp touch target
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(WhiteColor)
-                .statusBarsPadding()
-                .height(FlippSpacing.NavbarHeight)
-                .bottomBorder(FlippBorders.Ui, BlackColor)
-                .padding(horizontal = FlippSpacing.GutterLg)
-        ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier.size(FlippSpacing.MinTouchTarget)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .background(WhiteColor, RoundedCornerShape(FlippRadius.Default))
-                        .border(FlippBorders.Ui, BlackColor, RoundedCornerShape(FlippRadius.Default)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Navigate back",
-                        tint = BlackColor
-                    )
+    val pdfSaver = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf"),
+        onResult = { uri ->
+            val scratchArtifact = tempUnlockedFile
+            if (uri != null && scratchArtifact != null && scratchArtifact.file.exists()) {
+                coroutineScope.launch(Dispatchers.IO) {
+                    try {
+                        // Keep scratch artifact open for repeated Save / Share
+                        scratchArtifact.copyTo(context, uri)
+                        withContext(Dispatchers.Main) {
+                            savedCount += 1
+                            Toast.makeText(context, "Unlocked PDF saved successfully!", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        AppLogger.e(UNLOCK_PDF_TAG, "Error saving unlocked PDF", e)
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Error saving PDF. Please try again.", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
+            } else if (uri != null) {
+                Toast.makeText(context, "Unlocked file expired. Please unlock again.", Toast.LENGTH_SHORT).show()
+                stage = if (selectedPdfUri != null) 2 else 1
             }
-            Text(
-                text = "Unlock PDF",
-                style = FlippTheme.typography.titleLg,
-                color = BlackColor,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp),
-                textAlign = TextAlign.Center
-            )
-            ToolBadge(text = "UNLOCK", backgroundColor = MintColor)
         }
+    )
 
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.TopCenter
-        ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = FlippSpacing.ContentMaxWidth)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(FlippSpacing.PageMargin),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Stage 1: File Selection
-            if (stage == 1) {
-                BrutalistShadowBox(
-                    modifier = Modifier.fillMaxWidth(),
-                    backgroundColor = MintColor,
-                    cornerRadius = FlippRadius.Lg
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "Unlock PDF",
-                            style = FlippTheme.typography.headlineLg,
-                            color = BlackColor
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Remove password security and permission restrictions from your PDF document 100% locally.",
-                            style = FlippTheme.typography.bodyMd,
-                            color = SubduedTextColor
-                        )
-                    }
+    fun startUnlock() {
+        val uri = selectedPdfUri ?: return
+        inlinePasswordError = null
+        stage = 3
+        progressVal = 0.35f
+        savedCount = 0
+        val currentPassword = password
+        coroutineScope.launch(Dispatchers.IO) {
+            try {
+                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "unlocked_", ".pdf") { fos ->
+                    PdfUtils.unlockPdf(context, uri, currentPassword, fos)
                 }
-
-                SingleFileDropZone(
-                    mimeTypes = arrayOf("application/pdf"),
-                    prompt = "Drop your locked PDF here or browse files",
-                    badgeColor = MintColor,
-                    onFileSelected = { uri ->
-                        selectedPdfUri = uri
-                        inspectUri(uri)
+                val bytes = artifact.file.length()
+                tempUnlockedFileState.publish(artifact)
+                withContext(Dispatchers.Main) {
+                    outputSizeBytes = bytes
+                    progressVal = 1f
+                    stage = 4
+                }
+            } catch (e: Exception) {
+                // Never log passwords or file paths
+                AppLogger.e(UNLOCK_PDF_TAG, "PDF unlock failed: ${e.javaClass.simpleName}")
+                val classified = classifyUnlockFailure(e, passwordWasBlank = currentPassword.isEmpty())
+                withContext(Dispatchers.Main) {
+                    tempUnlockedFileState.clear()
+                    if (classified.isPasswordError) {
+                        inlinePasswordError = classified.message
                         stage = 2
-                    }
-                )
-
-                // 3-step Guide Card
-                BrutalistShadowBox(
-                    modifier = Modifier.fillMaxWidth(),
-                    backgroundColor = CreamColor,
-                    cornerRadius = 16.dp
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "How to unlock a PDF",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Black,
-                            color = BlackColor,
-                            modifier = Modifier.padding(bottom = 12.dp)
-                        )
-                        StepItem("01", "Upload PDF", "Select your password-protected PDF document.", MintColor)
-                        Spacer(modifier = Modifier.height(10.dp))
-                        StepItem("02", "Enter Password", "Provide the document open password to remove encryption.", YellowColor)
-                        Spacer(modifier = Modifier.height(10.dp))
-                        StepItem("03", "Download Unlocked PDF", "Save your new unrestricted PDF file with zero remote uploads.", SkyBlueColor)
+                    } else {
+                        errorMessage = classified.message
+                        stage = 5
                     }
                 }
             }
+        }
+    }
 
-            // Stage 2: Loaded / Password Prompt
-            if (stage == 2) {
-                Text(
-                    text = "Ready to unlock: $pdfFileName",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Black,
-                    color = BlackColor
+    val stickyFooter: (@Composable () -> Unit)? = if (stage == 2 && selectedPdfUri != null) {
+        {
+            StitchStickyActionFooter(
+                text = "Unlock PDF",
+                icon = CandyIcons.LockOpen,
+                onClick = ::startUnlock,
+                containerColor = colors.candyMint,
+                contentColor = InkColor,
+                testTag = "unlock_pdf_action_button"
+            )
+        }
+    } else {
+        null
+    }
+
+    StitchToolScaffold(
+        title = "Unlock PDF",
+        onBack = onBack,
+        onReset = if (stage > 1) ::resetTool else null,
+        resetLabel = "Clear document",
+        bottomBar = stickyFooter
+    ) {
+        when (stage) {
+            1 -> {
+                StitchToolEmptyState(
+                    heroKind = ToolHeroKind.UNLOCK,
+                    title = "Unlock PDF",
+                    subtitle = "Remove password encryption or permission restrictions from a PDF completely offline.",
+                    primaryButtonText = "Choose Locked PDF",
+                    primaryButtonIcon = CandyIcons.LockOpen,
+                    onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                    showDashedDropZone = true,
+                    dropZoneTitle = "Tap to choose a PDF",
+                    dropZoneSubtitle = "Decrypted locally • Passwords stay on device",
+                    primaryButtonTestTag = "unlock_pdf_choose_button",
+                    featureRows = listOf(
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.LockOpen,
+                            badgeColor = colors.candyMint,
+                            title = "Open & permission unlocks",
+                            description = "Enter the open password, or leave blank to strip owner-only restrictions."
+                        ),
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.ShieldCheck,
+                            badgeColor = colors.candyLavender,
+                            title = "Zero cloud exposure",
+                            description = "Neither your PDF nor your password ever leaves this device."
+                        ),
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.Download,
+                            badgeColor = colors.candyYellow,
+                            title = "Clean unrestricted copy",
+                            description = "Save a brand-new unlocked PDF via Android Files while keeping the original."
+                        )
+                    )
                 )
+            }
 
-                // Unlock CTA Button
-                BrutalistButton(
-                    text = "Unlock PDF →",
-                    onClick = {
-                        if (password.isEmpty()) {
-                            Toast.makeText(context, "Please enter the password to unlock", Toast.LENGTH_SHORT).show()
-                            return@BrutalistButton
-                        }
-                        isProcessing = true
-                        progressVal = 0.3f
-                        progressLabel = "Decrypting PDF document..."
-                        coroutineScope.launch(Dispatchers.IO) {
-                            try {
-                                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "unlocked_", ".pdf") { fos ->
-                                    PdfUtils.unlockPdf(context, selectedPdfUri!!, password, fos)
-                                }
-                                tempUnlockedFileState.publish(artifact)
-                                withContext(Dispatchers.Main) {
-                                    isProcessing = false
-                                    stage = 3
-                                }
-                            } catch (e: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    isProcessing = false
-                                    Toast.makeText(context, "Decryption failed. Incorrect password.", Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        }
-                    },
-                    backgroundColor = MintColor,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (isProcessing) {
-                    StageProgressBar(progress = progressVal, label = progressLabel)
+            2 -> {
+                val statusSummary = when (detectedEncrypted) {
+                    true -> "Encrypted PDF"
+                    false -> "No open lock detected"
+                    null -> "Checking protection..."
                 }
+                val meta = listOfNotNull(pdfFileSizeStr, statusSummary).joinToString(" • ")
 
-                // Password Input Card
-                BrutalistShadowBox(
-                    modifier = Modifier.fillMaxWidth(),
-                    backgroundColor = WhiteColor,
-                    cornerRadius = 16.dp
-                ) {
+                StitchSelectedDocumentCard(
+                    fileName = pdfFileName,
+                    metadata = meta,
+                    badgeIcon = CandyIcons.LockOpen,
+                    badgeColor = colors.candyMint,
+                    onChangeClick = { pdfPicker.launch(arrayOf("application/pdf")) }
+                )
+
+                StitchConfigCard {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(FlippSpacing.GutterLg),
+                        verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
                     ) {
                         Text(
-                            text = "THIS PDF IS PASSWORD-PROTECTED. ENTER THE PASSWORD TO UNLOCK IT.",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Black,
-                            color = BlackColor,
-                            letterSpacing = 0.04.em,
-                            lineHeight = 18.sp
+                            text = "DOCUMENT PASSWORD",
+                            style = FlippTheme.typography.labelLg,
+                            color = colors.onSurfaceVariant
                         )
 
                         OutlinedTextField(
                             value = password,
-                            onValueChange = { password = it },
+                            onValueChange = {
+                                password = it
+                                if (inlinePasswordError != null) inlinePasswordError = null
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .testTag("unlock_password_input")
                                 .semantics { contentDescription = "Password input field" },
-                            visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            singleLine = true,
+                            isError = inlinePasswordError != null,
+                            placeholder = {
+                                Text(
+                                    text = "Enter open password (optional for restrictions)",
+                                    style = FlippTheme.typography.bodyMd,
+                                    color = colors.onSurfaceVariant
+                                )
+                            },
+                            visualTransformation = if (isPasswordVisible) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             trailingIcon = {
-                                IconButton(onClick = { isPasswordVisible = !isPasswordVisible }) {
-                                    Text(
-                                        text = if (isPasswordVisible) "🐵" else "🙈",
-                                        fontSize = 20.sp,
-                                        modifier = Modifier.semantics {
-                                            contentDescription = if (isPasswordVisible) "Hide password" else "Show password"
-                                        }
+                                IconButton(
+                                    onClick = { isPasswordVisible = !isPasswordVisible },
+                                    modifier = Modifier
+                                        .size(FlippSpacing.MinTouchTarget)
+                                        .testTag("unlock_password_visibility_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isPasswordVisible) {
+                                            CandyIcons.VisibilityOff
+                                        } else {
+                                            CandyIcons.Visibility
+                                        },
+                                        contentDescription = if (isPasswordVisible) {
+                                            "Hide password"
+                                        } else {
+                                            "Show password"
+                                        },
+                                        tint = InkColor
                                     )
                                 }
                             },
+                            shape = RoundedCornerShape(FlippRadius.Default),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = BlackColor,
-                                unfocusedBorderColor = BlackColor
+                                focusedBorderColor = InkColor,
+                                unfocusedBorderColor = InkColor,
+                                errorBorderColor = MaterialTheme.colorScheme.error,
+                                focusedContainerColor = colors.surfaceContainerLow,
+                                unfocusedContainerColor = colors.surfaceContainerLow
                             )
                         )
+
+                        if (inlinePasswordError != null) {
+                            Text(
+                                text = inlinePasswordError!!,
+                                style = FlippTheme.typography.labelMd,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.testTag("unlock_password_error")
+                            )
+                        } else {
+                            Text(
+                                text = "Leave blank to attempt removing owner-only printing or copying restrictions.",
+                                style = FlippTheme.typography.bodyMd,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
                     }
                 }
 
-                // 3-step Guide Card in Stage 2
-                BrutalistShadowBox(
-                    modifier = Modifier.fillMaxWidth(),
-                    backgroundColor = CreamColor,
-                    cornerRadius = 16.dp
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "How to unlock a PDF",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Black,
-                            color = BlackColor,
-                            modifier = Modifier.padding(bottom = 12.dp)
-                        )
-                        StepItem("01", "Upload PDF", "Drag and drop your PDF into the upload area above.", MintColor)
-                        Spacer(modifier = Modifier.height(10.dp))
-                        StepItem("02", "Enter Password (If required)", "If the PDF has an open password, enter it to remove restrictions.", YellowColor)
-                        Spacer(modifier = Modifier.height(10.dp))
-                        StepItem("03", "Download Unlocked PDF", "Save your new PDF without any passwords or permission restrictions.", SkyBlueColor)
-                    }
-                }
-            }
-
-            // Stage 3: Results
-            if (stage == 3) {
-                ResultsHeroBanner(
-                    title = "✓ PDF Unlocked Successfully!",
-                    subtitle = "All encryption and permission restrictions have been permanently removed.",
-                    primaryButtonText = "Download Unlocked PDF 📄",
-                    onPrimaryClick = { pdfSaver.launch("unlocked_${pdfFileName}") },
-                    secondaryButtonText = "Unlock another file ↺",
-                    onSecondaryClick = {
-                        selectedPdfUri = null
-                        password = ""
-                        tempUnlockedFile = null
-                        stage = 1
-                    }
+                StitchInfoCallout(
+                    text = "Decryption happens locally in memory. Your password is cleared when you reset or leave."
                 )
             }
-        }
+
+            3 -> {
+                StitchInlineProgressCard(
+                    label = "Decrypting PDF document...",
+                    progress = progressVal,
+                    detail = "Removing encryption and writing an unrestricted copy locally"
+                )
+            }
+
+            4 -> {
+                StitchCompletionCard(
+                    title = "PDF Unlocked!",
+                    metadata = "Unrestricted copy • ${formatByteSize(outputSizeBytes)}",
+                    saveLabel = "Save Unlocked PDF",
+                    resetLabel = "Unlock Another",
+                    savedNotice = if (savedCount > 0) "Saved to your chosen folder ($savedCount×). You can save another copy or share." else null,
+                    onSaveClick = { pdfSaver.launch("unlocked_$pdfFileName") },
+                    onShareClick = {
+                        shareScratchArtifact(
+                            context = context,
+                            artifact = tempUnlockedFile,
+                            mimeType = "application/pdf",
+                            chooserTitle = "Share Unlocked PDF"
+                        )
+                    },
+                    onResetClick = ::resetTool
+                )
+            }
+
+            5 -> {
+                StitchErrorCard(
+                    message = errorMessage.ifBlank { "Unable to unlock the selected PDF." },
+                    onRetry = { stage = if (selectedPdfUri != null) 2 else 1 },
+                    retryLabel = "Try Again"
+                )
+            }
         }
     }
 }

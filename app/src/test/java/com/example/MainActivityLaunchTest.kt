@@ -36,9 +36,9 @@ class MainActivityLaunchTest {
     private fun verifyHomeLaunchAndTabNavigation() {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Flipp").assertExists()
-        composeTestRule.onNodeWithText("All Your PDF Tools in").assertExists()
+        composeTestRule.onNodeWithText("All Your\nPDF Tools").assertExists()
         composeTestRule.onNodeWithText("One App.").assertExists()
-        composeTestRule.onNodeWithTag("tool_card_pdf_scanner").assertExists()
+        composeTestRule.onNodeWithTag("tool_card_compress_pdf").assertExists()
         composeTestRule.onNodeWithTag("bottom_navigation_bar").assertExists()
 
         // Verify navigation to Tools directory and back to Home works inside real MainActivity

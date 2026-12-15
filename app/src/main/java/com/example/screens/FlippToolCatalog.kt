@@ -19,8 +19,8 @@ enum class ToolCategory(val label: String) {
     ALL("All"),
     CONVERT("Convert"),
     ORGANIZE("Organize"),
-    SECURITY("Security"),
-    EDIT("Edit")
+    EDIT("Edit"),
+    SECURITY("Security")
 }
 
 data class FlippToolEntry(
@@ -31,12 +31,13 @@ data class FlippToolEntry(
     val badge: String,
     val candyColor: Color,
     val icon: ImageVector,
-    val category: ToolCategory
+    val category: ToolCategory,
+    val monogram: String? = null
 )
 
 /**
- * Canonical catalog of all 16 offline Flipp PDF & Image tools.
- * Colors and icons match the Candy Brutalism Home specification.
+ * Canonical catalog of all 17 offline Flipp PDF & Image tools.
+ * Colors, ordering, and descriptions match Stitch Files 03 & 04 with honest capabilities (D4–D9).
  */
 object FlippToolCatalog {
 
@@ -44,7 +45,7 @@ object FlippToolCatalog {
         screenKey = "compress_pdf",
         title = "Compress PDF",
         shortTitle = "Compress PDF",
-        description = "Shrink PDF file size locally with smart quality presets.",
+        description = "Optimize PDF streams losslessly on your device and view actual size savings.",
         badge = "COMPRESS",
         candyColor = CandyYellow,
         icon = CandyIcons.Compress,
@@ -55,8 +56,8 @@ object FlippToolCatalog {
         screenKey = "pdf_png",
         title = "PDF to Images",
         shortTitle = "PDF to Images",
-        description = "Render every PDF page into crisp PNG or JPG images.",
-        badge = "PDF → PNG",
+        description = "Export PDF pages as crisp PNG or JPG images at 1x, 2x, or 3x resolution.",
+        badge = "PDF → IMG",
         candyColor = CandyPink,
         icon = CandyIcons.Image,
         category = ToolCategory.CONVERT
@@ -66,18 +67,19 @@ object FlippToolCatalog {
         screenKey = "pdf_word",
         title = "PDF to Word",
         shortTitle = "PDF to Word",
-        description = "Convert PDF text into an editable DOCX document.",
+        description = "Extract embedded PDF text into an editable Word (.docx) document.",
         badge = "PDF → DOCX",
         candyColor = CandyBlue,
         icon = CandyIcons.Description,
-        category = ToolCategory.CONVERT
+        category = ToolCategory.CONVERT,
+        monogram = "W"
     )
 
     val mergePdf = FlippToolEntry(
         screenKey = "merge_pdf",
         title = "Merge PDFs",
         shortTitle = "Merge PDFs",
-        description = "Combine multiple PDF documents into a single file.",
+        description = "Combine multiple PDF documents into a single file in your preferred order.",
         badge = "MERGE",
         candyColor = CandyMint,
         icon = CandyIcons.Layers,
@@ -88,7 +90,7 @@ object FlippToolCatalog {
         screenKey = "pdf_text",
         title = "PDF to Text",
         shortTitle = "PDF to Text",
-        description = "Extract selectable text from any PDF document.",
+        description = "Extract selectable plain text from any PDF to copy or export as TXT.",
         badge = "PDF → TXT",
         candyColor = CandyLavender,
         icon = CandyIcons.TextSnippet,
@@ -99,7 +101,7 @@ object FlippToolCatalog {
         screenKey = "split_pdf",
         title = "Split PDF",
         shortTitle = "Split PDF",
-        description = "Extract a page range or split into separate PDFs.",
+        description = "Extract a page range or individual pages into a new PDF file.",
         badge = "SPLIT",
         candyColor = CandyBlue,
         icon = CandyIcons.CallSplit,
@@ -121,7 +123,7 @@ object FlippToolCatalog {
         screenKey = "add_watermark",
         title = "Add Watermark",
         shortTitle = "Add Watermark",
-        description = "Stamp custom text or image watermarks across pages.",
+        description = "Stamp custom text watermarks onto PDF pages or image files offline.",
         badge = "WATERMARK",
         candyColor = CandyPink,
         icon = CandyIcons.Approval,
@@ -132,7 +134,7 @@ object FlippToolCatalog {
         screenKey = "rearrange_pdf",
         title = "Rearrange PDF",
         shortTitle = "Rearrange PDF",
-        description = "Reorder and organize PDF pages visually on-device.",
+        description = "Reorder and organize PDF pages visually on your device.",
         badge = "REORDER",
         candyColor = CandyMint,
         icon = CandyIcons.SwapVert,
@@ -143,7 +145,7 @@ object FlippToolCatalog {
         screenKey = "delete_pdf",
         title = "Delete Pages",
         shortTitle = "Delete Pages",
-        description = "Remove unwanted pages and export a clean PDF.",
+        description = "Select and remove unwanted pages to export a cleaner PDF.",
         badge = "DELETE",
         candyColor = CandyCoral,
         icon = Icons.Rounded.Delete,
@@ -154,7 +156,7 @@ object FlippToolCatalog {
         screenKey = "edit_pdf",
         title = "Edit PDF",
         shortTitle = "Edit PDF",
-        description = "Draw, highlight, and annotate PDF pages directly.",
+        description = "Draw, highlight, add shapes, and place text notes on PDF pages.",
         badge = "EDIT",
         candyColor = CandyLavender,
         icon = Icons.Rounded.Edit,
@@ -165,22 +167,33 @@ object FlippToolCatalog {
         screenKey = "sign_pdf",
         title = "Sign PDF",
         shortTitle = "Sign PDF",
-        description = "Draw or type a signature and place it on any page.",
+        description = "Draw or type a signature and place it directly onto any page.",
         badge = "SIGN",
         candyColor = CandyCyan,
         icon = CandyIcons.Draw,
         category = ToolCategory.SECURITY
     )
 
-    // Remaining 4 tools surfaced in full Tools Directory & Search
+    // Companion utilities preserved in Tools Directory & Search (Phase 8 alignment)
     val imagesToPdf = FlippToolEntry(
         screenKey = "image_pdf",
         title = "Images to PDF",
         shortTitle = "Images to PDF",
-        description = "Combine multiple PNG or JPG photos into one PDF.",
+        description = "Combine multiple PNG or JPG photos into a single PDF document.",
         badge = "IMG → PDF",
         candyColor = CandyBlue,
         icon = CandyIcons.Image,
+        category = ToolCategory.CONVERT
+    )
+
+    val pdfScanner = FlippToolEntry(
+        screenKey = "pdf_scanner",
+        title = "PDF Scanner",
+        shortTitle = "PDF Scanner",
+        description = "Scan paper pages with auto-crop, enhance, annotate, and export A4 PDFs.",
+        badge = "SCAN → PDF",
+        candyColor = CandyYellow,
+        icon = CandyIcons.DocumentScanner,
         category = ToolCategory.CONVERT
     )
 
@@ -188,7 +201,7 @@ object FlippToolCatalog {
         screenKey = "unlock_pdf",
         title = "Unlock PDF",
         shortTitle = "Unlock PDF",
-        description = "Remove password encryption locally with your password.",
+        description = "Remove password encryption locally using your existing password.",
         badge = "UNLOCK",
         candyColor = CandyMint,
         icon = CandyIcons.LockOpen,
@@ -199,36 +212,25 @@ object FlippToolCatalog {
         screenKey = "add_page_num",
         title = "Add Page Numbers",
         shortTitle = "Page Numbers",
-        description = "Stamp clean page numbers at any corner or margin.",
+        description = "Stamp clean page numbers at any corner or margin across pages.",
         badge = "PAGES",
         candyColor = CandyYellow,
         icon = CandyIcons.Numbers,
         category = ToolCategory.EDIT
     )
 
-    val pdfScanner = FlippToolEntry(
-        screenKey = "pdf_scanner",
-        title = "PDF Scanner",
-        shortTitle = "PDF Scanner",
-        description = "Scan paper pages with auto edge detection, crop, enhance, annotate, and export A4 PDFs.",
-        badge = "SCAN → PDF",
-        candyColor = CandyYellow,
-        icon = CandyIcons.DocumentScanner,
-        category = ToolCategory.CONVERT
-    )
-
     val textToPdf = FlippToolEntry(
         screenKey = "text_pdf",
         title = "Text to PDF",
         shortTitle = "Text to PDF",
-        description = "Turn plain typed or pasted text into a formatted PDF.",
+        description = "Turn plain typed or pasted text into a formatted PDF document.",
         badge = "TXT → PDF",
         candyColor = CandyPink,
         icon = CandyIcons.TextSnippet,
         category = ToolCategory.CONVERT
     )
 
-    /** 2x2 Quick-Access Grid on Home Screen (Document #2) */
+    /** 2x2 Quick-Access Grid on Home Screen (Stitch File 03) */
     val quickAccessTools: List<FlippToolEntry> = listOf(
         compressPdf,
         pdfToImages,
@@ -236,7 +238,7 @@ object FlippToolCatalog {
         mergePdf
     )
 
-    /** 4x2 All Tools Preview Grid on Home Screen (Document #2) */
+    /** 4x2 All Tools Preview Grid on Home Screen (Stitch File 03) */
     val homePreviewTools: List<FlippToolEntry> = listOf(
         pdfToText,
         splitPdf,
@@ -249,8 +251,9 @@ object FlippToolCatalog {
     )
 
     /** Complete 17-Tool Directory (Tools Tab + Search) */
-    val allTools: List<FlippToolEntry> = listOf(pdfScanner) + quickAccessTools + homePreviewTools + listOf(
+    val allTools: List<FlippToolEntry> = quickAccessTools + homePreviewTools + listOf(
         imagesToPdf,
+        pdfScanner,
         unlockPdf,
         addPageNumbers,
         textToPdf

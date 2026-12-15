@@ -1,6 +1,5 @@
 package com.example
 
-import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,19 +11,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -35,22 +36,49 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.ui.theme.BlackColor
-import com.example.ui.theme.FlippYellow
-import com.example.ui.theme.MintColor
-import com.example.ui.theme.PinkColor
-import com.example.ui.theme.WhiteColor
+import com.example.ui.components.CandyIcons
+import com.example.ui.components.CandyPillButton
+import com.example.ui.components.CandyShadowSurface
+import com.example.ui.components.StitchCompletionCard
+import com.example.ui.components.StitchConfigCard
+import com.example.ui.components.StitchErrorCard
+import com.example.ui.components.StitchInlineProgressCard
+import com.example.ui.components.StitchSelectedDocumentCard
+import com.example.ui.components.StitchStickyActionFooter
+import com.example.ui.components.StitchToolEmptyState
+import com.example.ui.components.StitchToolScaffold
+import com.example.ui.components.ToolFeatureHighlight
+import com.example.ui.components.ToolHeroKind
+import com.example.ui.components.formatByteSize
+import com.example.ui.components.shareScratchArtifact
+import com.example.ui.theme.CandyCoral
+import com.example.ui.theme.CandyLavender
+import com.example.ui.theme.CandyMint
+import com.example.ui.theme.CandyPink
+import com.example.ui.theme.CandyYellow
+import com.example.ui.theme.FlippRadius
+import com.example.ui.theme.FlippShadow
+import com.example.ui.theme.FlippSpacing
+import com.example.ui.theme.FlippTheme
+import com.example.ui.theme.InkColor
+import com.example.ui.theme.LightSurfaceContainerLow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private enum class PdfWatermarkPlacement(val label: String, val rotation: Float, val tiled: Boolean) {
+    DIAGONAL("Diagonal", 45f, false),
+    CENTER("Center", 0f, false),
+    TILED("Tiled", 35f, true)
+}
 
 @Composable
 fun AddWatermarkScreen(onBack: () -> Unit) {
@@ -59,56 +87,112 @@ fun AddWatermarkScreen(onBack: () -> Unit) {
 
     // 1: Idle, 2: File Selected & Settings, 3: Processing, 4: Completed, 5: Error
     var stage by rememberSaveable { mutableIntStateOf(1) }
-    var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
-    var fileName by remember { mutableStateOf("") }
-    var fileSizeStr by remember { mutableStateOf<String?>(null) }
-    var baseImageBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var selectedFileUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedFileUri = remember(selectedFileUriString) { selectedFileUriString?.let(Uri::parse) }
+    var isPdfTarget by rememberSaveable { mutableStateOf(true) }
+    var fileName by rememberSaveable { mutableStateOf("") }
+    var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
+    var totalPages by rememberSaveable { mutableIntStateOf(1) }
+    var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
 
-    var watermarkType by rememberSaveable { mutableStateOf("text") }
+    // Shared & PDF watermark settings
     var watermarkText by rememberSaveable { mutableStateOf("CONFIDENTIAL") }
-    var watermarkImageUri by remember { mutableStateOf<Uri?>(null) }
+    var pdfPlacementName by rememberSaveable { mutableStateOf(PdfWatermarkPlacement.DIAGONAL.name) }
+    val pdfPlacement = remember(pdfPlacementName) {
+        PdfWatermarkPlacement.entries.firstOrNull { it.name == pdfPlacementName } ?: PdfWatermarkPlacement.DIAGONAL
+    }
+    var opacity by rememberSaveable { mutableFloatStateOf(0.35f) }
+    var fontSize by rememberSaveable { mutableFloatStateOf(48f) }
+
+    // Image-only watermark settings (preserved per D7 Option A + Correction #3)
+    var imageWatermarkType by rememberSaveable { mutableStateOf("text") }
+    var watermarkImageUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    val watermarkImageUri = remember(watermarkImageUriString) { watermarkImageUriString?.let(Uri::parse) }
     var textColorHex by rememberSaveable { mutableStateOf("#000000") }
-    var opacity by rememberSaveable { mutableFloatStateOf(0.5f) }
-    var size by rememberSaveable { mutableFloatStateOf(48f) }
-    var rotation by rememberSaveable { mutableFloatStateOf(0f) }
-    var position by rememberSaveable { mutableStateOf("center") }
+    var imageRotation by rememberSaveable { mutableFloatStateOf(0f) }
+    var imagePosition by rememberSaveable { mutableStateOf("center") }
 
     var progressVal by remember { mutableFloatStateOf(0f) }
     var errorMessage by remember { mutableStateOf("") }
     val tempResultFileState = rememberScratchArtifactState()
     var tempResultFile by tempResultFileState
 
-    DisposableEffect(Unit) {
-        onDispose {
-            tempResultFile?.close()
-            baseImageBitmap?.recycle()
+    // Recover gracefully if configuration change disposed in-memory scratch file
+    LaunchedEffect(stage, tempResultFile) {
+        if (stage == 4 && !tempResultFileState.isAvailable) {
+            stage = if (selectedFileUri != null) 2 else 1
         }
     }
 
-    val watermarkImagePicker = rememberLauncherForActivityResult(
+    fun resetAll() {
+        selectedFileUriString = null
+        fileName = ""
+        fileSizeStr = null
+        totalPages = 1
+        savedNotice = null
+        watermarkImageUriString = null
+        tempResultFile = null
+        errorMessage = ""
+        stage = 1
+    }
+
+    val targetFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
-                watermarkImageUri = uri
-                Toast.makeText(context, "Watermark image selected!", Toast.LENGTH_SHORT).show()
+                tempResultFile = null
+                savedNotice = null
+                selectedFileUriString = uri.toString()
+                val resolvedName = FileUtils.getFileName(context, uri)
+                val mimeType = context.contentResolver.getType(uri)
+                val detectedPdf = mimeType?.contains("pdf", ignoreCase = true) == true ||
+                    resolvedName.endsWith(".pdf", ignoreCase = true)
+                isPdfTarget = detectedPdf
+                fileName = resolvedName
+                fileSizeStr = FileUtils.getFileSizeString(context, uri)
+
+                coroutineScope.launch(Dispatchers.IO) {
+                    try {
+                        val pages = if (detectedPdf) PdfUtils.getPdfPageCount(context, uri) else 1
+                        withContext(Dispatchers.Main) {
+                            totalPages = pages
+                            stage = 2
+                        }
+                    } catch (e: Exception) {
+                        AppLogger.w("AddWatermarkScreen", "Failed reading file metadata: ${e.message}")
+                        withContext(Dispatchers.Main) {
+                            stage = 2
+                        }
+                    }
+                }
             }
         }
     )
 
-    val fileSaver = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("image/jpeg"),
+    val watermarkLogoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri ->
+            if (uri != null) {
+                watermarkImageUriString = uri.toString()
+                Toast.makeText(context, "Watermark logo selected!", Toast.LENGTH_SHORT).show()
+            }
+        }
+    )
+
+    val pdfSaver = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
             val scratchArtifact = tempResultFile
-            if (uri != null && scratchArtifact != null) {
+            if (uri != null && scratchArtifact != null && scratchArtifact.file.exists()) {
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
                         scratchArtifact.copyTo(context, uri)
-                        scratchArtifact.close()
-                        if (tempResultFile === scratchArtifact) tempResultFile = null
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Watermarked file saved successfully!", Toast.LENGTH_SHORT).show()
+                            savedNotice = "Saved via Android Files. You can save another copy or share anytime."
+                            Toast.makeText(context, "Watermarked PDF saved!", Toast.LENGTH_SHORT).show()
                         }
                     } catch (e: Exception) {
+                        AppLogger.e("AddWatermarkScreen", "Failed saving watermarked PDF", e)
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "Error saving: ${e.message}", Toast.LENGTH_LONG).show()
                         }
@@ -118,307 +202,512 @@ fun AddWatermarkScreen(onBack: () -> Unit) {
         }
     )
 
-    FeaturePageScaffold(
+    val imageSaver = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("image/jpeg"),
+        onResult = { uri ->
+            val scratchArtifact = tempResultFile
+            if (uri != null && scratchArtifact != null && scratchArtifact.file.exists()) {
+                coroutineScope.launch(Dispatchers.IO) {
+                    try {
+                        scratchArtifact.copyTo(context, uri)
+                        withContext(Dispatchers.Main) {
+                            savedNotice = "Saved via Android Files. You can save another copy or share anytime."
+                            Toast.makeText(context, "Watermarked image saved!", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        AppLogger.e("AddWatermarkScreen", "Failed saving watermarked image", e)
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Error saving: ${e.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+        }
+    )
+
+    fun applyWatermark() {
+        val uri = selectedFileUri ?: return
+        if (isPdfTarget) {
+            if (watermarkText.isBlank()) {
+                Toast.makeText(context, "Please enter watermark text.", Toast.LENGTH_SHORT).show()
+                return
+            }
+        } else {
+            if (imageWatermarkType == "text" && watermarkText.isBlank()) {
+                Toast.makeText(context, "Please enter watermark text.", Toast.LENGTH_SHORT).show()
+                return
+            }
+            if (imageWatermarkType == "image" && watermarkImageUri == null) {
+                Toast.makeText(context, "Please select a watermark logo first.", Toast.LENGTH_SHORT).show()
+                return
+            }
+        }
+
+        savedNotice = null
+        stage = 3
+        progressVal = 0.5f
+
+        coroutineScope.launch(Dispatchers.IO) {
+            try {
+                val artifact = if (isPdfTarget) {
+                    ScratchFileManager.createArtifact(context.cacheDir, "watermarked_pdf_", ".pdf") { fos ->
+                        PdfUtils.addWatermarkToPdf(
+                            context = context,
+                            pdfUri = uri,
+                            watermarkText = watermarkText.trim(),
+                            opacity = opacity,
+                            rotation = pdfPlacement.rotation,
+                            fontSize = fontSize,
+                            outputStream = fos,
+                            tiled = pdfPlacement.tiled
+                        )
+                    }
+                } else {
+                    ScratchFileManager.createArtifact(context.cacheDir, "watermarked_img_", ".jpg") { fos ->
+                        ImageUtils.addWatermark(
+                            context = context,
+                            baseImageUri = uri,
+                            watermarkType = imageWatermarkType,
+                            watermarkText = watermarkText.trim(),
+                            watermarkImageUri = watermarkImageUri,
+                            position = imagePosition,
+                            opacity = opacity,
+                            rotation = imageRotation,
+                            size = fontSize,
+                            colorStr = textColorHex,
+                            outputStream = fos
+                        )
+                    }
+                }
+                tempResultFileState.publish(artifact)
+                withContext(Dispatchers.Main) {
+                    progressVal = 1f
+                    stage = 4
+                }
+            } catch (e: Exception) {
+                AppLogger.e("AddWatermarkScreen", "Watermarking failed", e)
+                withContext(Dispatchers.Main) {
+                    tempResultFile = null
+                    errorMessage = if (e is SecurityException || e.message?.contains("password", ignoreCase = true) == true) {
+                        "This PDF is password-protected. Unlock it first before adding a watermark."
+                    } else {
+                        "Watermarking failed: ${e.message ?: "Unsupported or invalid file"}"
+                    }
+                    stage = 5
+                }
+            }
+        }
+    }
+
+    val suggestedOutputName = remember(fileName, isPdfTarget) {
+        val stem = fileName.substringBeforeLast(".").ifBlank { if (isPdfTarget) "document" else "image" }
+        if (isPdfTarget) "${stem}_watermarked.pdf" else "${stem}_watermarked.jpg"
+    }
+
+    StitchToolScaffold(
         title = "Add Watermark",
-        desc = "Stamp images or text.",
-        badgeLabel = "WATERMARK",
         onBack = onBack,
-        badgeColor = PinkColor
+        onReset = if (stage != 1) ::resetAll else null,
+        bottomBar = {
+            if (stage == 2) {
+                StitchStickyActionFooter(
+                    text = "Apply Watermark",
+                    icon = CandyIcons.Approval,
+                    onClick = ::applyWatermark,
+                    containerColor = CandyCoral,
+                    shadowColor = CandyLavender,
+                    testTag = "watermark_apply_button"
+                )
+            }
+        }
     ) {
         when (stage) {
             1 -> {
-                // State 1: Idle
-                SingleFileDropZone(
-                    mimeTypes = arrayOf("image/*"),
-                    prompt = "Please select an image file to watermark.",
-                    badgeColor = PinkColor,
-                    onFileSelected = { uri ->
-                        selectedImageUri = uri
-                        fileName = FileUtils.getFileName(context, uri)
-                        fileSizeStr = FileUtils.getFileSizeString(context, uri)
-
-                        coroutineScope.launch {
-                            val thumb = withContext(Dispatchers.IO) {
-                                loadImageThumbnail(context, uri)
-                            }
-                            baseImageBitmap = thumb
-                            stage = 2
-                        }
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                FeatureHowItWorksCard(
-                    step1 = "Select base image from your device",
-                    step2 = "Customize watermark text or logo with position and opacity",
-                    step3 = "Export and download high-resolution watermarked image"
+                StitchToolEmptyState(
+                    heroKind = ToolHeroKind.WATERMARK,
+                    title = "Add Watermark",
+                    subtitle = "Stamp custom text or badges across PDFs and images on your device.",
+                    primaryButtonText = "Create Watermark",
+                    primaryButtonIcon = CandyIcons.Approval,
+                    onPrimaryClick = { targetFilePicker.launch(arrayOf("application/pdf", "image/*")) },
+                    showDashedDropZone = true,
+                    dropZoneTitle = "Tap to choose a PDF or image",
+                    dropZoneSubtitle = "100% offline • PDF text stamps & image logos",
+                    primaryButtonTestTag = "watermark_choose_file_button",
+                    featureRows = listOf(
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.RotateRight,
+                            badgeColor = CandyPink,
+                            title = "Diagonal or tiled",
+                            description = "Stamp diagonally, centered, or tiled across pages."
+                        ),
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.WaterDrop,
+                            badgeColor = CandyYellow,
+                            title = "Adjustable opacity",
+                            description = "Keep underlying text crisp and readable."
+                        )
+                    )
                 )
             }
 
             2 -> {
-                // State 2 & 3: File Selected & Settings
-                SelectedFileCard(
-                    fileName = fileName.ifEmpty { "image.jpg" },
-                    fileSizeStr = fileSizeStr,
-                    fileTypeBadge = "IMG",
-                    badgeColor = PinkColor,
-                    previewBitmap = baseImageBitmap,
-                    onChangeFile = {
-                        selectedImageUri = null
-                        baseImageBitmap = null
-                        stage = 1
-                    }
-                )
-
-                CollapsibleSettingsCard(title = "Watermark Options") {
-                    NeobrutalistPillGroup(
-                        title = "WATERMARK TYPE",
-                        options = listOf("text", "image"),
-                        selectedOption = watermarkType,
-                        onOptionSelected = { watermarkType = it },
-                        labelProvider = { if (it == "text") "Text Watermark" else "Image Watermark" },
-                        selectedColor = PinkColor
-                    )
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    if (watermarkType == "text") {
-                        Text(
-                            text = "Watermark Text:",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = BlackColor,
-                            modifier = Modifier.padding(bottom = 4.dp)
-                        )
-                        OutlinedTextField(
-                            value = watermarkText,
-                            onValueChange = { watermarkText = it },
-                            placeholder = { Text("Enter text...") },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .semantics { contentDescription = "Watermark text content" },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = BlackColor,
-                                unfocusedBorderColor = BlackColor
-                            ),
-                            singleLine = true
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Text(
-                            text = "Text Color:",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = BlackColor,
-                            modifier = Modifier.padding(bottom = 6.dp)
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            WATERMARK_COLORS_LIST.forEach { (colorHex, colorName) ->
-                                val isSelected = textColorHex == colorHex
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .selectable(
-                                            selected = isSelected,
-                                            role = Role.RadioButton,
-                                            onClick = { textColorHex = colorHex }
-                                        )
-                                        .background(
-                                            if (isSelected) FlippYellow else WhiteColor,
-                                            RoundedCornerShape(8.dp)
-                                        )
-                                        .border(2.dp, BlackColor, RoundedCornerShape(8.dp))
-                                        .padding(vertical = 10.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = colorName,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold,
-                                        color = BlackColor
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Text(
-                            text = "Font Size: ${size.toInt()} pt",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = BlackColor
-                        )
-                        Slider(
-                            value = size,
-                            onValueChange = { size = it },
-                            valueRange = 16f..120f,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .semantics { contentDescription = "Watermark font size" },
-                            colors = SliderDefaults.colors(
-                                thumbColor = BlackColor,
-                                activeTrackColor = BlackColor
-                            )
-                        )
+                val metaText = buildString {
+                    if (isPdfTarget) {
+                        append("$totalPages ${if (totalPages == 1) "page" else "pages"}")
                     } else {
-                        Text(
-                            text = "Watermark Logo Image:",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = BlackColor,
-                            modifier = Modifier.padding(bottom = 6.dp)
-                        )
-                        BrutalistButton(
-                            text = if (watermarkImageUri != null) "✓ Watermark Image Selected" else "Select Watermark Image",
-                            onClick = { watermarkImagePicker.launch(arrayOf("image/*")) },
-                            backgroundColor = if (watermarkImageUri != null) MintColor else WhiteColor,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        append("Image")
                     }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    PositionGridSelector(
-                        selectedPosition = position,
-                        onPositionSelected = { position = it },
-                        positions = WATERMARK_POSITIONS_LIST
-                    )
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Text(
-                        text = "Opacity: ${(opacity * 100).toInt()}%",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BlackColor
-                    )
-                    Slider(
-                        value = opacity,
-                        onValueChange = { opacity = it },
-                        valueRange = 0.1f..1.0f,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { contentDescription = "Watermark opacity" },
-                        colors = SliderDefaults.colors(
-                            thumbColor = BlackColor,
-                            activeTrackColor = BlackColor
-                        )
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Text(
-                        text = "Rotation: ${rotation.toInt()}°",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BlackColor
-                    )
-                    Slider(
-                        value = rotation,
-                        onValueChange = { rotation = it },
-                        valueRange = 0f..360f,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { contentDescription = "Watermark rotation" },
-                        colors = SliderDefaults.colors(
-                            thumbColor = BlackColor,
-                            activeTrackColor = BlackColor
-                        )
-                    )
+                    if (!fileSizeStr.isNullOrBlank()) {
+                        append(" • ")
+                        append(fileSizeStr)
+                    }
                 }
 
-                BrutalistButton(
-                    text = "Apply Watermark →",
-                    onClick = {
-                        if (watermarkType == "image" && watermarkImageUri == null) {
-                            Toast.makeText(context, "Please select a watermark image first.", Toast.LENGTH_SHORT).show()
-                            return@BrutalistButton
-                        }
+                StitchSelectedDocumentCard(
+                    fileName = fileName.ifEmpty { if (isPdfTarget) "document.pdf" else "image.jpg" },
+                    metadata = metaText,
+                    onChangeClick = { targetFilePicker.launch(arrayOf("application/pdf", "image/*")) },
+                    badgeIcon = if (isPdfTarget) CandyIcons.Description else CandyIcons.Image,
+                    badgeColor = CandyPink,
+                    containerColor = CandyLavender
+                )
 
-                        stage = 3
-                        progressVal = 0.5f
-
-                        coroutineScope.launch(Dispatchers.IO) {
-                            try {
-                                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "watermarked_", ".jpg") { fos ->
-                                    ImageUtils.addWatermark(
-                                        context = context,
-                                        baseImageUri = selectedImageUri!!,
-                                        watermarkType = watermarkType,
-                                        watermarkText = watermarkText,
-                                        watermarkImageUri = watermarkImageUri,
-                                        position = position,
-                                        opacity = opacity,
-                                        rotation = rotation,
-                                        size = size,
-                                        colorStr = textColorHex,
-                                        outputStream = fos
-                                    )
-                                }
-                                tempResultFileState.publish(artifact)
-
-                                withContext(Dispatchers.Main) {
-                                    Toast.makeText(context, "Watermark applied successfully!", Toast.LENGTH_SHORT).show()
-                                    stage = 4
-                                }
-                            } catch (e: Exception) {
-                                tempResultFile?.close()
-                                tempResultFile = null
-                                withContext(Dispatchers.Main) {
-                                    errorMessage = "Watermarking failed: ${e.message ?: "Invalid image"}"
-                                    stage = 5
-                                    Toast.makeText(context, errorMessage, Toast.LENGTH_LONG).show()
+                StitchConfigCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(FlippSpacing.GutterLg),
+                        verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                    ) {
+                        if (!isPdfTarget) {
+                            Text(
+                                text = "Watermark mode",
+                                style = FlippTheme.typography.labelLg,
+                                color = InkColor
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf("text" to "Text stamp", "image" to "Image logo").forEach { (mode, label) ->
+                                    val selected = imageWatermarkType == mode
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .clip(CircleShape)
+                                            .background(if (selected) CandyYellow else LightSurfaceContainerLow)
+                                            .border(2.dp, InkColor, CircleShape)
+                                            .selectable(
+                                                selected = selected,
+                                                role = Role.RadioButton,
+                                                onClick = { imageWatermarkType = mode }
+                                            )
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = FlippTheme.typography.labelMd,
+                                            color = InkColor
+                                        )
+                                    }
                                 }
                             }
                         }
-                    },
-                    backgroundColor = PinkColor,
+
+                        if (isPdfTarget || imageWatermarkType == "text") {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Watermark text",
+                                    style = FlippTheme.typography.labelLg,
+                                    color = InkColor
+                                )
+                                OutlinedTextField(
+                                    value = watermarkText,
+                                    onValueChange = { watermarkText = it },
+                                    placeholder = {
+                                        Text(
+                                            text = "CONFIDENTIAL",
+                                            style = FlippTheme.typography.bodyLg,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("watermark_text_input")
+                                        .semantics { contentDescription = "Watermark text content" },
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = LightSurfaceContainerLow,
+                                        unfocusedContainerColor = LightSurfaceContainerLow,
+                                        focusedBorderColor = InkColor,
+                                        unfocusedBorderColor = InkColor,
+                                        focusedTextColor = InkColor,
+                                        unfocusedTextColor = InkColor,
+                                        cursorColor = InkColor
+                                    )
+                                )
+                            }
+                        }
+
+                        if (isPdfTarget) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                PdfWatermarkPlacement.entries.forEach { placement ->
+                                    val selected = pdfPlacement == placement
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .clip(CircleShape)
+                                            .background(if (selected) CandyYellow else LightSurfaceContainerLow)
+                                            .border(2.dp, InkColor, CircleShape)
+                                            .selectable(
+                                                selected = selected,
+                                                role = Role.RadioButton,
+                                                onClick = { pdfPlacementName = placement.name }
+                                            )
+                                            .testTag("watermark_placement_${placement.name.lowercase()}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = placement.label,
+                                            style = FlippTheme.typography.labelMd,
+                                            color = InkColor
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Text size",
+                                    style = FlippTheme.typography.labelMd,
+                                    color = InkColor
+                                )
+                                Text(
+                                    text = "${fontSize.toInt()} pt",
+                                    style = FlippTheme.typography.monoSm,
+                                    color = InkColor
+                                )
+                            }
+                            Slider(
+                                value = fontSize,
+                                onValueChange = { fontSize = it },
+                                valueRange = 20f..84f,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics { contentDescription = "Watermark font size" },
+                                colors = SliderDefaults.colors(
+                                    thumbColor = InkColor,
+                                    activeTrackColor = InkColor
+                                )
+                            )
+                        } else {
+                            if (imageWatermarkType == "text") {
+                                Text(
+                                    text = "Text color",
+                                    style = FlippTheme.typography.labelMd,
+                                    color = InkColor
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    WATERMARK_COLORS_LIST.forEach { (colorHex, colorName) ->
+                                        val selected = textColorHex == colorHex
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .clip(CircleShape)
+                                                .background(if (selected) CandyYellow else LightSurfaceContainerLow)
+                                                .border(2.dp, InkColor, CircleShape)
+                                                .selectable(
+                                                    selected = selected,
+                                                    role = Role.RadioButton,
+                                                    onClick = { textColorHex = colorHex }
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = colorName,
+                                                style = FlippTheme.typography.labelSm.copy(
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                                                ),
+                                                color = InkColor
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Font size", style = FlippTheme.typography.labelMd, color = InkColor)
+                                    Text("${fontSize.toInt()} pt", style = FlippTheme.typography.monoSm, color = InkColor)
+                                }
+                                Slider(
+                                    value = fontSize,
+                                    onValueChange = { fontSize = it },
+                                    valueRange = 16f..120f,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .semantics { contentDescription = "Watermark font size" },
+                                    colors = SliderDefaults.colors(thumbColor = InkColor, activeTrackColor = InkColor)
+                                )
+                            } else {
+                                CandyPillButton(
+                                    text = if (watermarkImageUri != null) "Watermark Logo Selected" else "Choose Watermark Logo",
+                                    onClick = { watermarkLogoPicker.launch(arrayOf("image/*")) },
+                                    containerColor = if (watermarkImageUri != null) CandyMint else LightSurfaceContainerLow,
+                                    contentColor = InkColor,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            PositionGridSelector(
+                                selectedPosition = imagePosition,
+                                onPositionSelected = { imagePosition = it },
+                                positions = WATERMARK_POSITIONS_LIST
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Rotation", style = FlippTheme.typography.labelMd, color = InkColor)
+                                Text("${imageRotation.toInt()}°", style = FlippTheme.typography.monoSm, color = InkColor)
+                            }
+                            Slider(
+                                value = imageRotation,
+                                onValueChange = { imageRotation = it },
+                                valueRange = 0f..360f,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics { contentDescription = "Watermark rotation" },
+                                colors = SliderDefaults.colors(thumbColor = InkColor, activeTrackColor = InkColor)
+                            )
+                        }
+                    }
+                }
+
+                // Stitch Mint Opacity card
+                CandyShadowSurface(
+                    containerColor = CandyMint,
+                    shadowOffset = FlippShadow.Md,
+                    shape = RoundedCornerShape(FlippRadius.Xl),
                     modifier = Modifier.fillMaxWidth()
-                )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(FlippSpacing.GutterLg),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Opacity",
+                                style = FlippTheme.typography.titleMd,
+                                color = InkColor
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                    .border(2.dp, InkColor, CircleShape)
+                                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "${(opacity * 100).toInt()}%",
+                                    style = FlippTheme.typography.monoSm,
+                                    color = InkColor
+                                )
+                            }
+                        }
+                        Slider(
+                            value = opacity,
+                            onValueChange = { opacity = it },
+                            valueRange = 0.10f..1.0f,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("watermark_opacity_slider")
+                                .semantics { contentDescription = "Watermark opacity" },
+                            colors = SliderDefaults.colors(
+                                thumbColor = InkColor,
+                                activeTrackColor = InkColor,
+                                inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerLowest
+                            )
+                        )
+                    }
+                }
             }
 
             3 -> {
-                // State 4: Processing
-                ProcessingStageCard(
+                StitchInlineProgressCard(
+                    label = "Applying watermark...",
                     progress = progressVal,
-                    statusText = "Applying watermark...",
-                    stepDetails = "Rendering watermark with Matrix hardware transformation locally"
+                    detail = if (isPdfTarget) {
+                        "Stamping watermark across every PDF page locally"
+                    } else {
+                        "Rendering watermark onto image locally"
+                    }
                 )
             }
 
             4 -> {
-                // State 5: Completed
-                CompletedHeroCard(
-                    title = "💧 Watermark Applied!",
-                    subtitle = "Your watermarked image is ready to download.",
-                    primaryButtonText = "Download Watermarked Image 📁",
-                    onPrimaryClick = { fileSaver.launch("watermarked_image.jpg") },
-                    secondaryButtonText = "Watermark another file ↺",
-                    onSecondaryClick = {
-                        selectedImageUri = null
-                        baseImageBitmap = null
-                        tempResultFile?.close()
-                        tempResultFile = null
-                        stage = 1
+                val outSize = tempResultFile?.file?.takeIf { it.exists() }?.length()?.let(::formatByteSize)
+                val completeMeta = buildString {
+                    append(if (isPdfTarget) "Watermarked PDF" else "Watermarked JPEG")
+                    if (!outSize.isNullOrBlank()) {
+                        append(" • ")
+                        append(outSize)
+                    }
+                }
+                StitchCompletionCard(
+                    title = "Watermark Applied!",
+                    metadata = completeMeta,
+                    saveLabel = if (isPdfTarget) "Save Watermarked PDF" else "Save Watermarked Image",
+                    resetLabel = "Watermark Another",
+                    onSaveClick = {
+                        if (isPdfTarget) {
+                            pdfSaver.launch(suggestedOutputName)
+                        } else {
+                            imageSaver.launch(suggestedOutputName)
+                        }
                     },
-                    accentColor = MintColor
+                    onShareClick = {
+                        shareScratchArtifact(
+                            context = context,
+                            artifact = tempResultFile,
+                            mimeType = if (isPdfTarget) "application/pdf" else "image/jpeg",
+                            chooserTitle = if (isPdfTarget) "Share Watermarked PDF" else "Share Watermarked Image"
+                        )
+                    },
+                    onResetClick = ::resetAll,
+                    savedNotice = savedNotice
                 )
             }
 
             5 -> {
-                // Error State
-                ErrorCard(
-                    errorMessage = errorMessage.ifEmpty { "Failed to watermark the selected image." },
-                    onDismissOrRetry = {
-                        stage = if (selectedImageUri != null) 2 else 1
-                    },
-                    retryButtonText = "Adjust Watermark Settings"
+                StitchErrorCard(
+                    message = errorMessage.ifEmpty { "Failed to apply watermark to the selected file." },
+                    onRetry = { stage = if (selectedFileUri != null) 2 else 1 },
+                    retryLabel = "Adjust Settings"
                 )
             }
         }

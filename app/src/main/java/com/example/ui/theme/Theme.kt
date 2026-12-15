@@ -1,6 +1,5 @@
 package com.example.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -26,6 +25,7 @@ data class FlippExtendedColors(
     val border: Color,
     val shadow: Color,
     val shadowPink: Color,
+    val shadowLavender: Color,
     val candyYellow: Color,
     val onCandyYellow: Color,
     val candyPink: Color,
@@ -67,6 +67,7 @@ private val LightFlippExtendedColors = FlippExtendedColors(
     border = LightOutline,
     shadow = LightShadow,
     shadowPink = ShadowPinkColor,
+    shadowLavender = CandyLavender,
     candyYellow = CandyYellow,
     onCandyYellow = OnCandyYellow,
     candyPink = CandyPink,
@@ -108,6 +109,7 @@ private val DarkFlippExtendedColors = FlippExtendedColors(
     border = DarkOutline,
     shadow = DarkShadow,
     shadowPink = ShadowPinkColor,
+    shadowLavender = CandyLavender,
     candyYellow = CandyYellow,
     onCandyYellow = OnCandyYellow,
     candyPink = CandyPink,
@@ -216,13 +218,18 @@ object FlippTheme {
         get() = LocalFlippTypography.current
 }
 
+/**
+ * Light-only Candy Brutalism Material 3 theme per Decision D1 Option A.
+ */
 @Composable
 fun MyApplicationTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) FlippDarkColorScheme else FlippLightColorScheme
-    val extendedColors = if (darkTheme) DarkFlippExtendedColors else LightFlippExtendedColors
+    // D1 Option A: Light-only Candy Brutalism theme
+    val useDark = darkTheme
+    val colorScheme = if (useDark) FlippDarkColorScheme else FlippLightColorScheme
+    val extendedColors = if (useDark) DarkFlippExtendedColors else LightFlippExtendedColors
 
     CompositionLocalProvider(
         LocalFlippColors provides extendedColors,

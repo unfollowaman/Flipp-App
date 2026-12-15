@@ -28,7 +28,7 @@ class CandyBrutalismHomeShellTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun homeScreenRendersCandyBrutalismHeroScannerQuickAccessPreviewAndPrivacyBanner() {
+    fun homeScreenRendersStitchCandyBrutalismHeroQuickAccessPreviewAndPrivacyBanner() {
         composeTestRule.setContent {
             MyApplicationTheme(darkTheme = false) {
                 MainApp()
@@ -36,19 +36,15 @@ class CandyBrutalismHomeShellTest {
         }
         composeTestRule.waitForIdle()
 
-        // Top shell header
+        // Top shell header (Stitch Files 03–06: Menu + Flipp + Search, no Pro pill)
         composeTestRule.onNodeWithTag("header_menu_button").assertExists()
         composeTestRule.onNodeWithText("Flipp").assertExists()
         composeTestRule.onNodeWithTag("header_search_button").assertExists()
-        composeTestRule.onNodeWithTag("header_pro_pill").assertExists()
 
         // Hero section
-        composeTestRule.onNodeWithText("All Your PDF Tools in").assertExists()
+        composeTestRule.onNodeWithText("All Your\nPDF Tools").assertExists()
         composeTestRule.onNodeWithText("One App.").assertExists()
         composeTestRule.onNode(hasContentDescription("PDF document illustration")).assertExists()
-
-        // Featured Offline PDF Scanner CTA
-        composeTestRule.onNodeWithTag("tool_card_pdf_scanner").assertExists()
 
         // 2x2 Quick-Access Grid
         composeTestRule.onNodeWithTag("tool_card_compress_pdf").assertExists()
@@ -93,14 +89,14 @@ class CandyBrutalismHomeShellTest {
         composeTestRule.onNodeWithTag("bottom_nav_tools").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("All 17 Tools").assertExists()
-        composeTestRule.onNodeWithTag("directory_tool_pdf_scanner").assertExists()
         composeTestRule.onNodeWithTag("tools_search_input").performTextInput("Unlock")
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("directory_tool_unlock_pdf").assertExists()
 
-        // Switch to Files tab
+        // Switch to Files tab (Stitch My Files)
         composeTestRule.onNodeWithTag("bottom_nav_files").performClick()
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("My Files").assertExists()
         composeTestRule.onNodeWithTag("files_open_saf_button").assertExists()
         composeTestRule.onNodeWithTag("files_clear_cache_button").assertExists()
 
@@ -113,7 +109,7 @@ class CandyBrutalismHomeShellTest {
     }
 
     @Test
-    fun homeScannerCardNavigatesToPdfScannerAndBack() {
+    fun quickMenuNavigatesToPdfScannerAndBack() {
         composeTestRule.setContent {
             MyApplicationTheme(darkTheme = false) {
                 MainApp(themeMode = AppThemeMode.LIGHT)
@@ -121,7 +117,10 @@ class CandyBrutalismHomeShellTest {
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("tool_card_pdf_scanner").performClick()
+        composeTestRule.onNodeWithTag("header_menu_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Quick Jump").assertExists()
+        composeTestRule.onNodeWithTag("quick_menu_pdf_scanner").performClick()
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("pdf_scanner_root").assertExists()
@@ -132,7 +131,7 @@ class CandyBrutalismHomeShellTest {
     }
 
     @Test
-    fun proPillAndMenuButtonOpenFunctionalBottomSheets() {
+    fun quickMenuJumpsToToolsDirectory() {
         composeTestRule.setContent {
             MyApplicationTheme(darkTheme = false) {
                 MainApp()
@@ -140,16 +139,9 @@ class CandyBrutalismHomeShellTest {
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("header_pro_pill").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("All Pro Tools Unlocked").assertExists()
-        composeTestRule.onNodeWithTag("pro_sheet_close_button").performClick()
-        composeTestRule.waitForIdle()
-
         composeTestRule.onNodeWithTag("header_menu_button").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("Quick Jump").assertExists()
-        composeTestRule.onNodeWithText("All 17 PDF & Image Tools").performClick()
+        composeTestRule.onNodeWithTag("quick_menu_all_tools").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("All 17 Tools").assertExists()
     }

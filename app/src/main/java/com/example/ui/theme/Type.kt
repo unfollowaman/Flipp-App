@@ -9,7 +9,18 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 
 // -----------------------------------------------------------------------------
-// Bundled Local Font Family: Bricolage Grotesque (100% Offline, Static Weights)
+// Bundled Local Font Families (100% Offline, Verified Static Weights & SIL OFL)
+//
+// Decision D10 Verification Notes:
+// - The local font-util CLI provides only single-weight (400) static TTFs for
+//   Plus Jakarta Sans (Regular 400) and Rubik (Light/400), without multi-weight
+//   600/700/800 files or variable font fvar tables.
+// - Per D10 Option A, display/headline/title/label/body roles use the authentic
+//   6-weight bundled Bricolage Grotesque family (300/400/500/600/700/800, SIL OFL)
+//   so ExtraBold (800), Bold (700), SemiBold (600), and Regular (400) render
+//   genuinely without synthetic weight simulation or runtime downloads.
+// - Monospace tabular metadata (`monoSm`) uses the genuine bundled Red Hat Mono
+//   Regular (400, SIL OFL) font with `tnum` tabular figures.
 // -----------------------------------------------------------------------------
 
 val BricolageGrotesqueFontFamily = FontFamily(
@@ -22,57 +33,61 @@ val BricolageGrotesqueFontFamily = FontFamily(
     Font(resId = R.font.bricolage_grotesque_extrabold, weight = FontWeight.Black)
 )
 
+val RedHatMonoFontFamily = FontFamily(
+    Font(resId = R.font.red_hat_mono, weight = FontWeight.Normal)
+)
+
 // -----------------------------------------------------------------------------
-// Candy Brutalism Type Scale (Bricolage Grotesque — Doc 01 Display Authority)
-// Tight display tracking (-0.03em to -0.04em), bold 700 CTAs, +0.05em badges.
+// Candy Brutalism 12-Role Type Scale (Exact Stitch Sizes, Line Heights & Tracking)
+// Source: flipp_candy_brutalism_design_system.md
 // -----------------------------------------------------------------------------
 
 data class FlippTypographyTokens(
     val displayLg: TextStyle = TextStyle(
         fontFamily = BricolageGrotesqueFontFamily,
-        fontWeight = FontWeight.Black,
+        fontWeight = FontWeight.ExtraBold,
         fontSize = 36.sp,
-        lineHeight = 38.sp,
-        letterSpacing = (-1.2).sp
+        lineHeight = 40.sp,
+        letterSpacing = (-0.75).sp
     ),
     val displayLgMobile: TextStyle = TextStyle(
         fontFamily = BricolageGrotesqueFontFamily,
-        fontWeight = FontWeight.Black,
+        fontWeight = FontWeight.ExtraBold,
         fontSize = 30.sp,
-        lineHeight = 32.sp,
-        letterSpacing = (-1.0).sp
+        lineHeight = 34.sp,
+        letterSpacing = (-0.5).sp
     ),
     val headlineLg: TextStyle = TextStyle(
         fontFamily = BricolageGrotesqueFontFamily,
-        fontWeight = FontWeight.Black,
+        fontWeight = FontWeight.ExtraBold,
         fontSize = 24.sp,
-        lineHeight = 28.sp,
-        letterSpacing = (-0.75).sp
+        lineHeight = 30.sp,
+        letterSpacing = (-0.35).sp
     ),
     val headlineMd: TextStyle = TextStyle(
         fontFamily = BricolageGrotesqueFontFamily,
         fontWeight = FontWeight.ExtraBold,
         fontSize = 20.sp,
-        lineHeight = 24.sp,
-        letterSpacing = (-0.5).sp
+        lineHeight = 26.sp,
+        letterSpacing = (-0.25).sp
     ),
     val titleLg: TextStyle = TextStyle(
         fontFamily = BricolageGrotesqueFontFamily,
-        fontWeight = FontWeight.ExtraBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 17.sp,
         lineHeight = 22.sp,
-        letterSpacing = (-0.25).sp
+        letterSpacing = (-0.1).sp
     ),
     val titleMd: TextStyle = TextStyle(
         fontFamily = BricolageGrotesqueFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 15.sp,
         lineHeight = 20.sp,
-        letterSpacing = (-0.1).sp
+        letterSpacing = 0.sp
     ),
     val ctaLabel: TextStyle = TextStyle(
         fontFamily = BricolageGrotesqueFontFamily,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.ExtraBold,
         fontSize = 16.sp,
         lineHeight = 20.sp,
         letterSpacing = 0.sp
@@ -87,8 +102,8 @@ data class FlippTypographyTokens(
     val bodyMd: TextStyle = TextStyle(
         fontFamily = BricolageGrotesqueFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.5.sp,
-        lineHeight = 19.sp,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
         letterSpacing = 0.sp
     ),
     val labelLg: TextStyle = TextStyle(
@@ -101,23 +116,23 @@ data class FlippTypographyTokens(
     val labelMd: TextStyle = TextStyle(
         fontFamily = BricolageGrotesqueFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 12.5.sp,
+        fontSize = 12.sp,
         lineHeight = 16.sp,
         letterSpacing = 0.1.sp
     ),
     val labelSm: TextStyle = TextStyle(
         fontFamily = BricolageGrotesqueFontFamily,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.35.sp
+        letterSpacing = 0.2.sp
     ),
     val monoSm: TextStyle = TextStyle(
-        fontFamily = BricolageGrotesqueFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 11.5.sp,
-        lineHeight = 15.sp,
-        letterSpacing = 0.55.sp,
+        fontFamily = RedHatMonoFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.sp,
         fontFeatureSettings = "tnum"
     )
 )

@@ -2,38 +2,34 @@ package com.example
 
 import android.graphics.Bitmap
 import android.net.Uri
-import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,74 +42,133 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.ui.theme.BlackColor
-import com.example.ui.theme.CandyCoral
-import com.example.ui.theme.CreamColor
+import com.example.ui.components.CandyIcons
+import com.example.ui.components.CandyPillButton
+import com.example.ui.components.CandyShadowSurface
+import com.example.ui.components.StitchCompletionCard
+import com.example.ui.components.StitchErrorCard
+import com.example.ui.components.StitchInlineProgressCard
+import com.example.ui.components.StitchSelectedDocumentCard
+import com.example.ui.components.StitchStickyActionFooter
+import com.example.ui.components.StitchToolEmptyState
+import com.example.ui.components.StitchToolScaffold
+import com.example.ui.components.ToolFeatureHighlight
+import com.example.ui.components.ToolHeroKind
+import com.example.ui.components.formatByteSize
+import com.example.ui.components.shareScratchArtifact
+import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
-import com.example.ui.theme.MintColor
-import com.example.ui.theme.MutedTextColor
-import com.example.ui.theme.PinkColor
-import com.example.ui.theme.RedColor
-import com.example.ui.theme.SkyBlueColor
-import com.example.ui.theme.SuccessColor
-import com.example.ui.theme.WhiteColor
-import com.example.ui.theme.YellowColor
+import com.example.ui.theme.FlippShadow
+import com.example.ui.theme.FlippSpacing
+import com.example.ui.theme.FlippTheme
+import com.example.ui.theme.InkColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 @Composable
 fun DeletePdfPagesScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val colors = FlippTheme.colors
 
+    // 1: Idle, 2: Select Pages, 3: Processing, 4: Completed, 5: Error
     var stage by rememberSaveable { mutableIntStateOf(1) }
-    var selectedPdfUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedPdfUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var pdfFileName by rememberSaveable { mutableStateOf("") }
-    var pdfFileSize by rememberSaveable { mutableStateOf("") }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
     val thumbnails = remember { mutableStateListOf<Bitmap>() }
-    val markedForDeletion = remember { mutableStateListOf<Int>() } // 1-based page numbers
+    val markedForDeletion = remember { mutableStateListOf<Int>() }
 
     var progressVal by remember { mutableFloatStateOf(0f) }
+    var errorMessage by remember { mutableStateOf("") }
+    var savedNotice by remember { mutableStateOf<String?>(null) }
+
     val tempPrunedFileState = rememberScratchArtifactState()
     var tempPrunedFile by tempPrunedFileState
 
+    DisposableEffect(Unit) {
+        onDispose {
+            thumbnails.forEach { if (!it.isRecycled) it.recycle() }
+            thumbnails.clear()
+        }
+    }
+
+    LaunchedEffect(stage, tempPrunedFile) {
+        if (stage == 4 && !tempPrunedFileState.isAvailable) {
+            stage = if (selectedPdfUri != null) 2 else 1
+        }
+    }
+
     fun resetState() {
-        thumbnails.forEach { it.recycle() }
+        thumbnails.forEach { if (!it.isRecycled) it.recycle() }
         thumbnails.clear()
         markedForDeletion.clear()
-        tempPrunedFile?.close()
         tempPrunedFile = null
         selectedPdfUri = null
         pdfFileName = ""
-        pdfFileSize = ""
         totalPages = 1
         progressVal = 0f
+        errorMessage = ""
+        savedNotice = null
         stage = 1
     }
+
+    val pdfPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri ->
+            if (uri != null) {
+                selectedPdfUri = uri
+                pdfFileName = FileUtils.getFileName(context, uri)
+                savedNotice = null
+                tempPrunedFile = null
+
+                coroutineScope.launch(Dispatchers.IO) {
+                    try {
+                        val count = PdfUtils.getPdfPageCount(context, uri)
+                        val thumbs = loadPdfThumbnails(context, uri, maxPages = 50)
+                        withContext(Dispatchers.Main) {
+                            thumbnails.forEach { if (!it.isRecycled) it.recycle() }
+                            thumbnails.clear()
+                            thumbnails.addAll(thumbs)
+                            totalPages = count
+                            markedForDeletion.clear()
+                            stage = 2
+                        }
+                    } catch (e: Exception) {
+                        AppLogger.e("DeletePdfPagesScreen", "Error opening PDF", e)
+                        withContext(Dispatchers.Main) {
+                            errorMessage = "Could not open PDF: ${e.message ?: "Invalid or protected file"}"
+                            stage = 5
+                        }
+                    }
+                }
+            }
+        }
+    )
 
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
             val scratchArtifact = tempPrunedFile
-            if (uri != null && scratchArtifact != null) {
+            if (uri != null && scratchArtifact != null && tempPrunedFileState.isAvailable) {
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
                         scratchArtifact.copyTo(context, uri)
-                        scratchArtifact.close()
-                        if (tempPrunedFile === scratchArtifact) tempPrunedFile = null
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Pruned PDF saved successfully!", Toast.LENGTH_SHORT).show()
+                            savedNotice = "Saved via Android Files. You can save again or share."
+                            Toast.makeText(context, "Updated PDF saved!", Toast.LENGTH_SHORT).show()
                         }
                     } catch (e: Exception) {
+                        AppLogger.e("DeletePdfPagesScreen", "Error saving pruned PDF", e)
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "Error saving: ${e.message}", Toast.LENGTH_LONG).show()
                         }
@@ -126,16 +181,17 @@ fun DeletePdfPagesScreen(onBack: () -> Unit) {
     fun startDeletion() {
         val uri = selectedPdfUri ?: return
         if (markedForDeletion.isEmpty()) {
-            Toast.makeText(context, "Please select at least one page to delete.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Select at least one page to remove.", Toast.LENGTH_SHORT).show()
             return
         }
         if (markedForDeletion.size >= totalPages) {
-            Toast.makeText(context, "Cannot delete all pages. At least 1 page must remain.", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "At least 1 page must remain in the PDF.", Toast.LENGTH_LONG).show()
             return
         }
 
-        stage = 2
-        progressVal = 0.3f
+        stage = 3
+        progressVal = 0.35f
+        savedNotice = null
 
         coroutineScope.launch(Dispatchers.IO) {
             try {
@@ -147,333 +203,292 @@ fun DeletePdfPagesScreen(onBack: () -> Unit) {
                         outputStream = fos
                     )
                 }
-
                 tempPrunedFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
                     progressVal = 1f
-                    stage = 3
+                    stage = 4
                 }
             } catch (e: Exception) {
+                AppLogger.e("DeletePdfPagesScreen", "Deletion failed", e)
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "Deletion failed: ${e.message}", Toast.LENGTH_LONG).show()
-                    stage = 2
+                    tempPrunedFile = null
+                    errorMessage = "Deletion failed: ${e.message ?: "Unable to modify PDF"}"
+                    stage = 5
                 }
             }
         }
     }
 
-    ToolScreenTemplate(
-        title = "Delete PDF Pages",
-        desc = "Remove unwanted pages from your PDF document.",
-        badgeLabel = "DELETE",
+    StitchToolScaffold(
+        title = "Delete Pages",
         onBack = onBack,
-        badgeColor = CandyCoral
+        onReset = if (stage != 1) ({ resetState() }) else null,
+        resetLabel = "Reset Delete Pages",
+        bottomBar = if (stage == 2) {
+            {
+                val label = if (markedForDeletion.isEmpty()) {
+                    "Select Pages to Delete"
+                } else {
+                    "Delete ${markedForDeletion.size} Page${if (markedForDeletion.size == 1) "" else "s"} & Save"
+                }
+                StitchStickyActionFooter(
+                    text = label,
+                    icon = Icons.Rounded.Delete,
+                    onClick = { startDeletion() },
+                    containerColor = colors.candyCoral,
+                    shadowColor = colors.shadowLavender,
+                    enabled = markedForDeletion.isNotEmpty() && markedForDeletion.size < totalPages,
+                    testTag = "delete_pages_action_button"
+                )
+            }
+        } else {
+            null
+        }
     ) {
         when (stage) {
             1 -> {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Text(
-                        text = "Select PDF Document",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BlackColor
+                StitchToolEmptyState(
+                    heroKind = ToolHeroKind.DELETE_PAGES,
+                    title = "Delete Pages",
+                    subtitle = "Tap unwanted pages to remove them cleanly without re-uploading.",
+                    primaryButtonText = "Choose PDF",
+                    primaryButtonIcon = Icons.Rounded.Delete,
+                    onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                    showDashedDropZone = true,
+                    dropZoneTitle = "Tap to choose a PDF",
+                    dropZoneSubtitle = "100% offline • Keep remaining pages sharp",
+                    featureRows = listOf(
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.DeleteSweep,
+                            badgeColor = colors.candyCoral,
+                            title = "Tap pages to mark",
+                            description = "Select blank, duplicate, or unwanted pages."
+                        ),
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.ShieldCheck,
+                            badgeColor = colors.candyMint,
+                            title = "Non-destructive edit",
+                            description = "Saves a fresh PDF while keeping your original safe."
+                        ),
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.Download,
+                            badgeColor = colors.candyYellow,
+                            title = "Instant local export",
+                            description = "Save or share right away with zero cloud transfer."
+                        )
                     )
-                    Text(
-                        text = "Remove pages without quality loss or server uploads.",
-                        fontSize = 13.sp,
-                        color = MutedTextColor
-                    )
-
-                    SingleFileDropZone(
-                        mimeTypes = arrayOf("application/pdf"),
-                        prompt = "Drag PDF here or",
-                        onCancelledMessage = "",
-                        onFileSelected = { uri ->
-                            selectedPdfUri = uri
-                            coroutineScope.launch(Dispatchers.IO) {
-                                try {
-                                    val cursor = context.contentResolver.query(uri, null, null, null, null)
-                                    cursor?.use {
-                                        if (it.moveToFirst()) {
-                                            val nameIndex = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                                            val sizeIndex = it.getColumnIndex(OpenableColumns.SIZE)
-                                            if (nameIndex != -1) pdfFileName = it.getString(nameIndex) ?: "document.pdf"
-                                            if (sizeIndex != -1) {
-                                                val bytes = it.getLong(sizeIndex)
-                                                pdfFileSize = String.format("%.2f MB", bytes / (1024f * 1024f))
-                                            }
-                                        }
-                                    }
-                                } catch (_: Exception) {}
-
-                                try {
-                                    val count = PdfUtils.getPdfPageCount(context, uri)
-                                    totalPages = count
-                                    val thumbs = loadPdfThumbnails(context, uri, maxPages = 50)
-                                    withContext(Dispatchers.Main) {
-                                        thumbnails.clear()
-                                        thumbnails.addAll(thumbs)
-                                        markedForDeletion.clear()
-                                        stage = 2
-                                    }
-                                } catch (e: Exception) {
-                                    withContext(Dispatchers.Main) {
-                                        Toast.makeText(context, "Error opening PDF: ${e.message}", Toast.LENGTH_LONG).show()
-                                    }
-                                }
-                            }
-                        }
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // How it works card
-                    BrutalistShadowBox(
-                        modifier = Modifier.fillMaxWidth(),
-                        backgroundColor = CreamColor,
-                        cornerRadius = 16.dp
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                text = "HOW IT WORKS",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MutedTextColor,
-                                modifier = Modifier.padding(bottom = 8.dp)
-                            )
-                            StepItem("01", "Select PDF file", "Pick any document from your device.", CandyCoral)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            StepItem("02", "Tap pages to delete", "Tap any page thumbnail to flag it for removal.", YellowColor)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            StepItem("03", "Save updated PDF", "Download your trimmed document with remaining pages intact.", MintColor)
-                        }
-                    }
-                }
+                )
             }
 
             2 -> {
-                Column(
+                StitchSelectedDocumentCard(
+                    fileName = pdfFileName.ifEmpty { "document.pdf" },
+                    metadata = "$totalPages pages • ${markedForDeletion.size} selected to delete",
+                    badgeIcon = CandyIcons.Description,
+                    badgeColor = colors.candyCoral,
+                    containerColor = colors.candyLavender,
+                    onChangeClick = { pdfPicker.launch(arrayOf("application/pdf")) }
+                )
+
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    DocumentSummaryHeader(
-                        fileName = pdfFileName.ifEmpty { "document.pdf" },
-                        pageCount = totalPages,
-                        fileSize = pdfFileSize.ifEmpty { "PDF" },
-                        accentColor = CandyCoral
+                    Text(
+                        text = "Tap pages to remove",
+                        style = FlippTheme.typography.titleLg,
+                        color = InkColor
                     )
-
-                    if (progressVal > 0f && progressVal < 1f) {
-                        StageProgressBar(progress = progressVal, label = "Extracting remaining pages into new document...")
-                    }
-
-                    // Deletion summary chip
-                    val remainingCount = (totalPages - markedForDeletion.size).coerceAtLeast(0)
-                    BrutalistShadowBox(
-                        modifier = Modifier.fillMaxWidth(),
-                        backgroundColor = if (markedForDeletion.isEmpty()) CreamColor else RedColor,
-                        cornerRadius = FlippRadius.Default
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .background(
+                                    if (markedForDeletion.isEmpty()) colors.surfaceContainerLow else colors.candyCoral,
+                                    CircleShape
+                                )
+                                .border(FlippBorders.Ui, InkColor, CircleShape)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
                         ) {
-                            Column {
-                                Text(
-                                    text = if (markedForDeletion.isEmpty()) {
-                                        "Tap any page below to mark for deletion"
-                                    } else {
-                                        "${markedForDeletion.size} page(s) marked for deletion"
-                                    },
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (markedForDeletion.isEmpty()) BlackColor else WhiteColor
-                                )
-                                Text(
-                                    text = "$remainingCount of $totalPages pages will remain",
-                                    fontSize = 11.sp,
-                                    color = if (markedForDeletion.isEmpty()) MutedTextColor else WhiteColor.copy(alpha = 0.88f)
-                                )
-                            }
-
-                            if (markedForDeletion.isNotEmpty()) {
-                                BrutalistButton(
-                                    text = "Clear",
-                                    onClick = { markedForDeletion.clear() },
-                                    backgroundColor = WhiteColor
-                                )
-                            }
+                            Text(
+                                text = "${markedForDeletion.size} MARKED",
+                                style = FlippTheme.typography.labelSm,
+                                color = InkColor
+                            )
+                        }
+                        if (markedForDeletion.isNotEmpty()) {
+                            CandyPillButton(
+                                text = "Clear",
+                                onClick = { markedForDeletion.clear() },
+                                containerColor = colors.surfaceContainerLowest,
+                                contentColor = InkColor,
+                                visualHeight = 34.dp,
+                                testTag = "delete_clear_selection"
+                            )
                         }
                     }
+                }
 
-                    // 2-Column Interactive Page Grid
-                    Text(
-                        text = "Pages Grid (Tap to toggle delete)",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BlackColor
-                    )
+                val pageIndices = (1..totalPages).toList()
+                Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)) {
+                    pageIndices.chunked(2).forEach { rowPages ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                        ) {
+                            rowPages.forEach { pageNum ->
+                                val isDeleted = markedForDeletion.contains(pageNum)
+                                val bitmap = thumbnails.getOrNull(pageNum - 1)
+                                val numLabel = String.format(Locale.US, "%02d", pageNum)
 
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 200.dp, max = 380.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        itemsIndexed(thumbnails) { index, bitmap ->
-                            val pageNum = index + 1
-                            val isDeleted = markedForDeletion.contains(pageNum)
-
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(0.72f)
-                                    .background(WhiteColor, RoundedCornerShape(10.dp))
-                                    .border(
-                                        width = if (isDeleted) 3.dp else 2.dp,
-                                        color = if (isDeleted) RedColor else BlackColor,
-                                        shape = RoundedCornerShape(10.dp)
-                                    )
-                                    .clickable {
-                                        if (isDeleted) {
-                                            markedForDeletion.remove(pageNum)
-                                        } else {
-                                            markedForDeletion.add(pageNum)
-                                        }
-                                    }
-                            ) {
-                                Image(
-                                    bitmap = bitmap.asImageBitmap(),
-                                    contentDescription = "Page $pageNum thumbnail",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(8.dp)
-                                        .alpha(if (isDeleted) 0.35f else 1.0f)
-                                )
-
-                                // Page label chip at top left
                                 Box(
                                     modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .padding(6.dp)
-                                        .background(BlackColor, RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = "Page $pageNum",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = WhiteColor
-                                    )
-                                }
-
-                                // Delete indicator banner or badge
-                                if (isDeleted) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .align(Alignment.Center)
-                                            .background(RedColor)
-                                            .padding(vertical = 4.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "✕ DELETE",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Black,
-                                            color = WhiteColor
+                                        .weight(1f)
+                                        .padding(top = 6.dp, end = 6.dp)
+                                        .testTag("delete_page_card_$pageNum")
+                                        .toggleable(
+                                            value = isDeleted,
+                                            role = Role.Checkbox,
+                                            onValueChange = { marked ->
+                                                if (marked) {
+                                                    if (!markedForDeletion.contains(pageNum)) {
+                                                        markedForDeletion.add(pageNum)
+                                                    }
+                                                } else {
+                                                    markedForDeletion.remove(pageNum)
+                                                }
+                                            }
                                         )
+                                ) {
+                                    CandyShadowSurface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        containerColor = if (isDeleted) colors.candyCoral else colors.surfaceContainerLowest,
+                                        shadowOffset = if (isDeleted) FlippShadow.Md else FlippShadow.Sm,
+                                        shape = RoundedCornerShape(FlippRadius.Xl)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 128.dp)
+                                                .padding(FlippSpacing.GutterMd),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            if (bitmap != null && !bitmap.isRecycled) {
+                                                Image(
+                                                    bitmap = bitmap.asImageBitmap(),
+                                                    contentDescription = "Page $pageNum preview",
+                                                    contentScale = ContentScale.Fit,
+                                                    modifier = Modifier
+                                                        .height(68.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .border(1.5.dp, InkColor, RoundedCornerShape(8.dp))
+                                                        .alpha(if (isDeleted) 0.45f else 1f)
+                                                )
+                                                Spacer(modifier = Modifier.height(6.dp))
+                                            } else {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(44.dp)
+                                                        .background(
+                                                            if (isDeleted) colors.surfaceContainerLowest else colors.candyMint,
+                                                            CircleShape
+                                                        )
+                                                        .border(FlippBorders.Ui, InkColor, CircleShape),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = numLabel,
+                                                        style = FlippTheme.typography.monoSm,
+                                                        color = InkColor
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.height(6.dp))
+                                            }
+
+                                            Text(
+                                                text = "Page $pageNum",
+                                                style = FlippTheme.typography.titleMd,
+                                                color = InkColor
+                                            )
+                                            Text(
+                                                text = if (isDeleted) "Delete" else "Keep",
+                                                style = FlippTheme.typography.bodyMd,
+                                                color = if (isDeleted) InkColor else colors.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+
+                                    if (isDeleted) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .offset(x = 6.dp, y = (-6).dp)
+                                        ) {
+                                            CandyShadowSurface(
+                                                containerColor = colors.candyYellow,
+                                                shadowOffset = FlippShadow.Sm,
+                                                shape = CircleShape
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.size(26.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = "Marked for deletion",
+                                                        tint = InkColor,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
+                            if (rowPages.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
                         }
                     }
-
-                    // Action CTA
-                    BrutalistButton(
-                        text = if (markedForDeletion.isEmpty()) "Select Pages to Delete" else "Delete ${markedForDeletion.size} Page(s) & Save ➔",
-                        onClick = { startDeletion() },
-                        backgroundColor = if (markedForDeletion.isEmpty()) CreamColor else RedColor,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    BrutalistButton(
-                        text = "Select Different PDF ↺",
-                        onClick = { resetState() },
-                        backgroundColor = CreamColor,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
             }
 
             3 -> {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    val remainingCount = totalPages - markedForDeletion.size
-                    ResultsHeroBanner(
-                        title = "✓ Pages deleted successfully!",
-                        subtitle = "Removed ${markedForDeletion.size} page(s). New PDF contains $remainingCount page(s).",
-                        primaryCtaText = "Download Modified PDF 📄",
-                        onPrimaryCta = {
-                            val defaultName = pdfFileName.substringBeforeLast(".") + "_pruned.pdf"
-                            pdfSaver.launch(defaultName)
-                        },
-                        onReset = { resetState() },
-                        accentColor = MintColor
-                    )
+                StitchInlineProgressCard(
+                    label = "Removing selected pages...",
+                    progress = progressVal,
+                    detail = "Building trimmed PDF locally on device"
+                )
+            }
 
-                    BrutalistShadowBox(
-                        modifier = Modifier.fillMaxWidth(),
-                        backgroundColor = CreamColor,
-                        cornerRadius = 16.dp
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                text = "CHANGES SUMMARY",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MutedTextColor,
-                                modifier = Modifier.padding(bottom = 8.dp)
-                            )
-                            Text(
-                                text = "Original Pages: $totalPages",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = BlackColor
-                            )
-                            Text(
-                                text = "Pages Deleted: ${markedForDeletion.sorted().joinToString(", ") { "#$it" }}",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = RedColor
-                            )
-                            Text(
-                                text = "Remaining Pages: $remainingCount",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = SuccessColor
-                            )
-                        }
-                    }
+            4 -> {
+                val remaining = (totalPages - markedForDeletion.size).coerceAtLeast(1)
+                val baseName = pdfFileName.substringBeforeLast(".").ifBlank { "document" }
+                val outSize = tempPrunedFile?.length()?.let { formatByteSize(it) } ?: "Ready"
+                StitchCompletionCard(
+                    title = "Pages Removed!",
+                    metadata = "Deleted ${markedForDeletion.size} • $remaining remaining • $outSize",
+                    saveLabel = "Save Updated PDF",
+                    onSaveClick = { pdfSaver.launch("${baseName}_pruned.pdf") },
+                    onShareClick = {
+                        shareScratchArtifact(context, tempPrunedFile, "application/pdf", "Share updated PDF")
+                    },
+                    resetLabel = "Edit Another",
+                    onResetClick = { resetState() },
+                    savedNotice = savedNotice
+                )
+            }
 
-                    BrutalistButton(
-                        text = "Delete pages from another file ↺",
-                        onClick = { resetState() },
-                        backgroundColor = YellowColor,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+            5 -> {
+                StitchErrorCard(
+                    message = errorMessage.ifEmpty { "Failed to delete selected pages." },
+                    retryLabel = "Try Again",
+                    onRetry = { stage = if (selectedPdfUri != null) 2 else 1 }
+                )
             }
         }
     }

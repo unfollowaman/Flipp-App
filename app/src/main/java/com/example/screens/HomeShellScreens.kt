@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,15 +56,18 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.bottomBorder
 import com.example.ui.components.CandyComicSpark
-import com.example.ui.components.CandyFilterChip
 import com.example.ui.components.CandyIconButton
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.CandyPillButton
@@ -93,23 +97,23 @@ enum class RootTab(
 }
 
 /**
- * Sticky Candy Brutalism top app shell header matching Document #2.
+ * Sticky Stitch Candy Brutalism top app shell header (Files 03–06):
+ * Warm cream `#FAF8F2` background, yellow circular Menu button, Flipp wordmark with pink underline
+ * & spark, and circular white Search button on the right.
  */
 @Composable
 fun FlippTopShellHeader(
     onMenuClick: () -> Unit,
     onLogoClick: () -> Unit,
     onSearchClick: () -> Unit,
-    onProClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = FlippTheme.colors
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(colors.surfaceContainerLowest)
+            .background(MaterialTheme.colorScheme.surface)
             .statusBarsPadding()
-            .bottomBorder(FlippBorders.Ui, MaterialTheme.colorScheme.outline)
             .padding(
                 start = FlippSpacing.GutterLg,
                 end = FlippSpacing.GutterLg,
@@ -121,7 +125,7 @@ fun FlippTopShellHeader(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+            horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
         ) {
             CandyIconButton(
                 icon = Icons.Rounded.Menu,
@@ -129,6 +133,9 @@ fun FlippTopShellHeader(
                 onClick = onMenuClick,
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
+                shadowOffset = FlippShadow.Sm,
+                visualSize = 44.dp,
+                shape = CircleShape,
                 testTag = "header_menu_button"
             )
             FlippWordmark(
@@ -137,32 +144,23 @@ fun FlippTopShellHeader(
             )
         }
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterXs)
-        ) {
-            CandyIconButton(
-                icon = Icons.Rounded.Search,
-                contentDescription = "Search PDF tools",
-                onClick = onSearchClick,
-                containerColor = colors.surfaceContainerLowest,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                testTag = "header_search_button"
-            )
-            CandyPillButton(
-                text = "Pro",
-                leadingIcon = CandyIcons.WorkspacePremium,
-                onClick = onProClick,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                testTag = "header_pro_pill"
-            )
-        }
+        CandyIconButton(
+            icon = Icons.Rounded.Search,
+            contentDescription = "Search PDF tools",
+            onClick = onSearchClick,
+            containerColor = colors.surfaceContainerLowest,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shadowOffset = FlippShadow.Sm,
+            visualSize = 44.dp,
+            shape = CircleShape,
+            testTag = "header_search_button"
+        )
     }
 }
 
 /**
- * Persistent 4-tab Candy Brutalism Bottom Navigation Bar for compact phones.
+ * Persistent 4-tab Stitch Candy Brutalism Bottom Navigation Bar (`cb-shadow-nav: 0dp 5dp #FF4D94`,
+ * rounded-t-xl 24dp corners, 2dp #111111 border, active #FFE01B yellow pill).
  */
 @Composable
 fun FlippBottomNavBar(
@@ -178,11 +176,12 @@ fun FlippBottomNavBar(
         modifier = modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
+            .padding(top = 4.dp)
             .drawBehind {
-                // Canonical #0D0D0D top-offset accent behind docked bar (Option A)
+                // Stitch signature pink offset accent behind top rounded edge (.cb-shadow-nav)
                 drawRoundRect(
-                    color = colors.shadow,
-                    topLeft = Offset(0f, (-3).dp.toPx()),
+                    color = colors.shadowPink,
+                    topLeft = Offset(0f, (-4).dp.toPx()),
                     size = size,
                     cornerRadius = CornerRadius(FlippRadius.Xl.toPx(), FlippRadius.Xl.toPx())
                 )
@@ -191,12 +190,12 @@ fun FlippBottomNavBar(
             .background(colors.surfaceContainerLowest, navShape)
             .border(FlippBorders.Ui, outlineColor, navShape)
             .navigationBarsPadding()
-            .padding(horizontal = FlippSpacing.GutterSm, vertical = FlippSpacing.GutterSm)
+            .padding(horizontal = FlippSpacing.GutterMd, vertical = FlippSpacing.GutterSm)
             .testTag("bottom_navigation_bar")
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterXs),
+            horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm),
             verticalAlignment = Alignment.CenterVertically
         ) {
             RootTab.entries.forEach { tab ->
@@ -243,13 +242,13 @@ private fun BottomNavTabItem(
                 containerColor = MaterialTheme.colorScheme.primary,
                 borderColor = MaterialTheme.colorScheme.outline,
                 shadowColor = colors.shadow,
-                shadowOffset = FlippShadow.Sm,
+                shadowOffset = FlippShadow.Xs,
                 shape = CircleShape
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 6.dp, horizontal = FlippSpacing.GutterSm),
+                        .padding(vertical = 6.dp, horizontal = FlippSpacing.GutterXs),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
@@ -261,7 +260,7 @@ private fun BottomNavTabItem(
                     )
                     Text(
                         text = tab.label,
-                        style = FlippTheme.typography.labelSm,
+                        style = FlippTheme.typography.labelMd.copy(fontWeight = FontWeight.ExtraBold),
                         color = contentColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -273,7 +272,7 @@ private fun BottomNavTabItem(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(CircleShape)
-                    .padding(vertical = 8.dp, horizontal = FlippSpacing.GutterSm),
+                    .padding(vertical = 8.dp, horizontal = FlippSpacing.GutterXs),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
@@ -285,7 +284,7 @@ private fun BottomNavTabItem(
                 )
                 Text(
                     text = tab.label,
-                    style = FlippTheme.typography.labelSm,
+                    style = FlippTheme.typography.labelMd,
                     color = contentColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -330,8 +329,11 @@ fun FlippNavigationRail(
 }
 
 /**
- * Redesigned Flipp Home Screen implementing Reference Document #2 verbatim
- * with semantic Light/Dark Candy Brutalism tokens and adaptive tablet width constraints.
+ * Authoritative Stitch Flipp Home Screen (`a._home_quick_actions_tools/code.html`):
+ * 1. Hero (7-col headline + "One App." pill + 5-col folded PDF illustration)
+ * 2. Quick-Access 2x2 Featured Tool Cards (Yellow, Pink, Blue w/ "W", Mint)
+ * 3. All Tools 4x2 Preview Grid with signature #FF4D94 pink shadows & circular pastel icons
+ * 4. Candy-Lavender Privacy Guarantee Banner with yellow shield & spark accent
  */
 @Composable
 fun CandyHomeScreen(
@@ -353,53 +355,63 @@ fun CandyHomeScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 680.dp)
+                .widthIn(max = FlippSpacing.ContentMaxWidth)
                 .verticalScroll(scrollState)
                 .padding(
                     start = FlippSpacing.PageMargin,
                     end = FlippSpacing.PageMargin,
                     top = FlippSpacing.GutterXs,
-                    bottom = 28.dp
+                    bottom = 24.dp
                 ),
-            verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterXl)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // 1. Hero Section (7-col copy + 5-col vector PDF illustration)
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = FlippSpacing.GutterXs),
+                    .fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterXs)
             ) {
                 Column(
                     modifier = Modifier.weight(7f),
-                    verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            text = "All Your PDF Tools in",
+                            text = "All Your\nPDF Tools",
                             style = FlippTheme.typography.displayLgMobile,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        CandyShadowSurface(
-                            containerColor = colors.candyYellow,
-                            borderColor = InkColor,
-                            shadowColor = colors.shadow,
-                            shadowOffset = FlippShadow.Sm,
-                            shape = RoundedCornerShape(FlippRadius.Sm)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "One App.",
+                                text = "in",
                                 style = FlippTheme.typography.displayLgMobile,
-                                color = colors.onCandyYellow,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                color = MaterialTheme.colorScheme.onSurface
                             )
+                            CandyShadowSurface(
+                                containerColor = colors.candyYellow,
+                                borderColor = InkColor,
+                                shadowColor = colors.shadow,
+                                shadowOffsetX = 2.dp,
+                                shadowOffsetY = 3.dp,
+                                shape = CircleShape
+                            ) {
+                                Text(
+                                    text = "One App.",
+                                    style = FlippTheme.typography.displayLgMobile,
+                                    color = colors.onCandyYellow,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
                     Text(
                         text = "Edit, convert, compress and manage PDFs — fast, private and offline.",
                         style = FlippTheme.typography.bodyMd,
-                        color = colors.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
 
@@ -407,79 +419,21 @@ fun CandyHomeScreen(
                     modifier = Modifier.weight(5f),
                     contentAlignment = Alignment.Center
                 ) {
-                    HeroPdfIllustration()
-                }
-            }
-
-            // 1.5 Featured Offline PDF Scanner CTA Banner
-            CandyShadowSurface(
-                modifier = Modifier.fillMaxWidth(),
-                containerColor = colors.candyYellow,
-                borderColor = InkColor,
-                shadowColor = colors.shadow,
-                shadowOffset = FlippShadow.Md,
-                shape = RoundedCornerShape(FlippRadius.Lg),
-                onClick = { onToolClick("pdf_scanner") },
-                onClickLabel = "Open PDF Scanner",
-                testTag = "tool_card_pdf_scanner"
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(FlippSpacing.GutterMd),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(FlippRadius.Default))
-                            .background(Color.White)
-                            .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = CandyIcons.DocumentScanner,
-                            contentDescription = null,
-                            tint = InkColor,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "PDF Scanner",
-                            style = FlippTheme.typography.titleLg,
-                            color = InkColor
-                        )
-                        Text(
-                            text = "Scan, auto-crop, enhance & annotate A4 PDFs offline.",
-                            style = FlippTheme.typography.bodyMd,
-                            color = InkColor
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = InkColor,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    HeroPdfIllustration(modifier = Modifier.size(136.dp))
                 }
             }
 
             // 2. Quick-Access 2x2 Grid (Compress, PDF to Images, PDF to Word, Merge)
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 FlippToolCatalog.quickAccessTools.chunked(2).forEach { rowTools ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(IntrinsicSize.Max),
-                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         rowTools.forEach { tool ->
                             QuickAccessToolCard(
@@ -497,7 +451,7 @@ fun CandyHomeScreen(
             // 3. All Tools Preview Section (Header + 4x2 Pink-Shadow Grid)
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -521,13 +475,14 @@ fun CandyHomeScreen(
                         onClick = onViewAllToolsClick,
                         containerColor = colors.surfaceContainerLowest,
                         contentColor = MaterialTheme.colorScheme.onSurface,
-                        shadowColor = colors.shadow,
-                        visualHeight = 36.dp,
+                        shadowColor = colors.shadowPink,
+                        shadowOffset = FlippShadow.Pink,
+                        visualHeight = 38.dp,
                         testTag = "home_view_all_button"
                     )
                 }
 
-                // 4x2 Tile Grid
+                // 4x2 Tile Grid with signature pink hard-offset shadows (cb-shadow-pink-lg: 2dp 4dp #FF4D94)
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
@@ -560,59 +515,85 @@ fun CandyHomeScreen(
                 borderColor = InkColor,
                 shadowColor = colors.shadow,
                 shadowOffset = FlippShadow.Md,
-                shape = RoundedCornerShape(FlippRadius.Lg),
+                shape = RoundedCornerShape(FlippRadius.Xl),
                 onClick = onPrivacyBannerClick,
                 onClickLabel = "Open privacy and offline guarantee details",
                 testTag = "home_privacy_banner"
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(FlippSpacing.GutterMd),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
-                ) {
-                    Box(
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Row(
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(FlippRadius.Default))
-                            .background(colors.candyYellow)
-                            .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default)),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .padding(horizontal = FlippSpacing.GutterLg, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
                     ) {
-                        Icon(
-                            imageVector = CandyIcons.VerifiedUserFilled,
-                            contentDescription = "Verified offline privacy",
-                            tint = InkColor,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                        CandyYellowShieldIcon(modifier = Modifier.size(40.dp))
 
-                    Box(
+                        Box(
+                            modifier = Modifier
+                                .width(2.dp)
+                                .height(38.dp)
+                                .background(InkColor)
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Your Files Stay on Your Device.",
+                                style = FlippTheme.typography.titleMd.copy(fontWeight = FontWeight.ExtraBold),
+                                color = colors.onCandyLavender
+                            )
+                            Text(
+                                text = "No uploads • No account • 100% private",
+                                style = FlippTheme.typography.bodyMd,
+                                color = colors.onCandyLavender
+                            )
+                        }
+                    }
+                    CandyComicSpark(
+                        color = InkColor,
                         modifier = Modifier
-                            .width(2.dp)
-                            .height(38.dp)
-                            .background(InkColor.copy(alpha = 0.30f))
+                            .align(Alignment.TopEnd)
+                            .padding(top = 10.dp, end = 10.dp)
                     )
-
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "Your Files Stay on Your Device.",
-                            style = FlippTheme.typography.titleMd,
-                            color = colors.onCandyLavender
-                        )
-                        Text(
-                            text = "No uploads • No account • 100% private",
-                            style = FlippTheme.typography.bodyMd,
-                            color = colors.onCandyLavender
-                        )
-                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+fun CandyYellowShieldIcon(modifier: Modifier = Modifier) {
+    val colors = FlippTheme.colors
+    Canvas(modifier = modifier) {
+        val sx = size.width / 42f
+        val sy = size.height / 44f
+        val shield = Path().apply {
+            moveTo(21f * sx, 3f * sy)
+            lineTo(37f * sx, 9.5f * sy)
+            lineTo(37f * sx, 21.5f * sy)
+            cubicTo(37f * sx, 31.2f * sy, 29.8f * sx, 39f * sy, 21f * sx, 41.5f * sy)
+            cubicTo(12.2f * sx, 39f * sy, 5f * sx, 31.2f * sy, 5f * sx, 21.5f * sy)
+            lineTo(5f * sx, 9.5f * sy)
+            close()
+        }
+        drawPath(shield, colors.candyYellow)
+        drawPath(shield, InkColor, style = Stroke(width = 2.8f * sx, join = StrokeJoin.Round))
+        val check = Path().apply {
+            moveTo(14.5f * sx, 22f * sy)
+            lineTo(19f * sx, 26.5f * sy)
+            lineTo(28f * sx, 17.5f * sy)
+        }
+        drawPath(
+            check,
+            InkColor,
+            style = Stroke(width = 3f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
     }
 }
 
@@ -628,8 +609,9 @@ private fun QuickAccessToolCard(
         containerColor = tool.candyColor,
         borderColor = InkColor,
         shadowColor = colors.shadow,
-        shadowOffset = FlippShadow.Md,
-        shape = RoundedCornerShape(FlippRadius.Md),
+        shadowOffsetX = 2.dp,
+        shadowOffsetY = 4.dp,
+        shape = RoundedCornerShape(FlippRadius.Xl),
         onClick = onClick,
         onClickLabel = "Open ${tool.title} tool",
         testTag = "tool_card_${tool.screenKey}"
@@ -637,34 +619,42 @@ private fun QuickAccessToolCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 72.dp)
-                .padding(FlippSpacing.GutterMd),
+                .heightIn(min = 76.dp)
+                .padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
                 modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(FlippRadius.Default))
+                        .size(38.dp)
+                        .clip(CircleShape)
                         .background(Color.White)
-                        .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default)),
+                        .border(FlippBorders.Ui, InkColor, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = tool.icon,
-                        contentDescription = null,
-                        tint = InkColor,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    if (tool.monogram != null) {
+                        Text(
+                            text = tool.monogram,
+                            style = FlippTheme.typography.titleMd.copy(fontWeight = FontWeight.ExtraBold),
+                            color = InkColor
+                        )
+                    } else {
+                        Icon(
+                            imageVector = tool.icon,
+                            contentDescription = null,
+                            tint = InkColor,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                 }
                 Text(
                     text = tool.shortTitle,
-                    style = FlippTheme.typography.titleMd,
+                    style = FlippTheme.typography.labelLg.copy(fontWeight = FontWeight.ExtraBold),
                     color = InkColor,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -674,7 +664,7 @@ private fun QuickAccessToolCard(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
                 tint = InkColor,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(18.dp)
             )
         }
     }
@@ -691,9 +681,10 @@ private fun PreviewToolTile(
         modifier = modifier,
         containerColor = colors.surfaceContainerLowest,
         borderColor = MaterialTheme.colorScheme.outline,
-        shadowColor = colors.shadow,
-        shadowOffset = FlippShadow.Sm,
-        shape = RoundedCornerShape(FlippRadius.Md),
+        shadowColor = colors.shadowPink,
+        shadowOffsetX = FlippShadow.PinkLgX,
+        shadowOffsetY = FlippShadow.PinkLgY,
+        shape = RoundedCornerShape(FlippRadius.Xl),
         onClick = onClick,
         onClickLabel = "Open ${tool.title} tool",
         testTag = "tool_card_${tool.screenKey}"
@@ -701,15 +692,15 @@ private fun PreviewToolTile(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 84.dp)
+                .heightIn(min = 96.dp)
                 .padding(FlippSpacing.GutterSm),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+            verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm, Alignment.CenterVertically)
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(FlippRadius.Default))
+                    .size(44.dp)
+                    .clip(CircleShape)
                     .background(tool.candyColor),
                 contentAlignment = Alignment.Center
             ) {
@@ -717,12 +708,12 @@ private fun PreviewToolTile(
                     imageVector = tool.icon,
                     contentDescription = null,
                     tint = InkColor,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
             Text(
                 text = tool.shortTitle,
-                style = FlippTheme.typography.labelSm,
+                style = FlippTheme.typography.labelSm.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
@@ -733,7 +724,7 @@ private fun PreviewToolTile(
 }
 
 /**
- * Candy Brutalism bottom sheet overlay honoring exact Document #1 motion specs:
+ * Candy Brutalism bottom sheet overlay honoring exact Stitch motion specs:
  * sheet-enter (240ms, cubic-bezier(0.2, 0, 0, 1)) and sheet-exit (160ms, cubic-bezier(0.4, 0, 1, 1)).
  */
 @Composable
@@ -799,7 +790,7 @@ fun CandyBottomSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 600.dp)
+                        .widthIn(max = FlippSpacing.ContentMaxWidth)
                         .clip(sheetShape)
                         .background(colors.surfaceContainerLowest, sheetShape)
                         .border(FlippBorders.Ui, outline, sheetShape)
@@ -827,7 +818,7 @@ fun CandyBottomSheet(
 }
 
 /**
- * Functional Quick Menu Bottom Sheet opened by the top-left yellow Menu button.
+ * Functional Quick Menu Bottom Sheet opened by the top-left yellow circular Menu button.
  */
 @Composable
 fun FlippQuickMenuSheet(
@@ -859,23 +850,23 @@ fun FlippQuickMenuSheet(
                 style = FlippTheme.typography.labelLg,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            QuickMenuActionRow("PDF Scanner (Camera)", colors.candyYellow) {
+            QuickMenuActionRow("PDF Scanner (Camera)", colors.candyYellow, "quick_menu_pdf_scanner") {
                 onDismiss()
                 onOpenTool("pdf_scanner")
             }
-            QuickMenuActionRow("All 17 PDF & Image Tools", colors.candyPink) {
+            QuickMenuActionRow("All 17 PDF & Image Tools", colors.candyPink, "quick_menu_all_tools") {
                 onDismiss()
                 onNavigateTab(RootTab.TOOLS)
             }
-            QuickMenuActionRow("Inspect a Document (SAF)", colors.candyBlue) {
+            QuickMenuActionRow("My Files (Session SAF)", colors.candyBlue, "quick_menu_files") {
                 onDismiss()
                 onNavigateTab(RootTab.FILES)
             }
-            QuickMenuActionRow("Images to PDF", colors.candyMint) {
+            QuickMenuActionRow("Images to PDF", colors.candyMint, "quick_menu_images_pdf") {
                 onDismiss()
                 onOpenTool("image_pdf")
             }
-            QuickMenuActionRow("Privacy & Settings", colors.candyLavender) {
+            QuickMenuActionRow("Privacy & Settings", colors.candyLavender, "quick_menu_settings") {
                 onDismiss()
                 onNavigateTab(RootTab.SETTINGS)
             }
@@ -889,6 +880,7 @@ fun FlippQuickMenuSheet(
 private fun QuickMenuActionRow(
     label: String,
     accent: Color,
+    testTag: String,
     onClick: () -> Unit
 ) {
     val colors = FlippTheme.colors
@@ -898,15 +890,16 @@ private fun QuickMenuActionRow(
         borderColor = MaterialTheme.colorScheme.outline,
         shadowColor = colors.shadow,
         shadowOffset = FlippShadow.Sm,
-        shape = RoundedCornerShape(FlippRadius.Default),
+        shape = CircleShape,
         onClick = onClick,
-        onClickLabel = label
+        onClickLabel = label,
+        testTag = testTag
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = FlippSpacing.MinTouchTarget)
-                .padding(horizontal = FlippSpacing.GutterMd, vertical = FlippSpacing.GutterSm),
+                .padding(horizontal = FlippSpacing.GutterLg, vertical = FlippSpacing.GutterSm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -916,7 +909,7 @@ private fun QuickMenuActionRow(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(12.dp)
+                        .size(14.dp)
                         .clip(CircleShape)
                         .background(accent)
                         .border(1.5.dp, InkColor, CircleShape)
@@ -934,118 +927,5 @@ private fun QuickMenuActionRow(
                 modifier = Modifier.size(20.dp)
             )
         }
-    }
-}
-
-/**
- * Transparent, honest "Pro — All 16 Tools Free Forever" sheet opened by the Pro pill.
- * Keeps the Document #2 header Pro pill meaningful with zero fake paywall or dead-end UI.
- */
-@Composable
-fun FlippProInfoSheet(
-    visible: Boolean,
-    onOpenSettings: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val colors = FlippTheme.colors
-    CandyBottomSheet(visible = visible, onDismiss = onDismiss) {
-        CandyShadowSurface(
-            modifier = Modifier.fillMaxWidth(),
-            containerColor = colors.candyYellow,
-            borderColor = InkColor,
-            shadowColor = colors.shadow,
-            shadowOffset = FlippShadow.Md,
-            shape = RoundedCornerShape(FlippRadius.Lg)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(FlippSpacing.GutterLg),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(FlippRadius.Default))
-                        .background(Color.White)
-                        .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = CandyIcons.WorkspacePremium,
-                        contentDescription = null,
-                        tint = InkColor,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "All Pro Tools Unlocked",
-                        style = FlippTheme.typography.headlineMd,
-                        color = InkColor
-                    )
-                    Text(
-                        text = "100% free, open-source, and offline — no subscription required.",
-                        style = FlippTheme.typography.bodyMd,
-                        color = InkColor
-                    )
-                }
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)) {
-            ProFeatureBullet("All 17 PDF, scanner & image utilities included with zero limits")
-            ProFeatureBullet("Zero ads, zero trackers, and zero network permissions")
-            ProFeatureBullet("AES-256 PDF protection & on-device processing")
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
-        ) {
-            CandyPillButton(
-                text = "Privacy Details",
-                onClick = {
-                    onDismiss()
-                    onOpenSettings()
-                },
-                containerColor = colors.surfaceContainerLow,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-                testTag = "pro_sheet_privacy_button"
-            )
-            CandyPillButton(
-                text = "Got It",
-                onClick = onDismiss,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.weight(1f),
-                testTag = "pro_sheet_close_button"
-            )
-        }
-        Spacer(modifier = Modifier.height(FlippSpacing.GutterXs))
-    }
-}
-
-@Composable
-private fun ProFeatureBullet(text: String) {
-    val colors = FlippTheme.colors
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(10.dp)
-                .clip(CircleShape)
-                .background(colors.candyMint)
-                .border(1.5.dp, MaterialTheme.colorScheme.outline, CircleShape)
-        )
-        Text(
-            text = text,
-            style = FlippTheme.typography.bodyMd,
-            color = MaterialTheme.colorScheme.onSurface
-        )
     }
 }

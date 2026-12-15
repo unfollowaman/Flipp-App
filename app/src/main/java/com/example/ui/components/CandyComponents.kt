@@ -83,9 +83,9 @@ import com.example.ui.theme.ShadowPinkColor
 import com.example.ui.theme.rememberPrefersReducedMotion
 
 /**
- * Core Candy Brutalism surface with crisp 2dp #0D0D0D border, hard-offset solid #0D0D0D shadow
- * (zero blur), reduced-motion-aware keycap press-snap, and standardized disabled state (0.5 alpha,
- * zero shadow).
+ * Core Candy Brutalism surface with crisp 2dp #111111 border, zero-blur hard-offset solid shadow
+ * (supporting symmetric and asymmetric X/Y offsets for ink, pink, and lavender shadow tokens),
+ * reduced-motion-aware keycap press-snap (`100ms`, `2dp` shift), and disabled state.
  */
 @Composable
 fun CandyShadowSurface(
@@ -94,6 +94,8 @@ fun CandyShadowSurface(
     borderColor: Color = MaterialTheme.colorScheme.outline,
     shadowColor: Color = FlippTheme.colors.shadow,
     shadowOffset: Dp = FlippShadow.Md,
+    shadowOffsetX: Dp = shadowOffset,
+    shadowOffsetY: Dp = shadowOffset,
     borderWidth: Dp = FlippBorders.Ui,
     shape: Shape = RoundedCornerShape(FlippRadius.Md),
     enabled: Boolean = true,
@@ -104,22 +106,31 @@ fun CandyShadowSurface(
 ) {
     val haptic = LocalHapticFeedback.current
     val reducedMotion = rememberPrefersReducedMotion()
-    val effectiveBaseShadow = if (enabled) shadowOffset else FlippShadow.None
+    val effectiveBaseX = if (enabled) shadowOffsetX else FlippShadow.None
+    val effectiveBaseY = if (enabled) shadowOffsetY else FlippShadow.None
 
     if (onClick != null) {
         val interactionSource = remember { MutableInteractionSource() }
         val isPressed by interactionSource.collectIsPressedAsState()
+        val maxShift = maxOf(effectiveBaseX, effectiveBaseY)
         val pressShift by animateDpAsState(
             targetValue = if (enabled && isPressed) {
-                FlippMotion.PressTranslation.coerceAtMost(effectiveBaseShadow)
+                FlippMotion.PressTranslation.coerceAtMost(maxShift)
             } else {
                 0.dp
             },
             animationSpec = FlippMotion.pressSnapDpSpec(reducedMotion),
             label = "candyPressShift"
         )
-        val effectiveShadow = if (enabled) {
-            (effectiveBaseShadow - pressShift).coerceAtLeast(FlippShadow.PressedResidual.coerceAtMost(effectiveBaseShadow))
+        val pressShiftX = pressShift.coerceAtMost(effectiveBaseX)
+        val pressShiftY = pressShift.coerceAtMost(effectiveBaseY)
+        val residualX = if (enabled && effectiveBaseX > 0.dp) {
+            (effectiveBaseX - pressShiftX).coerceAtLeast(FlippShadow.PressedResidual.coerceAtMost(effectiveBaseX))
+        } else {
+            FlippShadow.None
+        }
+        val residualY = if (enabled && effectiveBaseY > 0.dp) {
+            (effectiveBaseY - pressShiftY).coerceAtLeast(FlippShadow.PressedResidual.coerceAtMost(effectiveBaseY))
         } else {
             FlippShadow.None
         }
@@ -127,17 +138,16 @@ fun CandyShadowSurface(
         Box(
             modifier = modifier
                 .alpha(if (enabled) 1f else 0.5f)
-                .padding(end = shadowOffset, bottom = shadowOffset),
+                .padding(end = shadowOffsetX, bottom = shadowOffsetY),
             propagateMinConstraints = true
         ) {
-            if (effectiveShadow > 0.dp) {
+            if (residualX > 0.dp || residualY > 0.dp) {
                 Box(
                     modifier = Modifier
                         .matchParentSize()
                         .graphicsLayer {
-                            val sx = (pressShift + effectiveShadow).toPx()
-                            translationX = sx
-                            translationY = sx
+                            translationX = (pressShiftX + residualX).toPx()
+                            translationY = (pressShiftY + residualY).toPx()
                         }
                         .background(shadowColor, shape)
                 )
@@ -145,9 +155,8 @@ fun CandyShadowSurface(
             Box(
                 modifier = Modifier
                     .graphicsLayer {
-                        val px = pressShift.toPx()
-                        translationX = px
-                        translationY = px
+                        translationX = pressShiftX.toPx()
+                        translationY = pressShiftY.toPx()
                     }
                     .then(if (!testTag.isNullOrEmpty()) Modifier.testTag(testTag) else Modifier)
                     .clip(shape)
@@ -175,14 +184,14 @@ fun CandyShadowSurface(
         Box(
             modifier = modifier
                 .alpha(if (enabled) 1f else 0.5f)
-                .padding(end = shadowOffset, bottom = shadowOffset),
+                .padding(end = shadowOffsetX, bottom = shadowOffsetY),
             propagateMinConstraints = true
         ) {
-            if (effectiveBaseShadow > 0.dp) {
+            if (effectiveBaseX > 0.dp || effectiveBaseY > 0.dp) {
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .offset(x = effectiveBaseShadow, y = effectiveBaseShadow)
+                        .offset(x = effectiveBaseX, y = effectiveBaseY)
                         .background(shadowColor, shape)
                 )
             }
@@ -200,7 +209,8 @@ fun CandyShadowSurface(
 }
 
 /**
- * Square Candy Brutalism icon button (`44dp` visual inside a guaranteed >= `48dp` touch target).
+ * Circular Candy Brutalism icon button (`44dp` visual inside a guaranteed >= `48dp` clickable
+ * touch target), adhering to Stitch rounded-full button geometry and `cb-shadow-sm` (3dp).
  */
 @Composable
 fun CandyIconButton(
@@ -211,24 +221,56 @@ fun CandyIconButton(
     containerColor: Color = FlippTheme.colors.surfaceContainerLowest,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     shadowColor: Color = FlippTheme.colors.shadow,
+    shadowOffset: Dp = FlippShadow.Sm,
     visualSize: Dp = 44.dp,
+    shape: Shape = CircleShape,
     enabled: Boolean = true,
     testTag: String? = null
 ) {
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val reducedMotion = rememberPrefersReducedMotion()
+    val pressShift by animateDpAsState(
+        targetValue = if (enabled && isPressed) {
+            FlippMotion.PressTranslation.coerceAtMost(shadowOffset)
+        } else {
+            0.dp
+        },
+        animationSpec = FlippMotion.pressSnapDpSpec(reducedMotion),
+        label = "candyIconPress"
+    )
+
     Box(
         modifier = modifier
-            .sizeIn(minWidth = FlippSpacing.MinTouchTarget, minHeight = FlippSpacing.MinTouchTarget),
+            .sizeIn(minWidth = FlippSpacing.MinTouchTarget, minHeight = FlippSpacing.MinTouchTarget)
+            .then(if (!testTag.isNullOrEmpty()) Modifier.testTag(testTag) else Modifier)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = contentDescription,
+                onClick = {
+                    try {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    } catch (_: Exception) {
+                    }
+                    onClick()
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
         CandyShadowSurface(
+            modifier = Modifier.graphicsLayer {
+                translationX = pressShift.toPx()
+                translationY = pressShift.toPx()
+            },
             containerColor = containerColor,
             shadowColor = shadowColor,
-            shadowOffset = FlippShadow.Sm,
-            shape = RoundedCornerShape(FlippRadius.Default),
-            enabled = enabled,
-            onClick = onClick,
-            onClickLabel = contentDescription,
-            testTag = testTag
+            shadowOffset = (shadowOffset - pressShift).coerceAtLeast(0.dp),
+            shape = shape,
+            enabled = enabled
         ) {
             Box(
                 modifier = Modifier.size(visualSize),
@@ -246,8 +288,8 @@ fun CandyIconButton(
 }
 
 /**
- * Pill Candy Brutalism button (`Pro`, `View All`, or compact action pill).
- * Enforces >= 48dp touch height with crisp #0D0D0D hard-offset shadow (Option A).
+ * Pill Candy Brutalism button (`rounded-full` / `CircleShape`), enforcing a true >= 48dp clickable
+ * touch target while maintaining crisp visual pill proportions.
  */
 @Composable
 fun CandyPillButton(
@@ -259,30 +301,62 @@ fun CandyPillButton(
     containerColor: Color = MaterialTheme.colorScheme.primary,
     contentColor: Color = MaterialTheme.colorScheme.onPrimary,
     shadowColor: Color = FlippTheme.colors.shadow,
+    shadowOffset: Dp = FlippShadow.Sm,
     visualHeight: Dp = 44.dp,
     enabled: Boolean = true,
     testTag: String? = null
 ) {
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val reducedMotion = rememberPrefersReducedMotion()
+    val pressShift by animateDpAsState(
+        targetValue = if (enabled && isPressed) {
+            FlippMotion.PressTranslation.coerceAtMost(shadowOffset)
+        } else {
+            0.dp
+        },
+        animationSpec = FlippMotion.pressSnapDpSpec(reducedMotion),
+        label = "candyPillPress"
+    )
+
     Box(
-        modifier = modifier.sizeIn(minHeight = FlippSpacing.MinTouchTarget),
+        modifier = modifier
+            .sizeIn(minHeight = FlippSpacing.MinTouchTarget)
+            .then(if (!testTag.isNullOrEmpty()) Modifier.testTag(testTag) else Modifier)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = text,
+                onClick = {
+                    try {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    } catch (_: Exception) {
+                    }
+                    onClick()
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
         CandyShadowSurface(
+            modifier = Modifier.graphicsLayer {
+                translationX = pressShift.toPx()
+                translationY = pressShift.toPx()
+            },
             containerColor = containerColor,
             shadowColor = shadowColor,
-            shadowOffset = FlippShadow.Sm,
+            shadowOffset = (shadowOffset - pressShift).coerceAtLeast(0.dp),
             shape = CircleShape,
-            enabled = enabled,
-            onClick = onClick,
-            onClickLabel = text,
-            testTag = testTag
+            enabled = enabled
         ) {
             Row(
                 modifier = Modifier
-                    .height(visualHeight)
-                    .padding(horizontal = FlippSpacing.GutterMd),
+                    .sizeIn(minHeight = visualHeight)
+                    .padding(horizontal = FlippSpacing.GutterMd, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterXs)
+                horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterXs, Alignment.CenterHorizontally)
             ) {
                 if (leadingIcon != null) {
                     Icon(
@@ -295,7 +369,9 @@ fun CandyPillButton(
                 Text(
                     text = text,
                     style = if (visualHeight >= 40.dp) FlippTheme.typography.labelLg else FlippTheme.typography.labelMd,
-                    color = contentColor
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
                 if (trailingIcon != null) {
                     Icon(
@@ -311,8 +387,8 @@ fun CandyPillButton(
 }
 
 /**
- * Candy Brutalism loading indicator (Doc 04 Critical #1):
- * Crisp #0D0D0D ink ring with Candy Pink & Mint rotating arcs and reduced-motion static fallback.
+ * Candy Brutalism loading indicator: crisp #111111 ink ring with Candy Pink & Mint rotating arcs
+ * and reduced-motion static fallback.
  */
 @Composable
 fun CandyLoadingSpinner(
@@ -347,7 +423,7 @@ fun CandyLoadingSpinner(
         val topLeft = Offset(inset, inset)
 
         drawArc(
-            color = colors.line,
+            color = colors.outlineVariant,
             startAngle = 0f,
             sweepAngle = 360f,
             useCenter = false,
@@ -386,8 +462,7 @@ fun CandyLoadingSpinner(
 }
 
 /**
- * Signature 3-stroke pink comic spark accent (`16dp x 16dp`) used beside the Flipp wordmark
- * and section headers.
+ * Signature 3-stroke pink comic spark accent (`16dp x 16dp`) used beside the Flipp wordmark.
  */
 @Composable
 fun CandyComicSpark(
@@ -423,7 +498,7 @@ fun CandyComicSpark(
 }
 
 /**
- * Flipp wordmark with 4dp Candy Pink rounded underline + offset comic spark.
+ * Flipp wordmark with 4dp #FF4D94 pink underline + comic spark accent.
  */
 @Composable
 fun FlippWordmark(
@@ -469,8 +544,8 @@ fun FlippWordmark(
 }
 
 /**
- * Exact Candy Brutalism PDF Hero Illustration (`136dp x 136dp` reference viewport)
- * rendered natively in Compose Canvas with zero external assets.
+ * Exact Stitch Candy Brutalism PDF Hero Illustration (`156dp x 156dp` reference viewport)
+ * rendered natively in Compose Canvas with folded corner, motion marks, pink PDF badge, and cursor.
  */
 @Composable
 fun HeroPdfIllustration(
@@ -481,113 +556,141 @@ fun HeroPdfIllustration(
 
     Box(
         modifier = modifier
-            .size(136.dp)
+            .size(148.dp)
             .semantics { contentDescription = "PDF document illustration" },
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
-            val s = size.width / 136f
+            val s = size.width / 156f
 
-            // 1. Pink starburst behind document
+            // 1. Pink starburst behind top-left
             val starburst = Path().apply {
-                moveTo(22f * s, 44f * s)
-                lineTo(10f * s, 26f * s)
-                lineTo(30f * s, 32f * s)
-                lineTo(28f * s, 12f * s)
-                lineTo(44f * s, 26f * s)
-                lineTo(56f * s, 14f * s)
-                lineTo(54f * s, 34f * s)
+                moveTo(20f * s, 52f * s)
+                lineTo(4f * s, 34f * s)
+                lineTo(26f * s, 39f * s)
+                lineTo(20f * s, 14f * s)
+                lineTo(40f * s, 31f * s)
+                lineTo(54f * s, 12f * s)
+                lineTo(54f * s, 38f * s)
                 close()
             }
             drawPath(path = starburst, color = colors.candyPink)
 
-            // 2. Yellow 4-point sparkle with 2dp ink outline
+            // 2. Yellow 4-point sparkle top-right with ink outline
             val sparkle = Path().apply {
-                moveTo(116f * s, 14f * s)
-                lineTo(119f * s, 23f * s)
-                lineTo(128f * s, 26f * s)
-                lineTo(119f * s, 29f * s)
-                lineTo(116f * s, 38f * s)
-                lineTo(113f * s, 29f * s)
-                lineTo(104f * s, 26f * s)
-                lineTo(113f * s, 23f * s)
+                moveTo(134f * s, 14f * s)
+                lineTo(137.5f * s, 24.5f * s)
+                lineTo(148f * s, 28f * s)
+                lineTo(137.5f * s, 31.5f * s)
+                lineTo(134f * s, 42f * s)
+                lineTo(130.5f * s, 31.5f * s)
+                lineTo(120f * s, 28f * s)
+                lineTo(130.5f * s, 24.5f * s)
                 close()
             }
             drawPath(path = sparkle, color = colors.candyYellow)
             drawPath(
                 path = sparkle,
                 color = strokeInk,
-                style = Stroke(width = 2f * s, join = StrokeJoin.Round)
+                style = Stroke(width = 2.4f * s, join = StrokeJoin.Round)
             )
 
-            // 3. Lavender backing sheet rotated -7 deg around (28, 34)
-            rotate(degrees = -7f, pivot = Offset(28f * s, 34f * s)) {
+            // 3. Black motion marks (right and bottom-left)
+            drawLine(strokeInk, Offset(138f * s, 66f * s), Offset(150f * s, 61f * s), 2.8f * s, StrokeCap.Round)
+            drawLine(strokeInk, Offset(140f * s, 76f * s), Offset(152f * s, 75f * s), 2.8f * s, StrokeCap.Round)
+            drawLine(strokeInk, Offset(14f * s, 118f * s), Offset(24f * s, 113f * s), 2.8f * s, StrokeCap.Round)
+            drawLine(strokeInk, Offset(18f * s, 128f * s), Offset(28f * s, 122f * s), 2.8f * s, StrokeCap.Round)
+
+            // 4. Lavender backing sheet rotated -8 deg around (28, 34)
+            rotate(degrees = -8f, pivot = Offset(28f * s, 34f * s)) {
                 drawRoundRect(
                     color = colors.candyLavender,
                     topLeft = Offset(28f * s, 34f * s),
-                    size = Size(66f * s, 84f * s),
-                    cornerRadius = CornerRadius(10f * s, 10f * s)
+                    size = Size(80f * s, 100f * s),
+                    cornerRadius = CornerRadius(12f * s, 12f * s)
                 )
                 drawRoundRect(
                     color = strokeInk,
                     topLeft = Offset(28f * s, 34f * s),
-                    size = Size(66f * s, 84f * s),
-                    cornerRadius = CornerRadius(10f * s, 10f * s),
-                    style = Stroke(width = 2.5f * s)
+                    size = Size(80f * s, 100f * s),
+                    cornerRadius = CornerRadius(12f * s, 12f * s),
+                    style = Stroke(width = 3f * s)
                 )
             }
 
-            // 4. Main crisp white PDF sheet rotated -7 deg around (36, 26)
-            rotate(degrees = -7f, pivot = Offset(36f * s, 26f * s)) {
-                drawRoundRect(
-                    color = Color.White,
-                    topLeft = Offset(36f * s, 26f * s),
-                    size = Size(68f * s, 86f * s),
-                    cornerRadius = CornerRadius(10f * s, 10f * s)
-                )
-                drawRoundRect(
+            // 5. Main white PDF sheet with folded top-right corner rotated -8 deg
+            rotate(degrees = -8f, pivot = Offset(40f * s, 24f * s)) {
+                val sheetPath = Path().apply {
+                    moveTo(50f * s, 24f * s)
+                    lineTo(100f * s, 24f * s)
+                    lineTo(120f * s, 44f * s)
+                    lineTo(120f * s, 114f * s)
+                    cubicTo(120f * s, 120.6f * s, 114.6f * s, 126f * s, 108f * s, 126f * s)
+                    lineTo(50f * s, 126f * s)
+                    cubicTo(43.4f * s, 126f * s, 38f * s, 120.6f * s, 38f * s, 114f * s)
+                    lineTo(38f * s, 36f * s)
+                    cubicTo(38f * s, 29.4f * s, 43.4f * s, 24f * s, 50f * s, 24f * s)
+                    close()
+                }
+                drawPath(path = sheetPath, color = Color.White)
+                drawPath(
+                    path = sheetPath,
                     color = strokeInk,
-                    topLeft = Offset(36f * s, 26f * s),
-                    size = Size(68f * s, 86f * s),
-                    cornerRadius = CornerRadius(10f * s, 10f * s),
-                    style = Stroke(width = 2.5f * s)
+                    style = Stroke(width = 3f * s, join = StrokeJoin.Round)
                 )
-                // Pink PDF pill inside sheet
-                drawRoundRect(
-                    color = colors.candyPink,
-                    topLeft = Offset(47f * s, 45f * s),
-                    size = Size(46f * s, 22f * s),
-                    cornerRadius = CornerRadius(6f * s, 6f * s)
+
+                // Folded top-right corner flap (#EFE9D8)
+                val flapPath = Path().apply {
+                    moveTo(100f * s, 24f * s)
+                    lineTo(100f * s, 38f * s)
+                    cubicTo(100f * s, 41.3f * s, 102.7f * s, 44f * s, 106f * s, 44f * s)
+                    lineTo(120f * s, 44f * s)
+                    close()
+                }
+                drawPath(path = flapPath, color = colors.surfaceContainer)
+                drawPath(
+                    path = flapPath,
+                    color = strokeInk,
+                    style = Stroke(width = 3f * s, join = StrokeJoin.Round)
                 )
-                // Document lines (--line #DCDCD4)
+
+                // Pink PDF pill (#FF4D94) inside sheet
                 drawRoundRect(
-                    color = colors.line,
-                    topLeft = Offset(50f * s, 77f * s),
-                    size = Size(38f * s, 5f * s),
-                    cornerRadius = CornerRadius(2.5f * s, 2.5f * s)
+                    color = colors.shadowPink,
+                    topLeft = Offset(52f * s, 54f * s),
+                    size = Size(54f * s, 24f * s),
+                    cornerRadius = CornerRadius(7f * s, 7f * s)
+                )
+                // Document lines (#C9C2B0)
+                drawRoundRect(
+                    color = colors.outlineVariant,
+                    topLeft = Offset(55f * s, 90f * s),
+                    size = Size(44f * s, 6f * s),
+                    cornerRadius = CornerRadius(3f * s, 3f * s)
                 )
                 drawRoundRect(
-                    color = colors.line,
-                    topLeft = Offset(50f * s, 87f * s),
-                    size = Size(26f * s, 5f * s),
-                    cornerRadius = CornerRadius(2.5f * s, 2.5f * s)
+                    color = colors.outlineVariant,
+                    topLeft = Offset(55f * s, 102f * s),
+                    size = Size(30f * s, 6f * s),
+                    cornerRadius = CornerRadius(3f * s, 3f * s)
                 )
             }
 
-            // 5. Sky-blue pointer cursor with 2.5dp ink outline
+            // 6. Large Sky Blue Cursor overlapping bottom-right
             val cursor = Path().apply {
-                moveTo(88f * s, 82f * s)
-                lineTo(116f * s, 96f * s)
-                lineTo(103f * s, 102f * s)
-                lineTo(97f * s, 115f * s)
+                moveTo(102f * s, 96f * s)
+                lineTo(144f * s, 114f * s)
+                lineTo(126f * s, 122f * s)
+                lineTo(118f * s, 142f * s)
                 close()
             }
             drawPath(path = cursor, color = colors.candyBlue)
             drawPath(
                 path = cursor,
                 color = strokeInk,
-                style = Stroke(width = 2.5f * s, join = StrokeJoin.Round)
+                style = Stroke(width = 3f * s, join = StrokeJoin.Round)
             )
+            drawLine(strokeInk, Offset(124f * s, 122f * s), Offset(136f * s, 134f * s), 4f * s, StrokeCap.Round)
         }
 
         // Crisp "PDF" badge typography aligned over the rotated pink pill
@@ -595,18 +698,18 @@ fun HeroPdfIllustration(
             text = "PDF",
             fontFamily = BricolageGrotesqueFontFamily,
             fontWeight = FontWeight.ExtraBold,
-            fontSize = 12.sp,
+            fontSize = 13.sp,
             color = Color.White,
             modifier = Modifier
                 .offset(x = 3.dp, y = (-12).dp)
-                .graphicsLayer { rotationZ = -7f }
+                .graphicsLayer { rotationZ = -8f }
         )
     }
 }
 
 /**
- * Filter / category chip (`chip-action`) with >= 48dp accessible touch height
- * and canonical #0D0D0D hard-offset shadows (Option A).
+ * Filter / category chip (`rounded-full`) with >= 48dp accessible touch height
+ * and Stitch Candy Brutalism `cb-shadow-sm` when selected.
  */
 @Composable
 fun CandyFilterChip(
@@ -637,22 +740,22 @@ fun CandyFilterChip(
             containerColor = bgColor,
             borderColor = borderColor,
             shadowColor = colors.shadow,
-            shadowOffset = if (selected) FlippShadow.Sm else FlippShadow.PressedResidual,
+            shadowOffset = if (selected) FlippShadow.Sm else FlippShadow.None,
             shape = CircleShape
         ) {
             Text(
                 text = label,
                 style = FlippTheme.typography.labelMd,
                 color = textColor,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
             )
         }
     }
 }
 
 /**
- * Candy Brutalism search input (`input-field-icon`) with 3dp hard focus shadow (Doc 02/03),
- * clear button, and >= 48dp height.
+ * Stitch Candy Brutalism search input (`rounded-full`, `52dp` height, `cb-shadow-sm`,
+ * `2dp` `#111111` border) with clear button and >= 48dp touch height.
  */
 @Composable
 fun CandySearchBar(
@@ -670,14 +773,14 @@ fun CandySearchBar(
         containerColor = colors.surfaceContainerLowest,
         borderColor = MaterialTheme.colorScheme.outline,
         shadowColor = colors.shadow,
-        shadowOffset = if (isFocused) FlippShadow.DropZone else FlippShadow.Sm,
-        shape = RoundedCornerShape(FlippRadius.Default)
+        shadowOffset = if (isFocused) FlippShadow.Md else FlippShadow.Sm,
+        shape = CircleShape
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .sizeIn(minHeight = 52.dp)
-                .padding(horizontal = FlippSpacing.GutterMd),
+                .padding(horizontal = FlippSpacing.GutterLg),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
         ) {
@@ -692,7 +795,7 @@ fun CandySearchBar(
                     Text(
                         text = placeholder,
                         style = FlippTheme.typography.bodyLg,
-                        color = colors.mutedText
+                        color = colors.onSurfaceVariant
                     )
                 }
                 BasicTextField(

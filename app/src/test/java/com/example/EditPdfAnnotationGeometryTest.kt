@@ -116,6 +116,58 @@ class EditPdfAnnotationGeometryTest {
         assertEquals(PdfPoint(306f, 396f), page.toPdfPoint(PagePoint(0.5f, 0.5f)))
     }
 
+    @Test
+    fun textMatrixForMatchesUprightOrientationAcrossAllPageRotations() {
+        val page = PdfPageGeometry(left = 0f, bottom = 0f, width = 600f, height = 800f, rotation = 0)
+        val pt = PagePoint(0.25f, 0.25f)
+
+        val m0 = page.textMatrixFor(pt)
+        assertEquals(1f, m0.a, EPSILON)
+        assertEquals(0f, m0.b, EPSILON)
+        assertEquals(0f, m0.c, EPSILON)
+        assertEquals(1f, m0.d, EPSILON)
+
+        val m90 = page.copy(rotation = 90).textMatrixFor(pt)
+        assertEquals(0f, m90.a, EPSILON)
+        assertEquals(1f, m90.b, EPSILON)
+        assertEquals(-1f, m90.c, EPSILON)
+        assertEquals(0f, m90.d, EPSILON)
+
+        val m180 = page.copy(rotation = 180).textMatrixFor(pt)
+        assertEquals(-1f, m180.a, EPSILON)
+        assertEquals(0f, m180.b, EPSILON)
+        assertEquals(0f, m180.c, EPSILON)
+        assertEquals(-1f, m180.d, EPSILON)
+
+        val m270 = page.copy(rotation = 270).textMatrixFor(pt)
+        assertEquals(0f, m270.a, EPSILON)
+        assertEquals(-1f, m270.b, EPSILON)
+        assertEquals(1f, m270.c, EPSILON)
+        assertEquals(0f, m270.d, EPSILON)
+    }
+
+    @Test
+    fun viewModelUndoAndRedoRestoreStrokesShapesAndTextCleanly() {
+        val vm = EditPdfAnnotationViewModel()
+        assertEquals(0, vm.totalEditCount)
+
+        val stroke = PdfStroke(listOf(PagePoint(0.1f, 0.1f), PagePoint(0.5f, 0.5f)), Color.BLACK, 0.01f)
+        val shape = PdfShapeAnnotation(PdfShapeKind.RECTANGLE, PagePoint(0.2f, 0.2f), PagePoint(0.6f, 0.6f), Color.RED, 0.01f)
+        vm.updatePage(1) { it.copy(strokes = it.strokes + stroke) }
+        vm.updatePage(1) { it.copy(shapes = it.shapes + shape) }
+
+        assertEquals(2, vm.totalEditCount)
+        assertTrue(vm.canUndo)
+        assertTrue(vm.undo())
+        assertEquals(1, vm.totalEditCount)
+        assertTrue(vm.canRedo)
+        assertTrue(vm.redo())
+        assertEquals(2, vm.totalEditCount)
+        assertTrue(vm.undo())
+        assertTrue(vm.undo())
+        assertEquals(0, vm.totalEditCount)
+    }
+
     private companion object {
         const val EPSILON = 0.0001f
     }

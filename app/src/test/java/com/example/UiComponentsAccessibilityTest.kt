@@ -220,9 +220,11 @@ class UiComponentsAccessibilityTest {
             SplitPdfScreen(onBack = {})
         }
 
-        composeTestRule.onAllNodesWithText("Split PDF")
-            .assertCountEquals(2) // Navbar title + Header card title
-        composeTestRule.onNodeWithText("Extract specific page range into a separate file.")
+        composeTestRule.onNodeWithText("Split PDF")
+            .assertExists()
+        composeTestRule.onNodeWithText("Split a PDF")
+            .assertExists()
+        composeTestRule.onNodeWithText("Choose PDF")
             .assertExists()
     }
 

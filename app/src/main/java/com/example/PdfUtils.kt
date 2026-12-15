@@ -872,34 +872,65 @@ object PdfUtils {
         opacity: Float = 0.5f,
         rotation: Float = 45f,
         fontSize: Float = 48f,
-        outputStream: OutputStream
+        outputStream: OutputStream,
+        tiled: Boolean = false
     ) {
         val stream = context.contentResolver.openInputStream(pdfUri)
             ?: throw Exception("Failed to open input stream")
         stream.use { s ->
             val reader = PdfReader(s)
             val stamper = PdfStamper(reader, outputStream.buffered())
-            val baseFont = BaseFont.createFont(BaseFont.HELVETICA_BOLD, BaseFont.WINANSI, BaseFont.EMBEDDED)
-            val gState = com.itextpdf.text.pdf.PdfGState()
-            gState.setFillOpacity(opacity.coerceIn(0.05f, 1f))
+            try {
+                val baseFont = BaseFont.createFont(BaseFont.HELVETICA_BOLD, BaseFont.WINANSI, BaseFont.EMBEDDED)
+                val gState = com.itextpdf.text.pdf.PdfGState()
+                gState.setFillOpacity(opacity.coerceIn(0.05f, 1f))
 
-            for (i in 1..reader.numberOfPages) {
-                val overContent = stamper.getOverContent(i)
-                val pageSize = reader.getPageSize(i)
-                val centerX = pageSize.width / 2f
-                val centerY = pageSize.height / 2f
+                for (i in 1..reader.numberOfPages) {
+                    val overContent = stamper.getOverContent(i)
+                    val pageSize = reader.getPageSizeWithRotation(i)
+                    val width = pageSize.width
+                    val height = pageSize.height
 
-                overContent.saveState()
-                overContent.setGState(gState)
-                overContent.beginText()
-                overContent.setFontAndSize(baseFont, fontSize)
-                overContent.showTextAligned(Element.ALIGN_CENTER, watermarkText, centerX, centerY, rotation)
-                overContent.endText()
-                overContent.restoreState()
+                    overContent.saveState()
+                    overContent.setGState(gState)
+                    overContent.beginText()
+                    if (tiled) {
+                        val tileFontSize = (fontSize * 0.65f).coerceIn(14f, 44f)
+                        overContent.setFontAndSize(baseFont, tileFontSize)
+                        val cols = 3
+                        val rows = 4
+                        val stepX = width / cols
+                        val stepY = height / rows
+                        for (row in 0 until rows) {
+                            for (col in 0 until cols) {
+                                val x = (col + 0.5f) * stepX
+                                val y = (row + 0.5f) * stepY
+                                overContent.showTextAligned(
+                                    Element.ALIGN_CENTER,
+                                    watermarkText,
+                                    x,
+                                    y,
+                                    rotation
+                                )
+                            }
+                        }
+                    } else {
+                        overContent.setFontAndSize(baseFont, fontSize)
+                        overContent.showTextAligned(
+                            Element.ALIGN_CENTER,
+                            watermarkText,
+                            width / 2f,
+                            height / 2f,
+                            rotation
+                        )
+                    }
+                    overContent.endText()
+                    overContent.restoreState()
+                }
+            } finally {
+                stamper.close()
+                reader.close()
             }
-
-            stamper.close()
-            reader.close()
         }
     }
 
@@ -969,9 +1000,7 @@ object PdfUtils {
         annotationsByPage: Map<Int, PageAnnotationSet>,
         outputStream: OutputStream
     ) {
-        val nonEmptyPages = annotationsByPage.filterValues { annotations ->
-            annotations.strokes.any { it.points.isNotEmpty() } || !annotations.text?.text.isNullOrBlank()
-        }
+        val nonEmptyPages = annotationsByPage.filterValues { annotations -> !annotations.isEmpty }
         if (nonEmptyPages.isEmpty()) {
             val input = context.contentResolver.openInputStream(pdfUri)
                 ?: throw Exception("Failed to open input stream")
@@ -988,6 +1017,8 @@ object PdfUtils {
                     "Annotation page is out of range"
                 }
                 val stamper = PdfStamper(reader, outputStream)
+                // Coordinates are mapped explicitly into raw PDF user space via PdfPageGeometry.
+                stamper.isRotateContents = false
                 try {
                     val boldFont = BaseFont.createFont(
                         BaseFont.HELVETICA_BOLD,
@@ -1011,6 +1042,9 @@ object PdfUtils {
 
                         annotations.strokes.forEach { stroke ->
                             drawPdfStroke(content, geometry, stroke)
+                        }
+                        annotations.shapes.forEach { shape ->
+                            drawPdfShape(content, geometry, shape)
                         }
                         annotations.text?.takeIf { it.text.isNotBlank() }?.let { text ->
                             drawPdfText(content, geometry, boldFont, text)
@@ -1059,6 +1093,65 @@ object PdfUtils {
         content.restoreState()
     }
 
+    private fun drawPdfShape(content: PdfContentByte, geometry: PdfPageGeometry, shape: PdfShapeAnnotation) {
+        val color = shape.colorArgb
+        val baseColor = colorFromArgb(color)
+        val width = (shape.strokeWidth * geometry.displayWidth).coerceAtLeast(0.5f)
+        val opacity = (Color.alpha(color) / 255f).coerceIn(0f, 1f)
+        content.saveState()
+        content.setGState(PdfGState().apply { setStrokeOpacity(opacity) })
+        content.setColorStroke(baseColor)
+        content.setLineWidth(width)
+        content.setLineCap(PdfContentByte.LINE_CAP_ROUND)
+        content.setLineJoin(PdfContentByte.LINE_JOIN_ROUND)
+
+        when (shape.kind) {
+            PdfShapeKind.LINE -> {
+                val p1 = geometry.toPdfPoint(shape.start)
+                val p2 = geometry.toPdfPoint(shape.end)
+                content.moveTo(p1.x, p1.y)
+                content.lineTo(p2.x, p2.y)
+                content.stroke()
+            }
+            PdfShapeKind.RECTANGLE -> {
+                val minX = minOf(shape.start.x, shape.end.x)
+                val maxX = maxOf(shape.start.x, shape.end.x)
+                val minY = minOf(shape.start.y, shape.end.y)
+                val maxY = maxOf(shape.start.y, shape.end.y)
+                val c1 = geometry.toPdfPoint(PagePoint(minX, minY))
+                val c2 = geometry.toPdfPoint(PagePoint(maxX, minY))
+                val c3 = geometry.toPdfPoint(PagePoint(maxX, maxY))
+                val c4 = geometry.toPdfPoint(PagePoint(minX, maxY))
+                content.moveTo(c1.x, c1.y)
+                content.lineTo(c2.x, c2.y)
+                content.lineTo(c3.x, c3.y)
+                content.lineTo(c4.x, c4.y)
+                content.closePathStroke()
+            }
+            PdfShapeKind.OVAL -> {
+                val cx = (shape.start.x + shape.end.x) / 2f
+                val cy = (shape.start.y + shape.end.y) / 2f
+                val rx = kotlin.math.abs(shape.end.x - shape.start.x) / 2f
+                val ry = kotlin.math.abs(shape.end.y - shape.start.y) / 2f
+                if (rx > 0.001f && ry > 0.001f) {
+                    val segments = 36
+                    for (i in 0..segments) {
+                        val theta = (2.0 * Math.PI * i / segments)
+                        val pt = geometry.toPdfPoint(
+                            PagePoint(
+                                x = (cx + rx * kotlin.math.cos(theta).toFloat()).coerceIn(0f, 1f),
+                                y = (cy + ry * kotlin.math.sin(theta).toFloat()).coerceIn(0f, 1f)
+                            )
+                        )
+                        if (i == 0) content.moveTo(pt.x, pt.y) else content.lineTo(pt.x, pt.y)
+                    }
+                    content.closePathStroke()
+                }
+            }
+        }
+        content.restoreState()
+    }
+
     private fun drawPdfText(
         content: PdfContentByte,
         geometry: PdfPageGeometry,
@@ -1070,14 +1163,14 @@ object PdfUtils {
             x = annotation.position.x,
             y = annotation.position.y + fontSize / geometry.displayHeight
         )
-        val point = geometry.toPdfPoint(baseline)
+        val matrix = geometry.textMatrixFor(baseline)
         val color = annotation.colorArgb
         content.saveState()
         content.setGState(PdfGState().apply { setFillOpacity((Color.alpha(color) / 255f).coerceIn(0f, 1f)) })
         content.beginText()
         content.setFontAndSize(font, fontSize)
         content.setColorFill(colorFromArgb(color))
-        content.setTextMatrix(point.x, point.y)
+        content.setTextMatrix(matrix.a, matrix.b, matrix.c, matrix.d, matrix.x, matrix.y)
         content.showText(annotation.text)
         content.endText()
         content.restoreState()

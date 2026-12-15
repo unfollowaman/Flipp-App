@@ -51,5 +51,28 @@ class ScratchArtifactStateTest {
         state.value = artifact
 
         assertFalse(artifact.file.exists())
+        assertFalse(state.isAvailable)
+    }
+
+    @Test
+    fun artifactRemainsReadableAcrossRepeatedExportsUntilResetOrDisposed() {
+        val cacheDir = File(System.getProperty("java.io.tmpdir"), "flipp-repeat-${UUID.randomUUID()}")
+            .apply { mkdirs() }
+        val state = ScratchArtifactState(null)
+        val artifact = ScratchFileManager.createArtifact(cacheDir, "repeat_", ".pdf") { _, file ->
+            file.writeText("export-payload")
+        }
+
+        state.value = artifact
+        org.junit.Assert.assertTrue(state.isAvailable)
+
+        val firstRead = state.value?.openInputStream()?.use { it.readBytes().decodeToString() }
+        val secondRead = state.value?.openInputStream()?.use { it.readBytes().decodeToString() }
+        org.junit.Assert.assertEquals("export-payload", firstRead)
+        org.junit.Assert.assertEquals("export-payload", secondRead)
+
+        state.value = null
+        assertFalse(state.isAvailable)
+        assertFalse(artifact.file.exists())
     }
 }

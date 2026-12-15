@@ -1,0 +1,448 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Flipp — Home</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'ink': '#111111',
+        'shadow-pink': '#FF4D94',
+        'candy-yellow': '#FFE01B',
+        'on-candy-yellow': '#111111',
+        'candy-pink': '#FF7DB1',
+        'on-candy-pink': '#111111',
+        'candy-blue': '#85C7F2',
+        'on-candy-blue': '#111111',
+        'candy-mint': '#6BE689',
+        'on-candy-mint': '#111111',
+        'candy-lavender': '#D9BFFF',
+        'on-candy-lavender': '#111111',
+        'candy-cyan': '#9BEBF5',
+        'on-candy-cyan': '#111111',
+        'candy-coral': '#FF6B6B',
+        'on-candy-coral': '#111111',
+        'success': '#128047',
+        'on-success': '#FFFFFF',
+        'warning': '#B45309',
+        'on-warning': '#FFFFFF',
+        'light-primary': '#FFE01B',
+        'light-on-primary': '#111111',
+        'light-primary-container': '#FFF1B6',
+        'light-on-primary-container': '#111111',
+        'light-secondary': '#FF7DB1',
+        'light-on-secondary': '#111111',
+        'light-secondary-container': '#FFD9E8',
+        'light-on-secondary-container': '#111111',
+        'light-tertiary': '#85C7F2',
+        'light-on-tertiary': '#111111',
+        'light-error': '#D92D20',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FAF8F2',
+        'light-on-background': '#111111',
+        'light-surface': '#FAF8F2',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F5F1E6',
+        'light-surface-container': '#EFE9D8',
+        'light-surface-container-high': '#E6DFCB',
+        'light-on-surface': '#111111',
+        'light-on-surface-variant': '#4A463B',
+        'light-outline': '#111111',
+        'light-outline-variant': '#C9C2B0',
+        'light-shadow': '#111111',
+        'dark-primary': '#FFE01B',
+        'dark-on-primary': '#111111',
+        'dark-primary-container': '#383000',
+        'dark-on-primary-container': '#FFE01B',
+        'dark-secondary': '#FF7DB1',
+        'dark-on-secondary': '#111111',
+        'dark-secondary-container': '#4D172E',
+        'dark-on-secondary-container': '#FFD9E8',
+        'dark-tertiary': '#85C7F2',
+        'dark-on-tertiary': '#111111',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#161511',
+        'dark-on-background': '#FAF8F2',
+        'dark-surface': '#161511',
+        'dark-surface-container-lowest': '#1F1D18',
+        'dark-surface-container-low': '#26241D',
+        'dark-surface-container': '#2E2B23',
+        'dark-surface-container-high': '#38352B',
+        'dark-on-surface': '#FAF8F2',
+        'dark-on-surface-variant': '#CEC6B4',
+        'dark-outline': '#FAF8F2',
+        'dark-outline-variant': '#4C4739',
+        'dark-shadow': '#000000',
+      },
+      borderRadius: {
+        'sm': '16px',
+        'DEFAULT': '20px',
+        'md': '24px',
+        'lg': '24px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '28px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Rubik"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"Red Hat Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '40px', letterSpacing: '-0.75px', fontWeight: '800' }],
+        'display-lg-mobile': ['30px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '800' }],
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.35px', fontWeight: '800' }],
+        'headline-md': ['20px', { lineHeight: '26px', letterSpacing: '-0.25px', fontWeight: '800' }],
+        'title-lg': ['17px', { lineHeight: '22px', letterSpacing: '-0.1px', fontWeight: '700' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '700' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '700' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '700' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'press-snap': '100ms',
+        'sheet-enter': '240ms',
+        'sheet-exit': '160ms',
+      },
+      transitionDelay: {
+        'press-snap': '0ms',
+        'sheet-enter': '0ms',
+        'sheet-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'press-snap': 'cubic-bezier(0.2, 0, 0, 1)',
+        'sheet-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'sheet-exit': 'cubic-bezier(0.4, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700;800&amp;family=Rubik:wght@400;500;600;700&amp;family=Red+Hat+Mono:wght@500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    .cb-shadow-sm { box-shadow: 2px 3px 0 #111111; }
+    .cb-shadow-md { box-shadow: 2px 4px 0 #111111; }
+    .cb-shadow-pink { box-shadow: 2px 3px 0 #FF4D94; }
+    .cb-shadow-pink-lg { box-shadow: 2px 4px 0 #FF4D94; }
+    .cb-shadow-nav { box-shadow: 0 5px 0 #FF4D94; }
+    .cb-press:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #111111; }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-light-surface flex flex-col justify-between pb-24" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Top Native Android Status Bar + App Header -->
+    <div class="sticky top-0 z-30 bg-light-surface">
+      <!-- Status Bar -->
+      <div class="px-gutter-lg pt-gutter-sm pb-gutter-xs flex items-center justify-between text-ink" aria-hidden="true">
+        <span class="font-label text-label-md tabular-nums">10:24</span>
+        <div class="flex items-center gap-gutter-xs">
+          <span class="material-symbols-outlined text-title-md">wifi</span>
+          <span class="material-symbols-outlined text-title-md">signal_cellular_alt</span>
+          <span class="material-symbols-outlined text-title-md">battery_full</span>
+          <span class="font-label text-label-md tabular-nums">92%</span>
+        </div>
+      </div>
+
+      <!-- App Shell Header -->
+      <header class="px-gutter-lg pt-gutter-xs pb-gutter-md flex items-center justify-between gap-gutter-sm">
+        <div class="flex items-center gap-gutter-md">
+          <button data-component-id="button-icon-yellow" data-component-type="button" data-component-variant="icon" type="button" aria-label="Open menu" class="inline-flex items-center justify-center w-12 h-12 bg-light-primary text-light-on-primary border-2 border-ink rounded-full cb-shadow-sm cb-press transition-transform duration-press-snap">
+            <span class="material-symbols-outlined text-headline-lg" aria-hidden="true">menu</span>
+          </button>
+
+          <div class="flex items-center gap-gutter-xs">
+            <div class="relative inline-flex flex-col">
+              <span data-design-text-token="display-lg-mobile" class="font-display text-display-lg-mobile text-ink leading-none tracking-tight">Flipp</span>
+              <svg width="72" height="8" viewBox="0 0 72 8" fill="none" aria-hidden="true" class="mt-0.5">
+                <path d="M2 5.5C22 2.5 48 2 70 3.5" stroke="#FF4D94" stroke-width="3" stroke-linecap="round"></path>
+              </svg>
+            </div>
+            <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true" class="-mt-3">
+              <path d="M2 6L8 2M3 10.5L12 9.5M4 15L10 16" stroke="#FF4D94" stroke-width="2.4" stroke-linecap="round"></path>
+            </svg>
+          </div>
+        </div>
+
+        <a href="../tools/FlippTools.html" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" aria-label="Search PDF tools" class="inline-flex items-center justify-center w-12 h-12 bg-light-surface-container-lowest text-light-on-surface border-2 border-ink rounded-full cb-shadow-sm cb-press transition-transform duration-press-snap">
+          <span class="material-symbols-outlined text-headline-lg" aria-hidden="true">search</span>
+        </a>
+      </header>
+    </div>
+
+    <!-- Main Content -->
+    <main class="px-gutter-lg flex flex-col gap-gutter-lg">
+
+      <!-- Hero Section -->
+      <section class="grid grid-cols-12 items-center gap-gutter-xs pt-gutter-xs">
+        <div class="col-span-7 flex flex-col gap-gutter-sm">
+          <h1 data-design-text-token="display-lg-mobile" class="font-display text-display-lg-mobile text-ink leading-tight">
+            All Your<br>
+            PDF Tools<br>
+            in <span class="inline-block bg-candy-yellow border-2 border-ink rounded-full px-gutter-sm py-0.5 cb-shadow-sm">One App.</span>
+          </h1>
+          <p data-design-text-token="body-md" class="font-body text-body-md text-ink text-pretty leading-snug">
+            Edit, convert, compress and manage PDFs — fast, private and offline.
+          </p>
+        </div>
+
+        <!-- Candy Brutalism PDF Hero Illustration -->
+        <div class="col-span-5 flex items-center justify-center">
+          <svg width="156" height="156" viewBox="0 0 156 156" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="PDF document illustration">
+            <!-- Pink starburst behind top-left -->
+            <path d="M20 52L4 34L26 39L20 14L40 31L54 12L54 38L20 52Z" fill="#FF7DB1"></path>
+            <!-- Yellow 4-point sparkle top-right -->
+            <path d="M134 14L137.5 24.5L148 28L137.5 31.5L134 42L130.5 31.5L120 28L130.5 24.5L134 14Z" fill="#FFE01B" stroke="#111111" stroke-width="2.4" stroke-linejoin="round"></path>
+            <!-- Black motion marks -->
+            <path d="M138 66L150 61M140 76L152 75" stroke="#111111" stroke-width="2.8" stroke-linecap="round"></path>
+            <path d="M14 118L24 113M18 128L28 122" stroke="#111111" stroke-width="2.8" stroke-linecap="round"></path>
+            <!-- Lavender backing sheet -->
+            <rect x="28" y="34" width="80" height="100" rx="12" transform="rotate(-8 28 34)" fill="#D9BFFF" stroke="#111111" stroke-width="3"></rect>
+            <!-- Main white PDF sheet with folded corner -->
+            <g transform="rotate(-8 40 24)">
+              <path d="M50 24H100L120 44V114C120 120.627 114.627 126 108 126H50C43.3726 126 38 120.627 38 114V36C38 29.3726 43.3726 24 50 24Z" fill="#FFFFFF" stroke="#111111" stroke-width="3" stroke-linejoin="round"></path>
+              <path d="M100 24V38C100 41.3137 102.686 44 106 44H120L100 24Z" fill="#EFE9D8" stroke="#111111" stroke-width="3" stroke-linejoin="round"></path>
+              <!-- Pink PDF badge -->
+              <rect x="52" y="54" width="54" height="24" rx="7" fill="#FF4D94"></rect>
+              <text x="79" y="71" text-anchor="middle" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-weight="800" font-size="14">PDF</text>
+              <!-- Two grey document lines -->
+              <rect x="55" y="90" width="44" height="6" rx="3" fill="#C9C2B0"></rect>
+              <rect x="55" y="102" width="30" height="6" rx="3" fill="#C9C2B0"></rect>
+            </g>
+            <!-- Large Sky Blue Cursor overlapping bottom-right -->
+            <path d="M102 96L144 114L126 122L118 142L102 96Z" fill="#85C7F2" stroke="#111111" stroke-width="3" stroke-linejoin="round"></path>
+            <path d="M124 122L136 134" stroke="#111111" stroke-width="4" stroke-linecap="round"></path>
+          </svg>
+        </div>
+      </section>
+
+      <!-- Quick-Access 2x2 Featured Tool Cards -->
+      <section aria-label="Quick access tools" class="grid grid-cols-2 gap-gutter-md">
+        <a href="../tool-compress/FlippToolCompress.html" data-component-id="card-quick-yellow" data-component-type="card" data-component-variant="interactive" class="bg-candy-yellow text-on-candy-yellow border-2 border-ink rounded-xl p-gutter-md cb-shadow-md cb-press transition-transform duration-press-snap flex items-center justify-between gap-gutter-xs min-h-[80px]">
+          <div class="flex items-center gap-gutter-sm min-w-0">
+            <div class="w-11 h-11 shrink-0 bg-light-surface-container-lowest border-2 border-ink rounded-full flex items-center justify-center">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M15 3H21V9M9 21H3V15M21 3L14 10M3 21L10 14" stroke="#111111" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+            </div>
+            <span data-design-text-token="title-md" class="font-title text-title-md font-extrabold leading-tight min-w-0">Compress PDF</span>
+          </div>
+          <span class="material-symbols-outlined text-headline-md shrink-0" aria-hidden="true">chevron_right</span>
+        </a>
+
+        <a href="../file-selection/FlippFileSelection.html" data-component-id="card-quick-pink" data-component-type="card" data-component-variant="interactive" class="bg-candy-pink text-on-candy-pink border-2 border-ink rounded-xl p-gutter-md cb-shadow-md cb-press transition-transform duration-press-snap flex items-center justify-between gap-gutter-xs min-h-[80px]">
+          <div class="flex items-center gap-gutter-sm min-w-0">
+            <div class="w-11 h-11 shrink-0 bg-light-surface-container-lowest border-2 border-ink rounded-full flex items-center justify-center">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="3" stroke="#111111" stroke-width="2.3"></rect>
+                <circle cx="8.5" cy="9.5" r="1.8" fill="#111111"></circle>
+                <path d="M4 17L10 11.5L14 15.5L16.5 13L20 17" stroke="#111111" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+            </div>
+            <span data-design-text-token="title-md" class="font-title text-title-md font-extrabold leading-tight min-w-0">PDF to Images</span>
+          </div>
+          <span class="material-symbols-outlined text-headline-md shrink-0" aria-hidden="true">chevron_right</span>
+        </a>
+
+        <a href="../file-selection/FlippFileSelection.html" data-component-id="card-quick-blue" data-component-type="card" data-component-variant="interactive" class="bg-candy-blue text-on-candy-blue border-2 border-ink rounded-xl p-gutter-md cb-shadow-md cb-press transition-transform duration-press-snap flex items-center justify-between gap-gutter-xs min-h-[80px]">
+          <div class="flex items-center gap-gutter-sm min-w-0">
+            <div class="w-11 h-11 shrink-0 bg-light-surface-container-lowest border-2 border-ink rounded-full flex items-center justify-center">
+              <span class="font-display text-title-lg font-extrabold text-ink" aria-hidden="true">W</span>
+            </div>
+            <span data-design-text-token="title-md" class="font-title text-title-md font-extrabold leading-tight min-w-0">PDF to Word</span>
+          </div>
+          <span class="material-symbols-outlined text-headline-md shrink-0" aria-hidden="true">chevron_right</span>
+        </a>
+
+        <a href="../tool-merge/FlippToolMerge.html" data-component-id="card-quick-mint" data-component-type="card" data-component-variant="interactive" class="bg-candy-mint text-on-candy-mint border-2 border-ink rounded-xl p-gutter-md cb-shadow-md cb-press transition-transform duration-press-snap flex items-center justify-between gap-gutter-xs min-h-[80px]">
+          <div class="flex items-center gap-gutter-sm min-w-0">
+            <div class="w-11 h-11 shrink-0 bg-light-surface-container-lowest border-2 border-ink rounded-full flex items-center justify-center">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <rect x="3" y="3" width="11" height="11" rx="2.5" stroke="#111111" stroke-width="2.3"></rect>
+                <rect x="10" y="10" width="11" height="11" rx="2.5" fill="#FFFFFF" stroke="#111111" stroke-width="2.3"></rect>
+              </svg>
+            </div>
+            <span data-design-text-token="title-md" class="font-title text-title-md font-extrabold leading-tight min-w-0">Merge PDFs</span>
+          </div>
+          <span class="material-symbols-outlined text-headline-md shrink-0" aria-hidden="true">chevron_right</span>
+        </a>
+      </section>
+
+      <!-- All Tools Section -->
+      <section class="flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-gutter-xs">
+            <div class="inline-flex flex-col">
+              <h2 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-ink leading-none">All Tools</h2>
+            </div>
+            <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true" class="-mt-2">
+              <path d="M2 5L8 2M3 9.5L12 8.5M4 14L10 15" stroke="#FF4D94" stroke-width="2.4" stroke-linecap="round"></path>
+            </svg>
+          </div>
+          <a href="../tools/FlippTools.html" class="inline-flex items-center gap-gutter-xs h-10 px-gutter-lg bg-light-surface-container-lowest text-ink border-2 border-ink rounded-full cb-shadow-pink font-label text-label-lg cb-press transition-transform duration-press-snap">
+            <span data-design-text-token="label-lg">View All</span>
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">arrow_forward</span>
+          </a>
+        </div>
+
+        <div class="grid grid-cols-4 gap-gutter-sm items-stretch">
+          <!-- 1. PDF to Text -->
+          <a href="../file-selection/FlippFileSelection.html" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="min-h-[96px] bg-light-surface-container-lowest border-2 border-ink rounded-xl p-gutter-sm cb-shadow-pink-lg cb-press transition-transform duration-press-snap flex flex-col items-center justify-center gap-gutter-sm text-center">
+            <div class="w-11 h-11 bg-candy-lavender rounded-full flex items-center justify-center">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M4 7V4H7M17 4H20V7M20 17V20H17M7 20H4V17" stroke="#111111" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+                <path d="M8 9H16M12 9V16" stroke="#111111" stroke-width="2.2" stroke-linecap="round"></path>
+              </svg>
+            </div>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm font-bold text-ink leading-tight">PDF to Text</span>
+          </a>
+
+          <!-- 2. Split PDF -->
+          <a href="../tool-split/FlippToolSplit.html" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="min-h-[96px] bg-light-surface-container-lowest border-2 border-ink rounded-xl p-gutter-sm cb-shadow-pink-lg cb-press transition-transform duration-press-snap flex flex-col items-center justify-center gap-gutter-sm text-center">
+            <div class="w-11 h-11 bg-candy-blue rounded-full flex items-center justify-center">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M8 8L4 12L8 16M16 8L20 12L16 16M13.5 6L10.5 18" stroke="#111111" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+            </div>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm font-bold text-ink leading-tight">Split PDF</span>
+          </a>
+
+          <!-- 3. Protect PDF -->
+          <a href="../file-selection/FlippFileSelection.html" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="min-h-[96px] bg-light-surface-container-lowest border-2 border-ink rounded-xl p-gutter-sm cb-shadow-pink-lg cb-press transition-transform duration-press-snap flex flex-col items-center justify-center gap-gutter-sm text-center">
+            <div class="w-11 h-11 bg-candy-yellow rounded-full flex items-center justify-center">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <rect x="5" y="11" width="14" height="9" rx="2" stroke="#111111" stroke-width="2.2"></rect>
+                <path d="M8 11V7.5C8 5.567 9.567 4 11.5 4H12.5C14.433 4 16 5.567 16 7.5V11" stroke="#111111" stroke-width="2.2" stroke-linecap="round"></path>
+                <circle cx="12" cy="15.5" r="1.4" fill="#111111"></circle>
+              </svg>
+            </div>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm font-bold text-ink leading-tight">Protect PDF</span>
+          </a>
+
+          <!-- 4. Add Watermark -->
+          <a href="../file-selection/FlippFileSelection.html" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="min-h-[96px] bg-light-surface-container-lowest border-2 border-ink rounded-xl p-gutter-sm cb-shadow-pink-lg cb-press transition-transform duration-press-snap flex flex-col items-center justify-center gap-gutter-sm text-center">
+            <div class="w-11 h-11 bg-candy-pink rounded-full flex items-center justify-center">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M12 4C10.5 4 9.5 5 9.5 6.5C9.5 8 10.5 9 10.5 11.5H13.5C13.5 9 14.5 8 14.5 6.5C14.5 5 13.5 4 12 4Z" stroke="#111111" stroke-width="2.1"></path>
+                <rect x="6" y="13" width="12" height="4" rx="1.5" stroke="#111111" stroke-width="2.1"></rect>
+                <path d="M5 20H19" stroke="#111111" stroke-width="2.2" stroke-linecap="round"></path>
+              </svg>
+            </div>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm font-bold text-ink leading-tight">Add Watermark</span>
+          </a>
+
+          <!-- 5. Rearrange PDF -->
+          <a href="../tool-merge/FlippToolMerge.html" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="min-h-[96px] bg-light-surface-container-lowest border-2 border-ink rounded-xl p-gutter-sm cb-shadow-pink-lg cb-press transition-transform duration-press-snap flex flex-col items-center justify-center gap-gutter-sm text-center">
+            <div class="w-11 h-11 bg-candy-mint rounded-full flex items-center justify-center">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <rect x="4" y="4" width="9" height="9" rx="2" stroke="#111111" stroke-width="2.2"></rect>
+                <rect x="11" y="11" width="9" height="9" rx="2" stroke="#111111" stroke-width="2.2"></rect>
+              </svg>
+            </div>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm font-bold text-ink leading-tight">Rearrange PDF</span>
+          </a>
+
+          <!-- 6. Delete Pages -->
+          <a href="../file-selection/FlippFileSelection.html" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="min-h-[96px] bg-light-surface-container-lowest border-2 border-ink rounded-xl p-gutter-sm cb-shadow-pink-lg cb-press transition-transform duration-press-snap flex flex-col items-center justify-center gap-gutter-sm text-center">
+            <div class="w-11 h-11 bg-candy-coral rounded-full flex items-center justify-center">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M5 7H19M9 7V4H15V7M7 7L8 19H16L17 7M10.5 11V15.5M13.5 11V15.5" stroke="#111111" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+            </div>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm font-bold text-ink leading-tight">Delete Pages</span>
+          </a>
+
+          <!-- 7. Edit PDF -->
+          <a href="../file-selection/FlippFileSelection.html" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="min-h-[96px] bg-light-surface-container-lowest border-2 border-ink rounded-xl p-gutter-sm cb-shadow-pink-lg cb-press transition-transform duration-press-snap flex flex-col items-center justify-center gap-gutter-sm text-center">
+            <div class="w-11 h-11 bg-candy-lavender rounded-full flex items-center justify-center">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M4 20H8L18.5 9.5C19.3 8.7 19.3 7.3 18.5 6.5L17.5 5.5C16.7 4.7 15.3 4.7 14.5 5.5L4 16V20Z" stroke="#111111" stroke-width="2.1" stroke-linejoin="round"></path>
+                <path d="M13 7L17 11" stroke="#111111" stroke-width="2.1"></path>
+              </svg>
+            </div>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm font-bold text-ink leading-tight">Edit PDF</span>
+          </a>
+
+          <!-- 8. Sign PDF -->
+          <a href="../file-selection/FlippFileSelection.html" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="min-h-[96px] bg-light-surface-container-lowest border-2 border-ink rounded-xl p-gutter-sm cb-shadow-pink-lg cb-press transition-transform duration-press-snap flex flex-col items-center justify-center gap-gutter-sm text-center">
+            <div class="w-11 h-11 bg-candy-cyan rounded-full flex items-center justify-center">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M4 16C5.5 10 8 7 9.5 7C11 7 8.5 15 10.5 15C12.5 15 14 10 15.5 10C17 10 16.5 14 20 13" stroke="#111111" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+            </div>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm font-bold text-ink leading-tight">Sign PDF</span>
+          </a>
+        </div>
+      </section>
+
+      <!-- Privacy Guarantee Banner -->
+      <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="relative bg-candy-lavender text-on-candy-lavender border-2 border-ink rounded-xl p-gutter-lg cb-shadow-md flex items-center gap-gutter-md">
+        <div class="w-12 h-12 shrink-0 flex items-center justify-center">
+          <svg width="42" height="44" viewBox="0 0 42 44" fill="none" aria-hidden="true">
+            <path d="M21 3L37 9.5V21.5C37 31.2 29.8 39 21 41.5C12.2 39 5 31.2 5 21.5V9.5L21 3Z" fill="#FFE01B" stroke="#111111" stroke-width="2.8" stroke-linejoin="round"></path>
+            <path d="M14.5 22L19 26.5L28 17.5" stroke="#111111" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
+          </svg>
+        </div>
+        <div class="min-w-0 flex-1 border-l-2 border-ink pl-gutter-md pr-gutter-md">
+          <h3 data-design-text-token="title-md" class="font-title text-title-md font-extrabold text-ink leading-snug">Your Files Stay on Your Device.</h3>
+          <p data-design-text-token="body-md" class="font-body text-body-md text-ink">No uploads • No account • 100% private</p>
+        </div>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" class="absolute top-3 right-3">
+          <path d="M2 5L7 2M3 9L10 8M4 13L9 14" stroke="#111111" stroke-width="2.2" stroke-linecap="round"></path>
+        </svg>
+      </article>
+
+    </main>
+
+    <!-- Persistent Bottom Navigation Bar -->
+    <nav aria-label="Primary navigation" class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[390px] z-40 bg-light-surface-container-lowest border-t-2 border-x-2 border-ink rounded-t-xl px-gutter-md py-gutter-sm cb-shadow-nav">
+      <div class="grid grid-cols-4 items-center gap-gutter-sm">
+        <a href="FlippHome.html" aria-current="page" class="flex flex-col items-center justify-center py-gutter-xs px-gutter-sm bg-light-primary text-light-on-primary border-2 border-ink rounded-full cb-shadow-sm">
+          <span class="material-symbols-outlined text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">home</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md font-extrabold">Home</span>
+        </a>
+        <a href="../tools/FlippTools.html" class="flex flex-col items-center justify-center py-gutter-xs px-gutter-sm text-light-on-surface rounded-full">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">grid_view</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md">Tools</span>
+        </a>
+        <a href="../files/FlippFiles.html" class="flex flex-col items-center justify-center py-gutter-xs px-gutter-sm text-light-on-surface rounded-full">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">folder</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md">Files</span>
+        </a>
+        <a href="../settings/FlippSettings.html" class="flex flex-col items-center justify-center py-gutter-xs px-gutter-sm text-light-on-surface rounded-full">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">settings</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md">Settings</span>
+        </a>
+      </div>
+    </nav>
+
+  </div>
+
+
+</body></html>

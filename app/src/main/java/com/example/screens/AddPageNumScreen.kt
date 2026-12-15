@@ -1,267 +1,423 @@
 package com.example
 
-import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.ui.theme.AmberColor
-import com.example.ui.theme.BlackColor
-import com.example.ui.theme.MintColor
-import com.example.ui.theme.YellowColor
+import com.example.ui.components.CandyIcons
+import com.example.ui.components.CandyShadowSurface
+import com.example.ui.components.StitchCompletionCard
+import com.example.ui.components.StitchConfigCard
+import com.example.ui.components.StitchErrorCard
+import com.example.ui.components.StitchInfoCallout
+import com.example.ui.components.StitchInlineProgressCard
+import com.example.ui.components.StitchSelectedDocumentCard
+import com.example.ui.components.StitchStickyActionFooter
+import com.example.ui.components.StitchToolEmptyState
+import com.example.ui.components.StitchToolScaffold
+import com.example.ui.components.ToolFeatureHighlight
+import com.example.ui.components.ToolHeroKind
+import com.example.ui.components.formatByteSize
+import com.example.ui.components.shareScratchArtifact
+import com.example.ui.theme.FlippRadius
+import com.example.ui.theme.FlippShadow
+import com.example.ui.theme.FlippSpacing
+import com.example.ui.theme.FlippTheme
+import com.example.ui.theme.InkColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val ADD_PAGE_NUM_TAG = "AddPageNumScreen"
 
 @Composable
 fun AddPageNumScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val colors = FlippTheme.colors
 
     // 1: Idle, 2: File Selected & Settings, 3: Processing, 4: Completed, 5: Error
     var stage by rememberSaveable { mutableIntStateOf(1) }
-    var selectedPdfUri by remember { mutableStateOf<Uri?>(null) }
-    var fileName by remember { mutableStateOf("") }
-    var fileSizeStr by remember { mutableStateOf<String?>(null) }
+    var selectedPdfUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedPdfUri = remember(selectedPdfUriString) { selectedPdfUriString?.let(Uri::parse) }
+    var fileName by rememberSaveable { mutableStateOf("") }
+    var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
-    var previewThumbnail by remember { mutableStateOf<Bitmap?>(null) }
 
     var position by rememberSaveable { mutableStateOf("bottom-center") }
-    var startNumStr by remember { mutableStateOf("1") }
+    var startNumStr by rememberSaveable { mutableStateOf("1") }
 
     var progressVal by remember { mutableFloatStateOf(0f) }
-    var errorMessage by remember { mutableStateOf("") }
-    val tempPdfFileState = rememberScratchArtifactState()
-    var tempPdfFile by tempPdfFileState
+    var errorMessage by rememberSaveable { mutableStateOf("") }
+    var outputSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
+    var savedCount by rememberSaveable { mutableIntStateOf(0) }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            tempPdfFile?.close()
-            previewThumbnail?.recycle()
+    val tempPdfFileState = rememberScratchArtifactState()
+    val tempPdfFile by tempPdfFileState
+
+    LaunchedEffect(stage, tempPdfFile) {
+        if (stage == 4 && !tempPdfFileState.isAvailable) {
+            stage = if (selectedPdfUri != null) 2 else 1
         }
     }
 
-    val pdfSaver = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/pdf"),
+    fun resetTool() {
+        selectedPdfUriString = null
+        fileName = ""
+        fileSizeStr = null
+        totalPages = 1
+        position = "bottom-center"
+        startNumStr = "1"
+        progressVal = 0f
+        errorMessage = ""
+        outputSizeBytes = 0L
+        savedCount = 0
+        tempPdfFileState.clear()
+        stage = 1
+    }
+
+    val pdfPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
-            val scratchArtifact = tempPdfFile
-            if (uri != null && scratchArtifact != null) {
+            if (uri != null) {
+                tempPdfFileState.clear()
+                selectedPdfUriString = uri.toString()
+                fileName = FileUtils.getFileName(context, uri)
+                fileSizeStr = FileUtils.getFileSizeString(context, uri)
+                savedCount = 0
                 coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        scratchArtifact.copyTo(context, uri)
-                        scratchArtifact.close()
-                        if (tempPdfFile === scratchArtifact) tempPdfFile = null
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Page numbered PDF saved successfully!", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (e: Exception) {
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving: ${e.message}", Toast.LENGTH_LONG).show()
-                        }
+                    val pages = try {
+                        PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
+                    } catch (_: Exception) {
+                        1
+                    }
+                    withContext(Dispatchers.Main) {
+                        totalPages = pages
+                        stage = 2
                     }
                 }
             }
         }
     )
 
-    FeaturePageScaffold(
+    val pdfSaver = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf"),
+        onResult = { uri ->
+            val scratchArtifact = tempPdfFile
+            if (uri != null && scratchArtifact != null && scratchArtifact.file.exists()) {
+                coroutineScope.launch(Dispatchers.IO) {
+                    try {
+                        // Keep scratch artifact open for repeated Save / Share
+                        scratchArtifact.copyTo(context, uri)
+                        withContext(Dispatchers.Main) {
+                            savedCount += 1
+                            Toast.makeText(context, "Numbered PDF saved successfully!", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        AppLogger.e(ADD_PAGE_NUM_TAG, "Error saving numbered PDF", e)
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Error saving PDF. Please try again.", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            } else if (uri != null) {
+                Toast.makeText(context, "Output file expired. Please stamp again.", Toast.LENGTH_SHORT).show()
+                stage = if (selectedPdfUri != null) 2 else 1
+            }
+        }
+    )
+
+    val parsedStartNum = startNumStr.toIntOrNull()
+    val startNumValid = parsedStartNum != null && parsedStartNum >= 1
+
+    fun startStamping() {
+        val uri = selectedPdfUri ?: return
+        val startNum = parsedStartNum?.takeIf { it >= 1 } ?: return
+        stage = 3
+        progressVal = 0.45f
+        savedCount = 0
+        coroutineScope.launch(Dispatchers.IO) {
+            try {
+                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "numbered_", ".pdf") { fos ->
+                    PdfUtils.addPageNumbers(
+                        context = context,
+                        pdfUri = uri,
+                        position = position,
+                        startNumber = startNum,
+                        outputStream = fos
+                    )
+                }
+                val bytes = artifact.file.length()
+                tempPdfFileState.publish(artifact)
+                withContext(Dispatchers.Main) {
+                    outputSizeBytes = bytes
+                    progressVal = 1f
+                    stage = 4
+                }
+            } catch (e: Exception) {
+                AppLogger.e(ADD_PAGE_NUM_TAG, "Page numbering failed", e)
+                withContext(Dispatchers.Main) {
+                    tempPdfFileState.clear()
+                    errorMessage = "Could not stamp page numbers. Check that the PDF is valid and not password-protected."
+                    stage = 5
+                }
+            }
+        }
+    }
+
+    val stickyFooter: (@Composable () -> Unit)? = if (stage == 2 && selectedPdfUri != null) {
+        {
+            StitchStickyActionFooter(
+                text = "Stamp Page Numbers",
+                icon = CandyIcons.Numbers,
+                onClick = ::startStamping,
+                containerColor = colors.candyYellow,
+                contentColor = InkColor,
+                enabled = startNumValid,
+                testTag = "add_page_num_stamp_button"
+            )
+        }
+    } else {
+        null
+    }
+
+    StitchToolScaffold(
         title = "Add Page Numbers",
-        desc = "Add page numbers to an existing PDF. Choose the page to start from and exactly where the numbers should appear.",
-        badgeLabel = "PAGES",
         onBack = onBack,
-        badgeColor = YellowColor
+        onReset = if (stage > 1) ::resetTool else null,
+        resetLabel = "Reset tool",
+        bottomBar = stickyFooter
     ) {
         when (stage) {
             1 -> {
-                // State 1: Idle
-                SingleFileDropZone(
-                    mimeTypes = arrayOf("application/pdf"),
-                    prompt = "Stamp page numbers with customizable position and offset start page.",
-                    badgeColor = YellowColor,
-                    onFileSelected = { uri ->
-                        selectedPdfUri = uri
-                        fileName = FileUtils.getFileName(context, uri)
-                        fileSizeStr = FileUtils.getFileSizeString(context, uri)
-
-                        coroutineScope.launch(Dispatchers.IO) {
-                            try {
-                                val pages = PdfUtils.getPdfPageCount(context, uri)
-                                val thumbs = loadPdfThumbnails(context, uri, maxPages = 1)
-                                withContext(Dispatchers.Main) {
-                                    totalPages = pages
-                                    previewThumbnail = thumbs.firstOrNull()
-                                    stage = 2
-                                }
-                            } catch (_: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    stage = 2
-                                }
-                            }
-                        }
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                FeatureHowItWorksCard(
-                    step1 = "Select PDF document to stamp",
-                    step2 = "Choose anchor position and starting page number",
-                    step3 = "Export document with sequential numbering"
+                StitchToolEmptyState(
+                    heroKind = ToolHeroKind.PAGE_NUMBERS,
+                    title = "Add Page Numbers",
+                    subtitle = "Stamp sequential page numbers with customizable anchor position and starting offset.",
+                    primaryButtonText = "Choose PDF",
+                    primaryButtonIcon = CandyIcons.Numbers,
+                    onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                    showDashedDropZone = true,
+                    dropZoneTitle = "Tap to choose a PDF",
+                    dropZoneSubtitle = "100% offline • Zero uploads",
+                    primaryButtonTestTag = "add_page_num_choose_button",
+                    featureRows = listOf(
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.GridView,
+                            badgeColor = colors.candyYellow,
+                            title = "Six anchor positions",
+                            description = "Place numbers cleanly at top or bottom left, center, or right."
+                        ),
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.Numbers,
+                            badgeColor = colors.candyBlue,
+                            title = "Custom start offset",
+                            description = "Start numbering from 1 or match an existing chapter sequence."
+                        ),
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.ShieldCheck,
+                            badgeColor = colors.candyMint,
+                            title = "Original pages intact",
+                            description = "Stamps vector numbers directly onto a new local copy of your PDF."
+                        )
+                    )
                 )
             }
 
             2 -> {
-                // State 2 & 3: File Selected & Settings
-                SelectedFileCard(
-                    fileName = fileName.ifEmpty { "document.pdf" },
-                    fileSizeStr = fileSizeStr,
-                    pageCount = totalPages,
-                    fileTypeBadge = "PDF",
-                    badgeColor = YellowColor,
-                    previewBitmap = previewThumbnail,
-                    onChangeFile = {
-                        selectedPdfUri = null
-                        previewThumbnail = null
-                        stage = 1
-                    }
+                val pageWord = if (totalPages == 1) "page" else "pages"
+                val meta = listOfNotNull(fileSizeStr, "$totalPages $pageWord").joinToString(" • ")
+
+                StitchSelectedDocumentCard(
+                    fileName = fileName.ifBlank { "document.pdf" },
+                    metadata = meta,
+                    badgeIcon = CandyIcons.Numbers,
+                    badgeColor = colors.candyYellow,
+                    onChangeClick = { pdfPicker.launch(arrayOf("application/pdf")) }
                 )
 
-                CollapsibleSettingsCard(title = "Page Number Configuration") {
-                    Text(
-                        text = "Page Number Index Start Offset:",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BlackColor,
-                        modifier = Modifier.padding(bottom = 4.dp)
-                    )
-
-                    OutlinedTextField(
-                        value = startNumStr,
-                        onValueChange = { if (it.all { char -> char.isDigit() }) startNumStr = it },
-                        placeholder = { Text("1") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = BlackColor,
-                            unfocusedBorderColor = BlackColor
-                        ),
+                StitchConfigCard {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .semantics { contentDescription = "Page number start offset" },
-                        singleLine = true
-                    )
+                            .padding(FlippSpacing.GutterLg),
+                        verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                    ) {
+                        Text(
+                            text = "STARTING NUMBER",
+                            style = FlippTheme.typography.labelLg,
+                            color = colors.onSurfaceVariant
+                        )
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                        OutlinedTextField(
+                            value = startNumStr,
+                            onValueChange = { input ->
+                                if (input.length <= 6 && input.all(Char::isDigit)) {
+                                    startNumStr = input
+                                }
+                            },
+                            placeholder = { Text("1") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            isError = !startNumValid,
+                            singleLine = true,
+                            shape = RoundedCornerShape(FlippRadius.Default),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = InkColor,
+                                unfocusedBorderColor = InkColor,
+                                errorBorderColor = MaterialTheme.colorScheme.error,
+                                focusedContainerColor = colors.surfaceContainerLow,
+                                unfocusedContainerColor = colors.surfaceContainerLow
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("page_num_start_offset_input")
+                                .semantics { contentDescription = "Page number start offset" }
+                        )
 
-                    PositionGridSelector(
-                        selectedPosition = position,
-                        onPositionSelected = { position = it },
-                        positions = PAGE_NUM_POSITIONS_LIST
-                    )
+                        Text(
+                            text = if (parsedStartNum != null && parsedStartNum >= 1) {
+                                val lastNumber = parsedStartNum + totalPages - 1
+                                "Pages will be stamped $parsedStartNum through $lastNumber."
+                            } else {
+                                "Enter a starting page number of 1 or greater."
+                            },
+                            style = FlippTheme.typography.bodyMd,
+                            color = if (startNumValid) colors.onSurfaceVariant else MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
 
-                BrutalistButton(
-                    text = "Convert All Pages →",
-                    onClick = {
-                        stage = 3
-                        progressVal = 0.5f
+                StitchConfigCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(FlippSpacing.GutterLg),
+                        verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                    ) {
+                        Text(
+                            text = "POSITION ANCHOR",
+                            style = FlippTheme.typography.labelLg,
+                            color = colors.onSurfaceVariant
+                        )
 
-                        coroutineScope.launch(Dispatchers.IO) {
-                            try {
-                                val startNum = startNumStr.toIntOrNull() ?: 1
-                                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "numbered_", ".pdf") { fos ->
-                                    PdfUtils.addPageNumbers(
-                                        context = context,
-                                        pdfUri = selectedPdfUri!!,
-                                        position = position,
-                                        startNumber = startNum,
-                                        outputStream = fos
-                                    )
-                                }
-                                tempPdfFileState.publish(artifact)
-
-                                withContext(Dispatchers.Main) {
-                                    Toast.makeText(context, "Page Stamping complete!", Toast.LENGTH_SHORT).show()
-                                    stage = 4
-                                }
-                            } catch (e: Exception) {
-                                tempPdfFile?.close()
-                                tempPdfFile = null
-                                withContext(Dispatchers.Main) {
-                                    errorMessage = "Failed to load PDF. Is it a valid, non-encrypted file?"
-                                    stage = 5
-                                    Toast.makeText(context, errorMessage, Toast.LENGTH_LONG).show()
+                        val rows = PAGE_NUM_POSITIONS_LIST.chunked(3)
+                        Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)) {
+                            rows.forEach { rowItems ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                                ) {
+                                    rowItems.forEach { (key, label) ->
+                                        val selected = position == key
+                                        CandyShadowSurface(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("page_num_pos_${key.replace('-', '_')}")
+                                                .selectable(
+                                                    selected = selected,
+                                                    role = Role.RadioButton,
+                                                    onClick = { position = key }
+                                                ),
+                                            containerColor = if (selected) colors.candyYellow else colors.surfaceContainerLow,
+                                            shadowOffset = if (selected) FlippShadow.Sm else 0.dp,
+                                            shape = RoundedCornerShape(FlippRadius.Default)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = FlippSpacing.MinTouchTarget)
+                                                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    style = FlippTheme.typography.labelMd,
+                                                    color = InkColor,
+                                                    textAlign = TextAlign.Center
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
-                    },
-                    backgroundColor = AmberColor,
-                    modifier = Modifier.fillMaxWidth()
+                    }
+                }
+
+                StitchInfoCallout(
+                    text = "Numbers are stamped cleanly onto every page offline and saved via Android Files."
                 )
             }
 
             3 -> {
-                // State 4: Processing
-                ProcessingStageCard(
+                StitchInlineProgressCard(
+                    label = "Stamping page numbers...",
                     progress = progressVal,
-                    statusText = "Stamping page digits sequentially...",
-                    stepDetails = "Calculating coordinate anchors and rendering text locally on your device"
+                    detail = "Writing sequential page labels locally on your device"
                 )
             }
 
             4 -> {
-                // State 5: Completed
-                CompletedHeroCard(
-                    title = "🎉 PDF Stamped Successfully!",
-                    subtitle = "Page digits have been stamped sequentially across your document.",
-                    primaryButtonText = "Download Combined PDF 📁",
-                    onPrimaryClick = { pdfSaver.launch("page_numbered_document.pdf") },
-                    secondaryButtonText = "Convert another file ↺",
-                    onSecondaryClick = {
-                        selectedPdfUri = null
-                        startNumStr = "1"
-                        previewThumbnail = null
-                        tempPdfFile?.close()
-                        tempPdfFile = null
-                        stage = 1
+                val startNum = parsedStartNum ?: 1
+                StitchCompletionCard(
+                    title = "Page Numbers Added!",
+                    metadata = "$totalPages pages • Starts at $startNum • ${formatByteSize(outputSizeBytes)}",
+                    saveLabel = "Save Numbered PDF",
+                    resetLabel = "Number Another",
+                    savedNotice = if (savedCount > 0) "Saved to your chosen folder ($savedCount×). You can save another copy or share." else null,
+                    onSaveClick = { pdfSaver.launch("numbered_${fileName.ifBlank { "document.pdf" }}") },
+                    onShareClick = {
+                        shareScratchArtifact(
+                            context = context,
+                            artifact = tempPdfFile,
+                            mimeType = "application/pdf",
+                            chooserTitle = "Share Numbered PDF"
+                        )
                     },
-                    accentColor = MintColor
+                    onResetClick = ::resetTool
                 )
             }
 
             5 -> {
-                // Error State
-                ErrorCard(
-                    errorMessage = errorMessage.ifEmpty { "Failed to stamp page numbers on the document." },
-                    onDismissOrRetry = {
-                        stage = if (selectedPdfUri != null) 2 else 1
-                    },
-                    retryButtonText = "Try Again"
+                StitchErrorCard(
+                    message = errorMessage.ifBlank { "Failed to stamp page numbers on this PDF." },
+                    onRetry = { stage = if (selectedPdfUri != null) 2 else 1 },
+                    retryLabel = "Try Again"
                 )
             }
         }

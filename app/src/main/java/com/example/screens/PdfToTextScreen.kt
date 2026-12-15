@@ -3,25 +3,20 @@ package com.example
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -33,18 +28,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.ui.theme.BlackColor
-import com.example.ui.theme.CandyLavender
-import com.example.ui.theme.CreamColor
-import com.example.ui.theme.FlippYellow
-import com.example.ui.theme.MintColor
-import com.example.ui.theme.WhiteColor
-import com.example.ui.theme.YellowColor
+import com.example.ui.components.CandyIcons
+import com.example.ui.components.CandyPillButton
+import com.example.ui.components.StitchCompletionCard
+import com.example.ui.components.StitchConfigCard
+import com.example.ui.components.StitchErrorCard
+import com.example.ui.components.StitchInfoCallout
+import com.example.ui.components.StitchInlineProgressCard
+import com.example.ui.components.StitchSelectedDocumentCard
+import com.example.ui.components.StitchStickyActionFooter
+import com.example.ui.components.StitchToolEmptyState
+import com.example.ui.components.StitchToolScaffold
+import com.example.ui.components.ToolFeatureHighlight
+import com.example.ui.components.ToolHeroKind
+import com.example.ui.theme.FlippSpacing
+import com.example.ui.theme.FlippTheme
+import com.example.ui.theme.InkColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -53,24 +56,59 @@ import kotlinx.coroutines.withContext
 fun PdfToTextScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val colors = FlippTheme.colors
 
-    // 1: Idle, 2: File Selected, 3: Processing, 4: Completed, 5: Error
+    // 1: Idle, 2: Ready, 3: Processing, 4: Completed, 5: Error
     var stage by rememberSaveable { mutableIntStateOf(1) }
-    var selectedPdfUri by remember { mutableStateOf<Uri?>(null) }
-    var fileName by remember { mutableStateOf("") }
-    var fileSizeStr by remember { mutableStateOf<String?>(null) }
+    var selectedPdfUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var fileName by rememberSaveable { mutableStateOf("") }
+    var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
-    var previewThumbnail by remember { mutableStateOf<Bitmap?>(null) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            previewThumbnail?.recycle()
-        }
-    }
 
     var extractedText by rememberSaveable { mutableStateOf("") }
     var progressVal by remember { mutableFloatStateOf(0f) }
     var errorMessage by remember { mutableStateOf("") }
+    var savedNotice by remember { mutableStateOf<String?>(null) }
+
+    fun resetState() {
+        selectedPdfUri = null
+        fileName = ""
+        fileSizeStr = null
+        totalPages = 1
+        extractedText = ""
+        progressVal = 0f
+        errorMessage = ""
+        savedNotice = null
+        stage = 1
+    }
+
+    val pdfPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri ->
+            if (uri != null) {
+                selectedPdfUri = uri
+                fileName = FileUtils.getFileName(context, uri)
+                fileSizeStr = FileUtils.getFileSizeString(context, uri)
+                extractedText = ""
+                savedNotice = null
+
+                coroutineScope.launch(Dispatchers.IO) {
+                    try {
+                        val pages = PdfUtils.getPdfPageCount(context, uri)
+                        withContext(Dispatchers.Main) {
+                            totalPages = pages
+                            stage = 2
+                        }
+                    } catch (_: Exception) {
+                        withContext(Dispatchers.Main) {
+                            totalPages = 1
+                            stage = 2
+                        }
+                    }
+                }
+            }
+        }
+    )
 
     val txtSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain"),
@@ -79,12 +117,14 @@ fun PdfToTextScreen(onBack: () -> Unit) {
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
                         context.contentResolver.openOutputStream(uri)?.use { out ->
-                            out.write(extractedText.toByteArray())
+                            out.write(extractedText.toByteArray(Charsets.UTF_8))
                         }
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Text saved successfully!", Toast.LENGTH_SHORT).show()
+                            savedNotice = "Saved .txt via Android Files."
+                            Toast.makeText(context, "Text file saved!", Toast.LENGTH_SHORT).show()
                         }
                     } catch (e: Exception) {
+                        AppLogger.e("PdfToTextScreen", "Error saving extracted text", e)
                         withContext(Dispatchers.Main) {
                             Toast.makeText(context, "Error saving: ${e.message}", Toast.LENGTH_LONG).show()
                         }
@@ -94,185 +134,181 @@ fun PdfToTextScreen(onBack: () -> Unit) {
         }
     )
 
-    FeaturePageScaffold(
+    fun startExtraction() {
+        val uri = selectedPdfUri ?: return
+        stage = 3
+        progressVal = 0.1f
+        savedNotice = null
+
+        coroutineScope.launch(Dispatchers.IO) {
+            try {
+                val text = PdfUtils.extractTextFromPdf(context, uri) { current, total ->
+                    if (total > 0) progressVal = current.toFloat() / total.toFloat()
+                }
+                withContext(Dispatchers.Main) {
+                    extractedText = text
+                    progressVal = 1f
+                    stage = 4
+                }
+            } catch (e: Exception) {
+                AppLogger.e("PdfToTextScreen", "Text extraction failed", e)
+                withContext(Dispatchers.Main) {
+                    errorMessage = "Failed to extract text. Is this a valid, unencrypted PDF?"
+                    stage = 5
+                }
+            }
+        }
+    }
+
+    StitchToolScaffold(
         title = "PDF to Text",
-        desc = "Extract all text from a PDF document.",
-        badgeLabel = "PDF → TXT",
         onBack = onBack,
-        badgeColor = CandyLavender
+        onReset = if (stage != 1) ({ resetState() }) else null,
+        resetLabel = "Reset PDF to Text",
+        bottomBar = if (stage == 2) {
+            {
+                StitchStickyActionFooter(
+                    text = "Extract Text",
+                    icon = CandyIcons.TextSnippet,
+                    onClick = { startExtraction() },
+                    containerColor = colors.candyYellow,
+                    shadowColor = colors.shadow,
+                    testTag = "extract_text_action_button"
+                )
+            }
+        } else {
+            null
+        }
     ) {
         when (stage) {
             1 -> {
-                // State 1: Idle
-                SingleFileDropZone(
-                    mimeTypes = arrayOf("application/pdf"),
-                    prompt = "Drag files here or",
-                    onCancelledMessage = "",
-                    badgeColor = CandyLavender,
-                    onFileSelected = { uri ->
-                        selectedPdfUri = uri
-                        fileName = FileUtils.getFileName(context, uri)
-                        fileSizeStr = FileUtils.getFileSizeString(context, uri)
-
-                        coroutineScope.launch(Dispatchers.IO) {
-                            try {
-                                val pages = PdfUtils.getPdfPageCount(context, uri)
-                                val thumbs = loadPdfThumbnails(context, uri, maxPages = 1)
-                                withContext(Dispatchers.Main) {
-                                    totalPages = pages
-                                    previewThumbnail = thumbs.firstOrNull()
-                                    stage = 2
-                                }
-                            } catch (_: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    stage = 2
-                                }
-                            }
-                        }
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                FeatureHowItWorksCard(
-                    step1 = "Select unprotected PDF document from your device",
-                    step2 = "Extract local text streams without cloud upload",
-                    step3 = "Copy text directly or save as a .txt file"
+                StitchToolEmptyState(
+                    heroKind = ToolHeroKind.PDF_TO_TEXT,
+                    title = "PDF to Text",
+                    subtitle = "Extract selectable text from any unencrypted PDF directly on your device.",
+                    primaryButtonText = "Choose PDF",
+                    primaryButtonIcon = CandyIcons.TextSnippet,
+                    onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                    showDashedDropZone = true,
+                    dropZoneTitle = "Tap to choose a PDF",
+                    dropZoneSubtitle = "100% offline • Copy or save as .txt",
+                    featureRows = listOf(
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.TextSnippet,
+                            badgeColor = colors.candyLavender,
+                            title = "Fast local text extraction",
+                            description = "Reads embedded PDF text streams right on your phone."
+                        ),
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.ContentCopy,
+                            badgeColor = colors.candyYellow,
+                            title = "Copy or edit in place",
+                            description = "Review and tweak extracted text before exporting."
+                        ),
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.Download,
+                            badgeColor = colors.candyMint,
+                            title = "Save clean .txt files",
+                            description = "Export plain UTF-8 text via Android Files."
+                        )
+                    )
                 )
             }
 
             2 -> {
-                // State 2 & 3: File Selected & Action
-                SelectedFileCard(
+                val meta = listOfNotNull("$totalPages pages", fileSizeStr).joinToString(" • ")
+                StitchSelectedDocumentCard(
                     fileName = fileName.ifEmpty { "document.pdf" },
-                    fileSizeStr = fileSizeStr,
-                    pageCount = totalPages,
-                    fileTypeBadge = "PDF",
-                    badgeColor = CandyLavender,
-                    previewBitmap = previewThumbnail,
-                    onChangeFile = {
-                        selectedPdfUri = null
-                        previewThumbnail = null
-                        stage = 1
-                    }
+                    metadata = meta,
+                    badgeIcon = CandyIcons.TextSnippet,
+                    badgeColor = colors.candyLavender,
+                    onChangeClick = { pdfPicker.launch(arrayOf("application/pdf")) }
                 )
 
-                BrutalistButton(
-                    text = "Extract Text Now →",
-                    onClick = {
-                        stage = 3
-                        progressVal = 0f
-                        coroutineScope.launch(Dispatchers.IO) {
-                            try {
-                                val text = PdfUtils.extractTextFromPdf(context, selectedPdfUri!!) { current, total ->
-                                    progressVal = current.toFloat() / total.toFloat()
-                                }
-                                withContext(Dispatchers.Main) {
-                                    extractedText = text
-                                    stage = 4
-                                }
-                            } catch (e: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    errorMessage = "Failed to extract text. Is it a valid PDF?"
-                                    stage = 5
-                                    Toast.makeText(context, errorMessage, Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        }
-                    },
-                    backgroundColor = FlippYellow,
-                    modifier = Modifier.fillMaxWidth()
+                StitchInfoCallout(
+                    text = "Extracts embedded text streams offline. Image-only scanned PDFs require OCR and will return empty text."
                 )
             }
 
             3 -> {
-                // State 4: Processing
-                ProcessingStageCard(
+                StitchInlineProgressCard(
+                    label = "Extracting text from PDF...",
                     progress = progressVal,
-                    statusText = "Extracting text from PDF pages...",
-                    stepDetails = "Parsing text stream locally using iTextG"
+                    detail = "Parsing local text streams with zero cloud transfer"
                 )
             }
 
             4 -> {
-                // State 5: Completed
-                CompletedHeroCard(
-                    title = "🎉 Text Extracted Successfully!",
-                    subtitle = "${extractedText.length} characters extracted from $totalPages pages.",
-                    primaryButtonText = "Download as .TXT 📁",
-                    onPrimaryClick = { txtSaver.launch("extracted_text.txt") },
-                    secondaryButtonText = "Convert another file ↺",
-                    onSecondaryClick = {
-                        selectedPdfUri = null
-                        extractedText = ""
-                        previewThumbnail = null
-                        stage = 1
-                    },
-                    accentColor = MintColor
-                )
-
+                val baseName = fileName.substringBeforeLast(".").ifBlank { "extracted_text" }
                 if (extractedText.isBlank()) {
-                    BrutalistShadowBox(
-                        backgroundColor = YellowColor,
+                    StitchInfoCallout(
+                        text = "No selectable text was found in this PDF. It is likely a scanned or image-only document (offline OCR is not included).",
+                        containerColor = colors.warningSurface
+                    )
+                    CandyPillButton(
+                        text = "Try Another PDF",
+                        onClick = { resetState() },
+                        containerColor = colors.candyYellow,
+                        contentColor = InkColor,
                         modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text("No text could be extracted. 😕", fontWeight = FontWeight.Bold)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                "This usually means the PDF is scanned or consists entirely of images. OCR is required to extract text from image-based PDFs, which is not currently supported in this app.",
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp
-                            )
-                        }
-                    }
+                    )
                 } else {
-                    OutlinedTextField(
-                        value = extractedText,
-                        onValueChange = { extractedText = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(220.dp)
-                            .border(2.dp, BlackColor, RoundedCornerShape(8.dp))
-                            .semantics { contentDescription = "Extracted document text" },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color.Transparent,
-                            unfocusedBorderColor = Color.Transparent
-                        )
+                    StitchCompletionCard(
+                        title = "Text Extracted!",
+                        metadata = "${extractedText.length} characters • $totalPages page(s)",
+                        saveLabel = "Save as .TXT",
+                        onSaveClick = { txtSaver.launch("$baseName.txt") },
+                        resetLabel = "Extract Another",
+                        onResetClick = { resetState() },
+                        savedNotice = savedNotice
                     )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
                     ) {
-                        BrutalistButton(
+                        CandyPillButton(
                             text = "Copy Text",
+                            leadingIcon = CandyIcons.ContentCopy,
                             onClick = {
                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                val clip = ClipData.newPlainText("Extracted Text", extractedText)
-                                clipboard.setPrimaryClip(clip)
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Extracted Text", extractedText))
                                 Toast.makeText(context, "Text copied to clipboard!", Toast.LENGTH_SHORT).show()
                             },
-                            backgroundColor = WhiteColor,
-                            modifier = Modifier.weight(1f)
+                            containerColor = colors.surfaceContainerLowest,
+                            contentColor = InkColor,
+                            modifier = Modifier.weight(1f),
+                            testTag = "copy_extracted_text_button"
                         )
+                    }
 
-                        BrutalistButton(
-                            text = "Save as .TXT",
-                            onClick = { txtSaver.launch("extracted_text.txt") },
-                            backgroundColor = MintColor,
-                            modifier = Modifier.weight(1f)
+                    StitchConfigCard {
+                        OutlinedTextField(
+                            value = extractedText,
+                            onValueChange = { extractedText = it },
+                            textStyle = FlippTheme.typography.bodyMd.copy(color = InkColor),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Color.Transparent,
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(240.dp)
+                                .padding(4.dp)
+                                .testTag("extracted_text_field")
+                                .semantics { contentDescription = "Extracted document text" }
                         )
                     }
                 }
             }
 
             5 -> {
-                // Error State
-                ErrorCard(
-                    errorMessage = errorMessage.ifEmpty { "Failed to extract text from the selected PDF." },
-                    onDismissOrRetry = { stage = 1 },
-                    retryButtonText = "Select Another PDF"
+                StitchErrorCard(
+                    message = errorMessage.ifEmpty { "Failed to extract text from the selected PDF." },
+                    retryLabel = "Select Another PDF",
+                    onRetry = { resetState() }
                 )
             }
         }
