@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Lock
@@ -53,12 +54,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.FileUtils
 import com.example.PdfUtils
+import com.example.R
 import com.example.ScratchFileManager
 import com.example.loadImageThumbnail
 import com.example.loadPdfPageBitmap
@@ -798,10 +801,13 @@ private fun SessionFileCard(
 fun SettingsScreen(
     themeMode: AppThemeMode,
     onThemeModeChange: (AppThemeMode) -> Unit,
+    onOpenLicenses: () -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(0.dp)
 ) {
     val context = LocalContext.current
     val colors = FlippTheme.colors
+    val licenseName = stringResource(R.string.flipp_license_name)
+    val repoUrl = stringResource(R.string.flipp_source_repository_url)
     var scratchBytes by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(Unit) {
@@ -924,6 +930,109 @@ fun SettingsScreen(
             // Privacy Commitment Section
             CandyPrivacyDetailsSection()
 
+            // Open-Source License, Repository Link & Third-Party Notices Card
+            CandyShadowSurface(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = colors.surfaceContainerLowest,
+                borderColor = MaterialTheme.colorScheme.outline,
+                shadowColor = colors.shadow,
+                shadowOffset = FlippShadow.Md,
+                shape = RoundedCornerShape(FlippRadius.Xl)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(FlippSpacing.GutterLg),
+                    verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Open Source & Licensing",
+                                style = FlippTheme.typography.titleLg,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.flipp_license_summary),
+                                style = FlippTheme.typography.bodyMd,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(colors.candyYellow)
+                                .border(FlippBorders.Compact, InkColor, CircleShape)
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .testTag("settings_license_badge")
+                        ) {
+                            Text(
+                                text = licenseName,
+                                style = FlippTheme.typography.labelSm.copy(fontWeight = FontWeight.ExtraBold),
+                                color = InkColor
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = repoUrl,
+                        style = FlippTheme.typography.monoSm,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    CandyPillButton(
+                        text = "Open-Source Licenses & Notices",
+                        leadingIcon = CandyIcons.Description,
+                        trailingIcon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        onClick = onOpenLicenses,
+                        containerColor = colors.candyYellow,
+                        contentColor = InkColor,
+                        shadowOffset = FlippShadow.Sm,
+                        visualHeight = 44.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "settings_open_source_licenses_button"
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                    ) {
+                        CandyPillButton(
+                            text = "Source Repository",
+                            leadingIcon = CandyIcons.ShieldCheck,
+                            onClick = { openExternalRepositoryUrl(context, repoUrl) },
+                            containerColor = colors.surfaceContainerLow,
+                            contentColor = InkColor,
+                            shadowOffset = FlippShadow.Sm,
+                            visualHeight = 44.dp,
+                            modifier = Modifier.weight(1f),
+                            testTag = "settings_source_repo_button"
+                        )
+                        CandyPillButton(
+                            text = "Copy URL",
+                            leadingIcon = CandyIcons.ContentCopy,
+                            onClick = {
+                                copyPlainText(context, "Flipp Repository URL", repoUrl, "Repository URL copied")
+                            },
+                            containerColor = colors.candyBlue,
+                            contentColor = InkColor,
+                            shadowOffset = FlippShadow.Sm,
+                            visualHeight = 44.dp,
+                            testTag = "settings_copy_repo_url_button"
+                        )
+                    }
+                }
+            }
+
             // App Metadata Footer
             CandyShadowSurface(
                 modifier = Modifier.fillMaxWidth(),
@@ -941,9 +1050,10 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Flipp Android • v${BuildConfig.VERSION_NAME}",
+                        text = "Flipp Android • v${BuildConfig.VERSION_NAME} • $licenseName",
                         style = FlippTheme.typography.monoSm,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
                     )
                     Text(
                         text = "0 NETWORK PERMISSIONS",
@@ -1015,7 +1125,7 @@ fun CandyPrivacyDetailsSection() {
         )
         PrivacyDetailCard(
             title = "No Analytics or Telemetry",
-            body = "No ads, no analytics SDKs, and no accounts. Flipp is open source so you can verify every line of code.",
+            body = "No ads, no analytics SDKs, and no accounts. Flipp is free software licensed under GNU AGPL-3.0 so you can verify every line of code.",
             accent = colors.candyMint
         )
     }

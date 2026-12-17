@@ -21,4 +21,16 @@ app/build
 test_output.txt
 .build-outputs/
 *.keystore.base64
+*.keystore
+*.p12
+*.pem
+*.apk
+*.aab
+*.ap_
+*.hprof
+.env.*
+!.env.example
+app/release/
+captures/
+Thumbs.db
 design-assets/

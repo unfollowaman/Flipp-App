@@ -1,0 +1,32 @@
+name: Feature Request
+description: Propose an offline-friendly enhancement or new capability for Flipp
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Flipp is strictly **100% offline, privacy-first, and licensed under GNU AGPL-3.0**. Proposals requiring network permissions, telemetry, or closed-source proprietary SDKs cannot be accepted.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or User Need
+      description: What workflow or limitation are you trying to solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: How should this work in Flipp's offline Candy Brutalism UI?
+    validations:
+      required: true
+  - type: checkboxes
+    id: alignment
+    attributes:
+      label: Architecture & Privacy Alignment
+      options:
+        - label: This feature can work 100% offline on-device without INTERNET permission or cloud APIs.
+          required: true
+        - label: Any dependencies required would be compatible with GNU AGPL-3.0.
+          required: true

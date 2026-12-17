@@ -1,0 +1,71 @@
+name: Bug Report
+description: Report a bug, crash, or accessibility issue in Flipp
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping improve Flipp!
+        **Security Reminder:** If you found a security vulnerability, please do **not** open a public issue — follow `SECURITY.md` instead. Also **never upload private or sensitive PDFs/photos** here.
+  - type: dropdown
+    id: tool
+    attributes:
+      label: Affected Area / Tool
+      options:
+        - App Shell (Home / Tools / Files / Settings)
+        - PDF Scanner
+        - PDF to Images
+        - Images to PDF
+        - PDF to Word
+        - PDF to Text
+        - Text to PDF
+        - Compress PDF
+        - Merge PDFs
+        - Split PDF
+        - Rearrange PDF
+        - Delete Pages
+        - Protect PDF
+        - Unlock PDF
+        - Sign PDF
+        - Edit PDF
+        - Add Page Numbers
+        - Add Watermark
+        - Open-Source Licenses & Notices
+        - Build / CI / Tests
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the Bug
+      description: Clear summary of what happened vs. what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open tool '...'
+        2. Select a sample PDF via SAF...
+        3. Tap '...'
+        4. Observe error/crash...
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Device, Android Version & App Version
+      placeholder: "e.g., Pixel 8, Android 15 (API 35), Flipp v1.0.0-dev"
+    validations:
+      required: true
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Privacy & Safety Check
+      options:
+        - label: I confirmed no personal/confidential PDFs, passwords, or keys are attached.
+          required: true
+        - label: I checked existing issues to avoid duplicates.
+          required: false

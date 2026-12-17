@@ -4,7 +4,7 @@
 
 ![Flipp Feature Graphic](store-assets/feature-graphic-1024x500.png)
 
-Flipp is a native Android application built with **Kotlin** and **Jetpack Compose** that performs all document scanning, conversion, organization, annotation, and encryption directly on the user's device. It declares **zero network permissions**, requires **no user accounts or cloud services**, accesses files exclusively through Android's **Storage Access Framework (SAF)**, and enforces a light-only **Candy Brutalism** interface styled with locally bundled **Bricolage Grotesque** typography.
+Flipp is a native Android application built with **Kotlin** and **Jetpack Compose** and licensed under **GNU AGPL-3.0**. It performs all document scanning, conversion, organization, annotation, and encryption directly on the user's device, declares **zero network permissions**, requires **no user accounts or cloud services**, accesses files exclusively through Android's **Storage Access Framework (SAF)**, and enforces a light-only **Candy Brutalism** interface styled with locally bundled **Bricolage Grotesque** and **Red Hat Mono** typography.
 
 ---
 
@@ -39,18 +39,24 @@ Most mobile document utilities route sensitive PDFs, receipts, contracts, and id
 - **Native Android, Not a Web Wrapper:** Every workflow executes natively on Android using `PdfRenderer`, `Bitmap`/`Canvas`, CameraX, ExifInterface, iTextG, and SpongyCastle. Nothing runs in a WebView or requires a browser or backend API.
 - **17 Implemented Offline Tools:** Covers document scanning, format conversion, page organization, AES-256 encryption/decryption, digital signatures, watermarks, page numbering, and freehand PDF annotations.
 - **Zero External Services:** No analytics, crash reporters, ad SDKs, remote font downloads, cloud sync, or authentication backends exist anywhere in the codebase.
-- **Candy Brutalism Design System:** High-contrast `2dp` `#0D0D0D` ink borders, hard-offset shadows, pastel candy accents, responsive phone/tablet navigation (`BottomNavBar` under `600dp`, `NavigationRail` at `600dp+`), and locally bundled static **Bricolage Grotesque** font weights.
+- **Candy Brutalism Design System:** High-contrast `2dp` `#111111` ink borders, hard-offset shadows, pastel candy accents, responsive phone/tablet navigation (`BottomNavBar` under `600dp`, `NavigationRail` at `600dp+`), and locally bundled static **Bricolage Grotesque** and **Red Hat Mono** fonts.
 
 ### Related Repository Documentation
 
 | Document | Purpose |
 | :--- | :--- |
+| [LICENSE](LICENSE) | Project license (**GNU Affero General Public License v3.0**) |
+| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | Complete runtime/test dependency audit, compatibility notes, and verbatim third-party license texts |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Contribution workflow, offline/licensing checks, and maintainer authority |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Contributor Covenant v2.1 community standards |
+| [SECURITY.md](SECURITY.md) | Offline threat model and private vulnerability reporting policy |
+| [CHANGELOG.md](CHANGELOG.md) | Keep a Changelog version history |
 | [AGENTS.md](AGENTS.md) | Contributor and AI agent coding standards, privacy constraints, and testing rules |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Historical system architecture overview |
-| [DESIGN.md](DESIGN.md) | Neobrutalist / Candy Brutalism design language and accessibility guidelines |
+| [DESIGN.md](DESIGN.md) | Historical Neobrutalist design language and accessibility guidelines |
 | [PRODUCT.md](PRODUCT.md) | Product vision, target personas, and strategic opportunities |
 | [REPORT.md](REPORT.md) | Historical security cleanup report |
-| [release-audit/POST_REMEDIATION_VERIFICATION.md](release-audit/POST_REMEDIATION_VERIFICATION.md) | Independent verification audit documenting test status, compliance obligations, and known defects |
+| [release-audit/POST_REMEDIATION_VERIFICATION.md](release-audit/POST_REMEDIATION_VERIFICATION.md) | Historical verification audit snapshot prior to subsequent remediations |
 
 ---
 
@@ -58,10 +64,10 @@ Most mobile document utilities route sensitive PDFs, receipts, contracts, and id
 
 - **Multi-Stage Offline PDF Scanner:** Live CameraX viewfinder with real-time Sobel document boundary detection, optional hands-free stability auto-capture (without blocking manual capture), 4-corner projective perspective unwarping, EXIF orientation correction, enhancement presets + manual sliders, multi-page review with PDF/image import mixing, freehand ink annotations, fixed-A4 PDF or JPG/PNG/ZIP export, and native Android Share Sheet integration.
 - **Complete PDF Conversion Suite:** PDF to PNG (ZIP), Images to PDF, PDF to Word (`.docx` text extraction), PDF to Text (`.txt` / clipboard), and Text to PDF.
-- **PDF Organization & Optimization:** Merge multiple PDFs, split by page range, visually rearrange pages, delete selected pages, and apply object-stream compression.
-- **Security & Signing:** On-device 256-bit AES PDF encryption (`Protect PDF`), local password removal (`Unlock PDF`), and drawn, typed, or image-based PDF signing (`Sign PDF`).
-- **Editing & Stamping:** Interactive per-page freehand drawing and floating text notes (`Edit PDF`), sequential page numbering (`Add Page Numbers`), and text/image watermarking for images (`Add Watermark`).
-- **4-Tab App Shell:** **Home** (quick-access grid, featured PDF Scanner card, and tool preview), **Tools** (searchable and filterable 17-tool directory), **Files** (ephemeral in-memory SAF file inspector), and **Settings** (privacy summary, scratch cache inspector/cleaner, and version details).
+- **PDF Organization & Optimization:** Merge multiple PDFs, split by page range, visually rearrange pages, delete selected pages, and apply lossless object-stream compression with actual before/after size measurements.
+- **Security & Signing:** On-device 256-bit AES PDF encryption (`Protect PDF`), local password removal (`Unlock PDF`), and drawn, typed, or image-based PDF signing with session-only saved signatures (`Sign PDF`).
+- **Editing & Stamping:** Interactive per-page freehand drawing, highlighting, shapes (`Rectangle`, `Circle`, `Arrow`), floating text notes, and undo/redo (`Edit PDF`), sequential page numbering (`Add Page Numbers`), and **text/image watermarking for both PDFs and images** (`Add Watermark`).
+- **4-Tab App Shell & Open-Source Disclosure:** **Home** (quick-access grid, featured PDF Scanner card, and tool preview), **Tools** (searchable and filterable 17-tool directory), **Files** (ephemeral in-memory SAF file inspector), and **Settings** (privacy commitment, scratch cache inspector/cleaner, GNU AGPL-3.0 summary, source repository link, and in-app **Open-Source Licenses & Acknowledgements** screen).
 
 ---
 
@@ -96,15 +102,15 @@ All 17 tools below are registered in `FlippToolCatalog.kt` and routed in `MainAc
 | :--- | :--- | :--- | :--- | :--- |
 | **Protect PDF** | `protect_pdf` (`ProtectPdfScreen`) | Single `.pdf` via SAF | Encrypts with user password using 256-bit AES (`PdfWriter.ENCRYPTION_AES_256`) backed by SpongyCastle (`scprov-jdk15on`, `scpkix-jdk15on`) | Encrypted `.pdf` |
 | **Unlock PDF** | `unlock_pdf` (`UnlockPdfScreen`) | Password-protected `.pdf` via SAF | Local decryption with user-supplied password via `PdfUtils.unlockPdf` | Unencrypted `.pdf` |
-| **Sign PDF** | `sign_pdf` (`SignPdfScreen`) | Single `.pdf` (+ optional signature image via SAF) | Draw freehand signature, type italic-serif signature, or import a signature image; select target page and stamp overlay via `PdfUtils.signPdf` | Signed `.pdf` |
+| **Sign PDF** | `sign_pdf` (`SignPdfScreen`) | Single `.pdf` (+ optional signature image via SAF) | Draw freehand signature, type italic-serif signature, or import a signature image (with session-only saved signatures); select target page and stamp overlay via `PdfUtils.signPdf` | Signed `.pdf` |
 
 ### Edit (3 Tools)
 
 | Tool | Screen Key & Composable | Input | Controls & Processing | Output |
 | :--- | :--- | :--- | :--- | :--- |
-| **Edit PDF** | `edit_pdf` (`EditPdfScreen`) | Single `.pdf` via SAF | Per-page Compose `Canvas` overlay using normalized `PageViewport` coordinates and Activity-scoped `EditPdfAnnotationViewModel`; freehand pen (4 colors) and floating text notes exported as vector overlays via `PdfUtils.stampAnnotationsOnPdfPages` | Annotated `.pdf` |
+| **Edit PDF** | `edit_pdf` (`EditPdfScreen`) | Single `.pdf` via SAF | Per-page Compose `Canvas` overlay using normalized `PageViewport` coordinates and Activity-scoped `EditPdfAnnotationViewModel`; freehand Draw, Highlight, Shapes (`Rectangle`, `Circle`, `Arrow`), draggable floating text notes, and Undo/Redo exported as rotation-aware vector overlays via `PdfUtils.stampAnnotationsOnPdfPages` | Annotated `.pdf` |
 | **Add Page Numbers** | `add_page_num` (`AddPageNumScreen`) | Single `.pdf` via SAF | Stamps sequential Helvetica Bold page numbers across 6 anchor positions (`Top`/`Bottom` × `Left`/`Center`/`Right`) with custom starting number | Numbered `.pdf` |
-| **Add Watermark** | `add_watermark` (`AddWatermarkScreen`) | Single image (`image/*`) + optional watermark image via SAF | Text watermark (content, 4 colors, size, opacity, rotation) or image watermark (bounds-downsampled + single-pass `Matrix` transform) across 7 anchor positions via `ImageUtils.addWatermark` | Watermarked image (`.jpg` / `.png`) |
+| **Add Watermark** | `add_watermark` (`AddWatermarkScreen`) | Single `.pdf` or image (`image/*`) (+ optional watermark image via SAF) | For **PDFs**: text watermark with `Diagonal`, `Center`, or `Tiled` placement, font size, and opacity via `PdfUtils.addWatermarkToPdf`. For **images**: text or bounds-downsampled image watermark with color, opacity, rotation, and 7 anchor positions via `ImageUtils.addWatermark` | Watermarked `.pdf` or image (`.jpg` / `.png`) |
 
 ---
 
@@ -163,13 +169,13 @@ All versions are centralized in [`gradle/libs.versions.toml`](gradle/libs.versio
 
 | Component | Version / Configuration | Responsibility |
 | :--- | :--- | :--- |
-| **Language** | Kotlin `2.2.10` | Application logic, Compose UI, coroutines, image/geometry processing |
+| **Language** | Kotlin `2.4.21` | Application logic, Compose UI, coroutines, image/geometry processing |
 | **UI Framework** | Jetpack Compose (BOM `2024.09.00`) + Material 3 | Declarative UI, Canvas overlays, adaptive layouts |
 | **Android Gradle Plugin** | `9.1.1` | Android compilation, R8 minification, APK/AAB packaging |
 | **Gradle Wrapper** | `9.3.1` | Reproducible local and CI builds |
 | **Android SDK Targets** | `minSdk = 26`, `targetSdk = 36`, `compileSdk = 36.1` | Android 8.0 Oreo through Android 16 support |
 | **Bytecode Target** | Java 11 (`sourceCompatibility` / `targetCompatibility`) | Built with JDK 17+ (CI uses Temurin JDK 17) |
-| **Typography** | Locally bundled static **Bricolage Grotesque** (`.ttf` in `res/font/`) | Zero-network custom typography across Light through ExtraBold weights |
+| **Typography** | Locally bundled static **Bricolage Grotesque** (6 weights) + **Red Hat Mono** (`.ttf` in `res/font/`) | Zero-network custom typography (SIL OFL 1.1) |
 
 ### Runtime Dependencies
 
@@ -259,7 +265,13 @@ flowchart TB
 ```text
 Flipp/
 ├── .github/
+│   ├── ISSUE_TEMPLATE/
+│   │   ├── bug_report.yml                   # Structured bug report template
+│   │   ├── feature_request.yml              # Offline-aligned feature request template
+│   │   └── config.yml                       # Redirects security issues to SECURITY.md
+│   ├── PULL_REQUEST_TEMPLATE.md             # PR checklist (offline, AGPL-3.0, a11y, tests)
 │   └── workflows/
+│       ├── ci.yml                           # PR & main branch build, test, lint & offline check
 │       └── release.yml                      # Tag-triggered CI test, sign, and GitHub Release workflow
 ├── .Jules/
 │   ├── bolt.md                              # Memory & bitmap performance optimization notes
@@ -276,7 +288,7 @@ Flipp/
 │       ├── main/
 │       │   ├── AndroidManifest.xml          # CAMERA (optional), allowBackup=false, FileProvider
 │       │   ├── java/com/example/
-│       │   │   ├── MainActivity.kt          # Entry point, adaptive shell, 17-tool router
+│       │   │   ├── MainActivity.kt          # Entry point, adaptive shell, 17-tool + licenses router
 │       │   │   ├── PdfUtils.kt              # Core iTextG + PdfRenderer PDF engine
 │       │   │   ├── ImageUtils.kt            # Canvas/Matrix image watermarking engine
 │       │   │   ├── FileUtils.kt             # SAF filename and file-size helpers
@@ -286,27 +298,23 @@ Flipp/
 │       │   │   ├── EditPdfAnnotationViewModel.kt # Activity-scoped Edit PDF state
 │       │   │   ├── UiComponents.kt          # Reusable tool scaffold & brutalist controls
 │       │   │   ├── AppLogger.kt             # Privacy-safe logging wrapper
-│       │   │   ├── scanner/
-│       │   │   │   ├── ScannerModels.kt
-│       │   │   │   ├── DocumentEdgeDetector.kt
-│       │   │   │   ├── PerspectiveTransformer.kt
-│       │   │   │   ├── DocumentImageProcessor.kt
-│       │   │   │   ├── ScannerPdfEngine.kt
-│       │   │   │   ├── ScannerShareHelper.kt
-│       │   │   │   ├── PdfScannerViewModel.kt
-│       │   │   │   └── ui/                  # Camera, Edit, Review, Annotate, Export, Root screen
-│       │   │   ├── screens/                 # 16 tool screens, HomeShellScreens, ToolsFilesSettingsScreens, FlippToolCatalog
+│       │   │   ├── scanner/                 # Edge detector, homography warp, ViewModel, scanner UI
+│       │   │   ├── screens/                 # 16 tool screens, Home/Tools/Files/Settings, OpenSourceLicensesScreen, FlippToolCatalog
 │       │   │   └── ui/
-│       │   │       ├── components/          # CandyComponents.kt, CandyIcons.kt
+│       │   │       ├── components/          # CandyComponents.kt, CandyIcons.kt, ToolChrome.kt
 │       │   │       └── theme/               # Color.kt, DesignTokens.kt, Theme.kt, Type.kt
 │       │   └── res/
-│       │       ├── font/                    # Locally bundled Bricolage Grotesque static .ttf weights
-│       │       ├── values/                  # strings.xml, themes.xml
+│       │       ├── font/                    # Locally bundled Bricolage Grotesque & Red Hat Mono .ttf files
+│       │       ├── raw/                     # Bundled offline agpl_3_0.txt & third_party_notices.txt
+│       │       ├── values/                  # strings.xml, themes.xml, colors.xml
 │       │       └── xml/                     # file_paths.xml, backup_rules.xml, data_extraction_rules.xml
-│       ├── test/java/com/example/           # 28 unit, Robolectric, Compose UI, & Roborazzi test suites (171 tests)
+│       ├── test/java/com/example/           # 36 unit, Robolectric, Compose UI, & Roborazzi test files (234 tests)
 │       └── androidTest/java/com/example/    # Instrumented test scaffold
 ├── store-assets/                            # Play Store icon (512px), feature graphic (1024x500), copy, static privacy-policy.html
-├── release-audit/                           # Remediation and post-remediation verification reports
+├── release-audit/                           # Audit, engine feasibility, and remediation verification reports
+├── LICENSE                                  # Verbatim GNU Affero General Public License v3.0
+├── THIRD_PARTY_NOTICES.md                   # Complete dependency audit & third-party license texts
+├── CHANGELOG.md / CODE_OF_CONDUCT.md / CONTRIBUTING.md / SECURITY.md
 ├── AGENTS.md / ARCHITECTURE.md / DESIGN.md / PRODUCT.md / REPORT.md
 ├── build.gradle.kts
 ├── settings.gradle.kts
@@ -331,11 +339,12 @@ Flipp/
 ### 1. Clone and Open
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/flipp-app/flipp.git   # Maintainer note: update if hosted at another GitHub URL
 cd Flipp
 ```
 
 Open the repository root in **Android Studio**, allow Gradle sync to complete, and run the `app` configuration on an emulator or physical Android device.
+*(Note: No `.git` remote is configured inside this offline source snapshot; maintainers configure the canonical remote URL in `app/src/main/res/values/strings.xml` under `flipp_source_repository_url`.)*
 
 ### 2. Build Debug APK
 
@@ -353,7 +362,7 @@ app/build/outputs/apk/debug/app-debug.apk
 
 ### 3. Run Unit, Robolectric, and Compose UI Tests
 
-Flipp includes **28 test classes (171 tests)** covering PDF encryption/decryption, merging/splitting/numbering/extraction, image watermarking, annotation geometry, scratch-file confinement and symlink safety, edge detection, homography unwarping, image enhancements, fixed-A4 PDF scanner export, manifest security, accessibility semantics, and Compose UI workflows:
+Flipp includes **36 test files (234 tests)** covering PDF encryption/decryption, merging/splitting/numbering/extraction, PDF & image watermarking, annotation geometry and continuous dragging, scratch-file confinement and symlink safety, edge detection, homography unwarping, image enhancements, fixed-A4 PDF scanner export, manifest security, accessibility semantics, Open-Source Licenses UI, and Compose UI workflows:
 
 ```bash
 ./gradlew testDebugUnitTest
@@ -454,9 +463,15 @@ Because Flipp is a native Android application (not a web app), compatibility dep
 
 ## 14. Deployment and Release Pipeline
 
-Automated releases are configured in [`.github/workflows/release.yml`](.github/workflows/release.yml) using GitHub Actions.
+Continuous integration and automated releases are configured under `.github/workflows/`:
 
-### Release Trigger
+### Pull Request & Branch CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml))
+Triggered automatically on `pull_request` and `push` to `main` / `master`:
+1. Verifies `LICENSE` (GNU AGPL-3.0), `THIRD_PARTY_NOTICES.md`, and bundled `res/raw` license files are present.
+2. Verifies `app/src/main/AndroidManifest.xml` declares zero `INTERNET` or `ACCESS_NETWORK_STATE` permissions.
+3. Builds the debug APK (`./gradlew assembleDebug`), runs `./gradlew testDebugUnitTest`, and runs `./gradlew lintDebug`.
+
+### Tag-Triggered Release ([`.github/workflows/release.yml`](.github/workflows/release.yml))
 
 Push a semantic version tag matching `vX.Y.Z`:
 
@@ -465,13 +480,13 @@ git tag v1.0.1
 git push origin v1.0.1
 ```
 
-### Required GitHub Repository Secrets
+#### Required GitHub Repository Secrets
 
 - `KEYSTORE_BASE64` — Base64-encoded upload keystore (`my-upload-key.jks`, key alias `upload`)
 - `STORE_PASSWORD` — Keystore password
 - `KEY_PASSWORD` — Upload key password
 
-### Automated Pipeline Steps
+#### Automated Release Pipeline Steps
 
 1. Checks out source and configures Eclipse Temurin JDK 17 with Gradle caching.
 2. Decodes `KEYSTORE_BASE64` to `my-upload-key.jks`.
@@ -488,36 +503,28 @@ git push origin v1.0.1
 - **AES-256 Encryption:** `Protect PDF` uses `PdfWriter.ENCRYPTION_AES_256` via iTextG and SpongyCastle (`1.47.0.2`).
 - **Path Traversal & Symlink Defense:** `ScratchFileManager` validates filename prefixes/suffixes against strict regex allowlists, verifies canonical parent directory containment (`validateChildPath`), and detects/unlinks symbolic links via `Files.isSymbolicLink` without traversing targets.
 - **Zero Suppressed Crypto Warnings in R8:** `app/proguard-rules.pro` does not suppress missing-class warnings for `org.spongycastle` or `com.itextpdf`.
-- **Important Security Caveat:** `scprov-jdk15on` / `scpkix-jdk15on` `1.47.0.2` and `itextg:5.5.10` are legacy Java libraries no longer receiving upstream security patches. While offline execution eliminates remote network exploitation, untrusted or deliberately malformed local PDFs are parsed by legacy ASN.1/PDF parser code.
+- **Important Security Caveat:** `scprov-jdk15on` / `scpkix-jdk15on` `1.47.0.2` and `itextg:5.5.10` are legacy Java libraries no longer receiving upstream security patches. While offline execution eliminates remote network exploitation, untrusted or deliberately malformed local PDFs are parsed by legacy ASN.1/PDF parser code. See [`SECURITY.md`](SECURITY.md) for private vulnerability reporting.
 
 ---
 
 ## 16. Limitations and Known Issues
 
-Based on direct code inspection and [`release-audit/POST_REMEDIATION_VERIFICATION.md`](release-audit/POST_REMEDIATION_VERIFICATION.md):
+Based on direct code inspection:
 
 1. **No Optical Character Recognition (OCR):** `PDF to Text`, `PDF to Word`, and `PDF Scanner` do not include OCR. Text extraction works only on PDFs containing embedded digital text streams.
-2. **Edit PDF Is Overlay-Only (+ Known Defects):** `Edit PDF` adds new freehand strokes and floating text notes on top of pages; it cannot detect or inline-edit existing PDF text. Two known defects remain in `EditPdfScreen` / `PdfUtils.drawPdfText`:
-   - Exported text annotations use an unrotated text matrix (`setTextMatrix(x, y)`), causing text on pages with `/Rotate` 90°/180°/270° to render rotated.
-   - The text-note drag `pointerInput` keys on `currentTextAnnotation.position`, interrupting continuous dragging.
-3. **Compress PDF Compression Scope:** `PdfUtils.compressPdf` applies iTextG level-9 object-stream compression regardless of the selected UI preset (it does not perform lossy image downsampling) and sets global static `PdfReader.unethicalreading = true`.
+2. **Edit PDF Is Overlay-Only:** `Edit PDF` adds new freehand strokes, highlights, shapes (`Rectangle`, `Circle`, `Arrow`), and draggable floating text notes with undo/redo on top of pages; it cannot detect or inline-edit pre-existing PDF text streams.
+3. **Compress PDF Compression Scope:** `PdfUtils.compressPdf` applies lossless iTextG level-9 object-stream compression (no lossy image downsampling) and sets global static `PdfReader.unethicalreading = true` in `PdfUtils.kt`.
 4. **PDF to Word Scope:** Generates a clean paragraph-only `.docx` from extracted text; tables, multi-column layouts, embedded images, and custom fonts are not reconstructed.
-5. **Add Watermark Input Scope:** `AddWatermarkScreen` currently operates on image files (`image/*`); although `PdfUtils.addWatermarkToPdf` exists in the engine, it is not yet wired to the UI screen.
-6. **Scratch Artifact Persistence Across Configuration Changes:** On the 15 `ScratchArtifactState`-backed tool screens (outside `PdfScannerScreen`, which uses a `ViewModel`), rotating the device on the Completed screen or tapping Download a second time clears the temporary artifact while `stage` stays on Completed, which can produce a 0-byte SAF export if tapped again.
-7. **On-Device Memory Bounds:** Processing very large documents (hundreds of high-DPI pages or many 50MP+ photos) is bounded by device RAM.
-8. **Play Store Submission Gaps:** `store-assets/` contains a verified 512×512 icon, 1024×500 feature graphic, listing copy, and static `privacy-policy.html`, but lacks genuine Android phone screenshots and a publicly hosted HTTPS Privacy Policy URL.
-9. **Physical Device Verification:** CI runs JVM/Robolectric tests only; on-device verification of CameraX, R8 release builds on ART, and OEM SAF providers must be performed manually on physical devices or emulators.
+5. **On-Device Memory Bounds:** Processing very large documents (hundreds of high-DPI pages or many 50MP+ photos) is bounded by device RAM.
+6. **External Hosting & Play Store Readiness:** `store-assets/` contains a 512×512 icon, 1024×500 feature graphic, listing copy, and static `privacy-policy.html`, but still requires genuine Android phone screenshots, a publicly hosted HTTPS Privacy Policy URL, and maintainer configuration of the live GitHub repository URL (`flipp_source_repository_url` in `strings.xml`) before public store submission.
+7. **Physical Device Verification:** Container/CI verification runs JVM and Robolectric tests only; on-device verification of CameraX, R8 release builds on ART, and OEM SAF providers must be performed on physical devices or emulators.
 
 ---
 
 ## 17. Roadmap
 
-Supported by [`PRODUCT.md`](PRODUCT.md) and [`release-audit/POST_REMEDIATION_VERIFICATION.md`](release-audit/POST_REMEDIATION_VERIFICATION.md), planned or candidate future improvements include:
-
-- **Remediation of Audited Defects:** Fixing rotated-page text annotation export, continuous text-note dragging, `ScratchArtifactState` rotation/re-download handling, and `ProtectPdfScreen`/`UnlockPdfScreen` validation UX.
-- **PDF Engine Modernization:** Evaluating migration from AGPLv3 `itextg:5.5.10` + legacy SpongyCastle `1.47.0.2` to a permissively licensed, actively maintained PDF and crypto stack.
-- **Lossy Image Recompression in Compress PDF:** Differentiating `RECOMMENDED` vs. `MAXIMUM` presets with real image downsampling/recompression.
-- **PDF Watermarking UI Support:** Exposing `PdfUtils.addWatermarkToPdf` in `AddWatermarkScreen` alongside image watermarking.
+- **PDF Engine Modernization (Future Phase):** Evaluating migration from AGPL-3.0 `itextg:5.5.10` + legacy SpongyCastle `1.47.0.2` (tracked in `release-audit/PDF Engine Feasibility.md` and `release-audit/Hybrid Engine Technical Validation.md`).
+- **Compress PDF Enhancements:** Optional lossy image downsampling presets and isolating `PdfReader.unethicalreading` usage.
 - **Offline On-Device OCR (Future):** Optional local text recognition for scanned documents without cloud uploads.
 - **Tool Chaining (Future):** Passing outputs directly between Flipp utilities without intermediate user save/re-pick steps.
 
@@ -525,14 +532,14 @@ Supported by [`PRODUCT.md`](PRODUCT.md) and [`release-audit/POST_REMEDIATION_VER
 
 ## 18. Contributing Guidelines
 
-Please read [AGENTS.md](AGENTS.md) before opening a pull request. Core contributor requirements:
+Please read [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and [`AGENTS.md`](AGENTS.md) before opening a pull request. Repository **maintainers retain final authority** over architecture, approvals, merges, and releases. Core contributor requirements:
 
 1. **Preserve Offline Privacy:** Never add `android.permission.INTERNET`, analytics, telemetry, or network libraries (`Retrofit`, `OkHttp`, `Ktor`).
-2. **Use the Version Catalog:** Declare all library and plugin versions in `gradle/libs.versions.toml` rather than hardcoding version strings in `app/build.gradle.kts`.
+2. **Maintain GNU AGPL-3.0 Compliance:** All contributions are licensed under GNU AGPL-3.0; document any dependency updates in `gradle/libs.versions.toml` and `THIRD_PARTY_NOTICES.md`.
 3. **Manage Resources Safely:** Wrap streams, `ParcelFileDescriptor`, `PdfRenderer`, `PdfReader`, and `PdfStamper` in `.use { ... }` or `try`/`finally` blocks, and route temporary files through `ScratchFileManager`.
-4. **Maintain WCAG 2.1 AA Accessibility:** Ensure all interactive controls meet a `48dp × 48dp` minimum touch target, provide meaningful `contentDescription` strings, and use `Modifier.selectable` with `Role.RadioButton` for option grids.
-5. **Test Every Change:** Add or update unit/Robolectric/Compose tests under `app/src/test/java/com/example/` and confirm `./gradlew testDebugUnitTest` passes cleanly.
-6. **Commit Hygiene:** Use Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`) and never commit keystores, `local.properties`, or build outputs.
+4. **Maintain WCAG 2.1 AA Accessibility:** Ensure all interactive controls meet a `48dp × 48dp` minimum touch target, provide meaningful `contentDescription` strings, and use `Modifier.selectable` with `Role.RadioButton` / `Role.Tab`.
+5. **Test Every Change:** Add or update unit/Robolectric/Compose tests under `app/src/test/java/com/example/` and confirm `./gradlew assembleDebug`, `./gradlew testDebugUnitTest`, and `./gradlew lintDebug` pass cleanly.
+6. **Commit Hygiene:** Use Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`, `ci:`) and never commit keystores, `local.properties`, or build outputs.
 
 ---
 
@@ -540,13 +547,13 @@ Please read [AGENTS.md](AGENTS.md) before opening a pull request. Core contribut
 
 ### Project License
 
-No root `LICENSE` file is currently present in this repository. Before public or store distribution, add an explicit project license compatible with all bundled dependencies.
+Flipp is free software licensed under the **GNU Affero General Public License, Version 3.0 (GNU AGPL-3.0)**. See [`LICENSE`](LICENSE) for the complete license text.
 
-### Third-Party Dependency Licensing Notice
+### Third-Party Dependency & Asset Notices
 
-Flipp bundles the following notable open-source libraries:
+Complete dependency inventories (all 108 release runtime artifacts, native `.so` binaries, test-only dependencies), compatibility notes, and verbatim license texts are maintained in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and bundled inside the app under **Settings → Open-Source Licenses & Notices**. Notable components include:
 
-- **iTextG (`com.itextpdf:itextg:5.5.10`):** Licensed under **GNU AGPLv3** (strong copyleft). Distributing compiled builds containing iTextG requires full AGPLv3 compliance or an appropriate commercial license.
-- **SpongyCastle (`com.madgag:scprov-jdk15on`, `scpkix-jdk15on` `1.47.0.2`):** MIT-style (Bouncy Castle) license.
-- **AndroidX, Jetpack Compose, Material 3, CameraX, ExifInterface, Kotlin Coroutines:** Apache License 2.0.
-- **Bricolage Grotesque Font:** Bundled locally as static `.ttf` files (SIL Open Font License 1.1).
+- **iTextG (`com.itextpdf:itextg:5.5.10`):** **GNU AGPL-3.0** (with Section 7(a) & 7(b) additions; includes embedded `NOTICE.txt` attributions for Adobe XMP, Sun/JAI codecs, LIBTIFF, Unicode Data Files, and Deutsche Bahn).
+- **SpongyCastle (`com.madgag:scprov-jdk15on`, `scpkix-jdk15on`, `sc-light-jdk15on` `1.47.0.2`):** **MIT / Bouncy Castle License**.
+- **AndroidX, Jetpack Compose, Material 3, CameraX (`libimage_processing_util_jni.so`, `libsurface_util_jni.so`), ExifInterface, Graphics-Path (`libandroidx.graphics.path.so`), Kotlin Stdlib & Kotlinx Coroutines:** **Apache License, Version 2.0**.
+- **Bricolage Grotesque & Red Hat Mono Fonts:** Bundled locally as static `.ttf` files under the **SIL Open Font License 1.1** (`Bricolage Grotesque Project Authors`, `Red Hat Project Authors`).

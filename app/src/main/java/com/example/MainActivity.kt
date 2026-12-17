@@ -41,6 +41,7 @@ import com.example.screens.FlippTopShellHeader
 import com.example.screens.RootTab
 import com.example.screens.SessionInspectedFile
 import com.example.screens.SettingsScreen
+import com.example.screens.OpenSourceLicensesScreen
 import com.example.scanner.ui.PdfScannerScreen
 import com.example.screens.ToolsDirectoryScreen
 import com.example.ui.theme.AppThemeMode
@@ -152,6 +153,7 @@ fun MainApp(
                 "rearrange_pdf" -> RearrangePdfScreen(onBack = onBackFromTool)
                 "edit_pdf" -> EditPdfScreen(onBack = onBackFromTool)
                 "pdf_scanner" -> PdfScannerScreen(onBack = onBackFromTool)
+                "open_source_licenses" -> OpenSourceLicensesScreen(onBack = onBackFromTool)
                 else -> activeToolScreen = null
             }
         }
@@ -218,6 +220,7 @@ fun MainApp(
                     RootTab.SETTINGS -> SettingsScreen(
                         themeMode = themeMode,
                         onThemeModeChange = onThemeModeChange,
+                        onOpenLicenses = { activeToolScreen = "open_source_licenses" },
                         contentPadding = innerPadding
                     )
                 }

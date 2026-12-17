@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">Flipp</string>
+    <string name="flipp_license_name">GNU AGPL-3.0</string>
+    <string name="flipp_license_summary">Flipp is free software licensed under the GNU Affero General Public License v3.0 (GNU AGPL-3.0).</string>
+    <!-- Maintainer setup note: Update this URL to your canonical public GitHub repository before store release. -->
+    <string name="flipp_source_repository_url" translatable="false">https://github.com/flipp-app/flipp</string>
 </resources>

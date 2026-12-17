@@ -1,0 +1,55 @@
+# Security Policy
+
+## Flipp's Threat Model & Offline Architecture
+
+Flipp is designed as a **100% offline Android document utility**:
+- Declares **zero `INTERNET` or `ACCESS_NETWORK_STATE` permissions** (`app/src/main/AndroidManifest.xml`).
+- Includes **no networking, telemetry, analytics, or advertising SDKs**.
+- Reads and saves user files exclusively through Android's Storage Access Framework (`OpenDocument`, `OpenMultipleDocuments`, `CreateDocument`).
+- Isolates temporary working artifacts inside `cacheDir/flipp_scratch_v1/operation-<uuid>/` with canonical path validation and symlink-safe cleanup (`ScratchFileManager`).
+- Disables Android cloud backups and device-transfer extraction (`android:allowBackup="false"`, `backup_rules.xml`, `data_extraction_rules.xml`).
+
+Because Flipp executes offline on local files, the primary security boundary is **safe parsing and processing of potentially malformed or untrusted PDFs, images, and filenames**.
+
+---
+
+## Supported Versions
+
+Security fixes are targeted to the latest development branch and the most recent tagged release (`vX.Y.Z`):
+
+| Version | Supported |
+| :--- | :--- |
+| Latest `main` / current `vX.Y.Z` release | Yes |
+| Older tags & unmaintained forks | No |
+
+---
+
+## Reporting a Vulnerability
+
+**Please do NOT open a public GitHub issue for security vulnerabilities.**
+
+To report a security issue privately:
+1. Use GitHub's **Private Vulnerability Reporting** feature on the repository's **Security** tab (*Report a vulnerability*).
+2. If Private Vulnerability Reporting is not enabled on the mirror you are viewing, contact the maintainer using the Developer Contact listed on Flipp's release listing and include `[SECURITY]` in the subject line.
+
+*(Maintainer setup note: Enable GitHub Private Vulnerability Reporting in repository settings and add a dedicated security email address here before public launch.)*
+
+### What to Include
+- Affected Flipp version (`BuildConfig.VERSION_NAME` / tag) and Android API level
+- Affected component or tool (e.g., `PdfUtils`, `ScratchFileManager`, `PdfScannerViewModel`, `EditPdfScreen`)
+- Minimal, redacted proof-of-concept steps or synthetic test file (**do not send real sensitive personal documents**)
+- Expected vs. actual impact (crash, path traversal, plaintext leakage, encryption bypass, etc.)
+
+### Response Expectations
+- Maintainers aim to acknowledge private reports within **5 business days**, assess severity and reproducibility, prepare a fix, and coordinate disclosure once a patched release is ready.
+- Maintainers retain final responsibility for severity triage and release timing.
+
+---
+
+## Known Legacy Parser & Crypto Disclosure
+
+Flipp currently uses:
+- `com.itextpdf:itextg:5.5.10` (GNU AGPL-3.0)
+- `com.madgag:scprov-jdk15on:1.47.0.2` and `scpkix-jdk15on:1.47.0.2`
+
+Both libraries are legacy upstream releases that no longer receive security updates. While Flipp's zero-`INTERNET` architecture eliminates remote network exploitation paths, crafted or malicious local PDF files are still parsed on-device by legacy PDF and ASN.1/crypto code. Evaluating replacement engines is scoped outside this open-source foundation phase and tracked in `release-audit/PDF Engine Feasibility.md` and `release-audit/Hybrid Engine Technical Validation.md`.

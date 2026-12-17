@@ -1,0 +1,71 @@
+name: Android CI
+
+on:
+  pull_request:
+    branches:
+      - main
+      - master
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Build, Test & Offline Compliance
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Grant Execute Permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Verify License & Third-Party Notice Files
+        run: |
+          test -s LICENSE
+          grep -q "GNU AFFERO GENERAL PUBLIC LICENSE" LICENSE
+          test -s THIRD_PARTY_NOTICES.md
+          test -s app/src/main/res/raw/agpl_3_0.txt
+          test -s app/src/main/res/raw/third_party_notices.txt
+
+      - name: Verify Zero Network Permissions in Manifest
+        run: |
+          if grep -qE "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE)" app/src/main/AndroidManifest.xml; then
+            echo "Error: Network permissions are strictly prohibited in AndroidManifest.xml"
+            exit 1
+          fi
+
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Run Unit and Robolectric Tests
+        run: ./gradlew testDebugUnitTest --no-daemon
+
+      - name: Run Android Lint
+        run: ./gradlew lintDebug --no-daemon
+
+      - name: Upload Failure Reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-reports
+          path: |
+            app/build/reports/tests/
+            app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
