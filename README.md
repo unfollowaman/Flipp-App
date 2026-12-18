@@ -63,7 +63,7 @@ Most mobile document utilities route sensitive PDFs, receipts, contracts, and id
 ## 2. Key Features and Capabilities
 
 - **Multi-Stage Offline PDF Scanner:** Live CameraX viewfinder with real-time Sobel document boundary detection, optional hands-free stability auto-capture (without blocking manual capture), 4-corner projective perspective unwarping, EXIF orientation correction, enhancement presets + manual sliders, multi-page review with PDF/image import mixing, freehand ink annotations, fixed-A4 PDF or JPG/PNG/ZIP export, and native Android Share Sheet integration.
-- **Complete PDF Conversion Suite:** PDF to PNG (ZIP), Images to PDF, PDF to Word (`.docx` text extraction), PDF to Text (`.txt` / clipboard), and Text to PDF.
+- **Complete PDF Conversion Suite:** PDF to Images (PNG / JPG ZIP), Images to PDF, PDF to Word (`.docx` text extraction), PDF to Text (`.txt` / clipboard), and Text to PDF.
 - **PDF Organization & Optimization:** Merge multiple PDFs, split by page range, visually rearrange pages, delete selected pages, and apply lossless object-stream compression with actual before/after size measurements.
 - **Security & Signing:** On-device 256-bit AES PDF encryption (`Protect PDF`), local password removal (`Unlock PDF`), and drawn, typed, or image-based PDF signing with session-only saved signatures (`Sign PDF`).
 - **Editing & Stamping:** Interactive per-page freehand drawing, highlighting, shapes (`Rectangle`, `Circle`, `Arrow`), floating text notes, and undo/redo (`Edit PDF`), sequential page numbering (`Add Page Numbers`), and **text/image watermarking for both PDFs and images** (`Add Watermark`).
@@ -80,7 +80,7 @@ All 17 tools below are registered in `FlippToolCatalog.kt` and routed in `MainAc
 | Tool | Screen Key & Composable | Input | Controls & Processing | Output |
 | :--- | :--- | :--- | :--- | :--- |
 | **PDF Scanner** | `pdf_scanner` (`PdfScannerScreen`) | Device camera (CameraX) and/or SAF multi-import (`PDF`, `JPG`, `PNG`, `WEBP`) | Real-time Sobel edge detection (`DocumentEdgeDetector`), optional hands-free stability capture, flash (`Off`/`Auto`/`On`), 4-corner projective homography unwarping (`PerspectiveTransformer`), 90° rotation, EXIF correction, presets (`Original`, `Document`, `Grayscale`, `B&W`), manual sliders (`Brightness`, `Contrast`, `Sharpness`, `Threshold`), multi-page reorder/duplicate/replace/delete, freehand pen/eraser with 40-step undo/redo | Fixed **A4 (`595 × 842 pt`)** `.pdf` (preserving aspect ratio + vector ink), `.jpg`/`.png` single image, or uncompressed `.zip` via SAF or `FileProvider` Share Sheet |
-| **PDF to Images** | `pdf_png` (`PdfToPngScreen`) | Single `.pdf` via SAF | Native `PdfRenderer` rasterization at `1x`, `2x`, or `3x` scale; packaged with `Deflater.NO_COMPRESSION` | `.zip` archive of page PNGs |
+| **PDF to Images** | `pdf_png` (`PdfToPngScreen`) | Single `.pdf` via SAF | Native `PdfRenderer` rasterization to `PNG` (`Deflater.NO_COMPRESSION`) or `JPG` (`85%` quality) at `1x`, `2x`, or `3x` scale via `PdfUtils.convertPdfToImages` | `.zip` archive of page PNG or JPG images |
 | **Images to PDF** | `image_pdf` (`ImagesToPdfScreen`) | Multiple images via SAF (`OpenMultipleDocuments`) | Reorderable image queue with `A4`, `Letter`, or `Auto` page sizing via iTextG | `.pdf` |
 | **PDF to Word** | `pdf_word` (`PdfToWordScreen`) | Single `.pdf` via SAF | Extracts embedded digital text via `PdfTextExtractor` and builds an offline OOXML ZIP (`[Content_Types].xml`, `_rels/.rels`, `word/document.xml`) | `.docx` (text paragraphs only; no OCR or layout reconstruction) |
 | **PDF to Text** | `pdf_text` (`PdfToTextScreen`) | Single `.pdf` via SAF | Extracts selectable embedded text page-by-page with live preview and clipboard copy; writes directly to SAF with zero temp files | Clipboard text or `.txt` |
@@ -186,7 +186,7 @@ All versions are centralized in [`gradle/libs.versions.toml`](gradle/libs.versio
 | `androidx.core:core-ktx` | `1.18.0` | `FileProvider`, `IntentCompat`, and AndroidX KTX extensions |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-android` / `core` | `1.10.2` | Off-main-thread file I/O, PDF processing, and bitmap rendering (`Dispatchers.IO` / `Dispatchers.Default`) |
 | `com.itextpdf:itextg` | `5.5.10` | PDF creation, merging, splitting, reordering, page deletion, page numbering, text extraction, object-stream compression, vector annotation stamping, and AES-256 encryption |
-| `com.madgag:scprov-jdk15on` & `scpkix-jdk15on` | `1.47.0.2` | SpongyCastle JCE/PKIX crypto providers required by iTextG for AES-256 PDF protection and decryption |
+| `com.madgag:scprov-jdk15on`, `scpkix-jdk15on` & `sc-light-jdk15on` *(transitive)* | `1.47.0.2` | SpongyCastle JCE/PKIX/lightweight crypto providers required by iTextG for AES-256 PDF protection and decryption |
 | `androidx.camera:camera-core` / `camera2` / `lifecycle` / `view` | `1.4.2` | Offline CameraX viewfinder (`PreviewView`), still image capture (`ImageCapture`), and live YUV frame analysis (`ImageAnalysis`) for PDF Scanner |
 | `androidx.exifinterface:exifinterface` | `1.3.7` | Reads camera/gallery EXIF orientation tags so scanned and imported images render upright |
 
