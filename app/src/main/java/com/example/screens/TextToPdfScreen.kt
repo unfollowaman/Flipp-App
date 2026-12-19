@@ -58,13 +58,16 @@ import com.example.ui.components.StitchSelectedDocumentCard
 import com.example.ui.components.StitchStickyActionFooter
 import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -78,7 +81,7 @@ fun TextToPdfScreen(onBack: () -> Unit) {
 
     // 1: Composer, 2: Formatting Options, 3: Processing, 4: Completed, 5: Error
     var stage by rememberSaveable { mutableIntStateOf(1) }
-    var textInput by rememberSaveable { mutableStateOf("") }
+    var textInput by rememberToolTextState("text_pdf", "input")
 
     var pageSizeSelection by rememberSaveable { mutableStateOf("A4") }
     var marginOption by rememberSaveable { mutableStateOf("normal") } // small, normal, large
@@ -89,8 +92,10 @@ fun TextToPdfScreen(onBack: () -> Unit) {
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var outputSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
     var savedCount by rememberSaveable { mutableIntStateOf(0) }
+    var activeRunToken by remember { mutableIntStateOf(0) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
 
-    val tempPdfFileState = rememberScratchArtifactState()
+    val tempPdfFileState = rememberToolScratchArtifactState("text_pdf")
     val tempPdfFile by tempPdfFileState
 
     LaunchedEffect(stage, tempPdfFile) {
@@ -100,6 +105,9 @@ fun TextToPdfScreen(onBack: () -> Unit) {
     }
 
     fun resetTool() {
+        activeRunToken += 1
+        activeJob?.cancel()
+        activeJob = null
         textInput = ""
         pageSizeSelection = "A4"
         marginOption = "normal"
@@ -116,27 +124,16 @@ fun TextToPdfScreen(onBack: () -> Unit) {
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            val scratchArtifact = tempPdfFile
-            if (uri != null && scratchArtifact != null && scratchArtifact.file.exists()) {
-                coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        // Keep scratch artifact open for repeated Save / Share
-                        scratchArtifact.copyTo(context, uri)
-                        withContext(Dispatchers.Main) {
-                            savedCount += 1
-                            Toast.makeText(context, "PDF saved successfully!", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (e: Exception) {
-                        AppLogger.e(TEXT_TO_PDF_TAG, "Error saving generated text PDF", e)
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving PDF. Please try again.", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            } else if (uri != null) {
-                Toast.makeText(context, "Generated file expired. Please generate again.", Toast.LENGTH_SHORT).show()
-                stage = if (textInput.isNotBlank()) 2 else 1
-            }
+            saveScratchArtifactToUri(
+                context = context,
+                scope = coroutineScope,
+                artifactState = tempPdfFileState,
+                destinationUri = uri,
+                successToast = "PDF saved successfully!",
+                failureToastPrefix = "Error saving PDF",
+                onSuccess = { savedCount += 1 },
+                onMissingArtifact = { stage = if (textInput.isNotBlank()) 2 else 1 }
+            )
         }
     )
 
@@ -147,12 +144,16 @@ fun TextToPdfScreen(onBack: () -> Unit) {
     val fontSizeValid = parsedFontSize != null && parsedFontSize in 6f..72f
 
     fun startGeneration() {
+        if (stage == 3) return
         val size = parsedFontSize?.takeIf { it in 6f..72f } ?: return
-        if (textInput.isBlank()) return
+        val currentText = textInput
+        if (currentText.isBlank()) return
+        val runToken = ++activeRunToken
+        activeJob?.cancel()
         stage = 3
         progressVal = 0.5f
         savedCount = 0
-        coroutineScope.launch(Dispatchers.IO) {
+        activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
                 val marginFloat = when (marginOption) {
                     "small" -> 18f
@@ -164,7 +165,7 @@ fun TextToPdfScreen(onBack: () -> Unit) {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "text_gen_", ".pdf") { fileOut ->
                     PdfUtils.textToPdf(
                         context = context,
-                        text = textInput,
+                        text = currentText,
                         pageSizeOption = pageSizeSelection,
                         fontSize = size,
                         margin = marginFloat,
@@ -173,16 +174,24 @@ fun TextToPdfScreen(onBack: () -> Unit) {
                     )
                 }
                 val bytes = artifact.file.length()
+                if (runToken != activeRunToken) {
+                    artifact.close()
+                    return@launch
+                }
                 tempPdfFileState.publish(artifact)
 
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
                     outputSizeBytes = bytes
                     progressVal = 1f
                     stage = 4
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLogger.e(TEXT_TO_PDF_TAG, "Text to PDF generation failed", e)
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
                     tempPdfFileState.clear()
                     errorMessage = "Could not generate PDF from this text. Check formatting values and try again."
                     stage = 5

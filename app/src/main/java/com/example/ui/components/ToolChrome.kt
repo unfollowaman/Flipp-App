@@ -1,7 +1,10 @@
 package com.example.ui.components
 
+import android.app.Activity
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
@@ -75,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.AppLogger
 import com.example.ScratchArtifact
+import com.example.ScratchArtifactState
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippMotion
 import com.example.ui.theme.FlippRadius
@@ -83,6 +87,10 @@ import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
 import com.example.ui.theme.rememberPrefersReducedMotion
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 private val stitchDashedBorderEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 12f), 0f)
@@ -1091,7 +1099,7 @@ fun shareScratchArtifact(
     mimeType: String,
     chooserTitle: String = "Share file"
 ) {
-    if (artifact == null || !artifact.file.exists()) {
+    if (artifact == null || artifact.isClosed || !artifact.file.isFile || artifact.file.length() <= 0L) {
         Toast.makeText(context, "Processed file is no longer available. Please process again.", Toast.LENGTH_SHORT).show()
         return
     }
@@ -1104,12 +1112,57 @@ fun shareScratchArtifact(
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = mimeType
             putExtra(Intent.EXTRA_STREAM, contentUri)
+            clipData = ClipData.newUri(context.contentResolver, artifact.file.name, contentUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(shareIntent, chooserTitle))
+        val chooser = Intent.createChooser(shareIntent, chooserTitle).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        context.startActivity(chooser)
     } catch (e: Exception) {
         AppLogger.e("ToolChrome", "Unable to share processed artifact", e)
         Toast.makeText(context, "Unable to open share sheet.", Toast.LENGTH_SHORT).show()
+    }
+}
+
+/**
+ * Copies a live [ScratchArtifact] to a user-selected SAF destination on [Dispatchers.IO].
+ * Preserves the scratch artifact so the user can save again or share from Stage 4 Completed.
+ */
+fun saveScratchArtifactToUri(
+    context: Context,
+    scope: CoroutineScope,
+    artifactState: ScratchArtifactState,
+    destinationUri: Uri?,
+    successToast: String = "Saved successfully!",
+    failureToastPrefix: String = "Failed to save",
+    onSuccess: () -> Unit = {},
+    onMissingArtifact: () -> Unit = {},
+    onFailure: (String) -> Unit = {}
+) {
+    if (destinationUri == null) return
+    val artifact = artifactState.value
+    if (!artifactState.isAvailable || artifact == null) {
+        Toast.makeText(context, "Temporary result expired. Please process the file again.", Toast.LENGTH_SHORT).show()
+        onMissingArtifact()
+        return
+    }
+    scope.launch {
+        try {
+            withContext(Dispatchers.IO) {
+                artifact.copyTo(context, destinationUri)
+            }
+            Toast.makeText(context, successToast, Toast.LENGTH_SHORT).show()
+            onSuccess()
+        } catch (e: Exception) {
+            AppLogger.e("ToolChrome", "Unable to export scratch artifact", e)
+            val detail = e.localizedMessage ?: "Write error"
+            Toast.makeText(context, "$failureToastPrefix: $detail", Toast.LENGTH_SHORT).show()
+            onFailure(detail)
+        }
     }
 }
 

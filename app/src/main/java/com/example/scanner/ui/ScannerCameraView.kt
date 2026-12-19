@@ -48,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +68,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.AppLogger
 import com.example.scanner.AutoCaptureStabilityTracker
@@ -115,6 +118,7 @@ fun ScannerCameraView(
     permissionGrantedOverride: Boolean? = null
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var hasCameraPermission by remember {
         mutableStateOf(
             permissionGrantedOverride ?: (
@@ -123,7 +127,7 @@ fun ScannerCameraView(
                 )
         )
     }
-    var permissionRequestedOnce by remember { mutableStateOf(false) }
+    var permissionRequestedOnce by rememberSaveable { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -135,6 +139,21 @@ fun ScannerCameraView(
     LaunchedEffect(permissionGrantedOverride) {
         if (permissionGrantedOverride != null) {
             hasCameraPermission = permissionGrantedOverride
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, permissionGrantedOverride) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && permissionGrantedOverride == null) {
+                hasCameraPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
@@ -330,6 +349,8 @@ private fun ScannerCameraActiveViewport(
 
     var cameraUnavailableMessage by remember { mutableStateOf<String?>(null) }
     val imageCaptureRef = remember { mutableStateOf<ImageCapture?>(null) }
+    val cameraProviderRef = remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    val isDisposed = remember { AtomicBoolean(false) }
     val captureInFlight = remember { AtomicBoolean(false) }
     val stabilityTracker = remember { AutoCaptureStabilityTracker() }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
@@ -342,6 +363,7 @@ private fun ScannerCameraActiveViewport(
     val latestOnCaptureError by rememberUpdatedState(onCaptureError)
 
     fun triggerShutterCapture() {
+        if (isDisposed.get()) return
         val capture = imageCaptureRef.value
         if (capture == null) {
             latestOnCaptureError("Camera is still initializing. Please try again.")
@@ -365,12 +387,18 @@ private fun ScannerCameraActiveViewport(
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                     captureInFlight.set(false)
+                    if (!outputFile.isFile || outputFile.length() <= 0L) {
+                        outputFile.delete()
+                        latestOnCaptureError("Captured photo was empty. Please try again.")
+                        return
+                    }
                     stabilityTracker.reset(System.currentTimeMillis())
                     latestOnPhotoCaptured(outputFile, hintQuad)
                 }
 
                 override fun onError(exception: ImageCaptureException) {
                     captureInFlight.set(false)
+                    outputFile.delete()
                     AppLogger.e("ScannerCameraView", "Photo capture failed", exception)
                     latestOnCaptureError("Capture failed: ${exception.message ?: "please try again"}")
                 }
@@ -386,10 +414,17 @@ private fun ScannerCameraActiveViewport(
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(lifecycleOwner) {
         onDispose {
+            isDisposed.set(true)
+            imageCaptureRef.value = null
             try {
-                analysisExecutor.shutdown()
+                cameraProviderRef.value?.unbindAll()
+            } catch (_: Exception) {
+            }
+            cameraProviderRef.value = null
+            try {
+                analysisExecutor.shutdownNow()
             } catch (_: Exception) {
             }
         }
@@ -412,8 +447,11 @@ private fun ScannerCameraActiveViewport(
                     val providerFuture = ProcessCameraProvider.getInstance(viewContext)
                     providerFuture.addListener(
                         {
+                            if (isDisposed.get() || analysisExecutor.isShutdown) return@addListener
                             try {
                                 val cameraProvider = providerFuture.get()
+                                if (isDisposed.get() || analysisExecutor.isShutdown) return@addListener
+                                cameraProviderRef.value = cameraProvider
                                 val preview = Preview.Builder().build().also {
                                     it.surfaceProvider = previewView.surfaceProvider
                                 }
@@ -433,6 +471,10 @@ private fun ScannerCameraActiveViewport(
                                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                     .build()
                                 analysis.setAnalyzer(analysisExecutor) { proxy ->
+                                    if (isDisposed.get() || analysisExecutor.isShutdown) {
+                                        proxy.close()
+                                        return@setAnalyzer
+                                    }
                                     analyzeFrameForEdges(
                                         proxy = proxy,
                                         tracker = stabilityTracker,
@@ -440,6 +482,7 @@ private fun ScannerCameraActiveViewport(
                                         autoEnabled = latestAutoEnabled,
                                         onResult = { quad, progress, shouldCapture ->
                                             ContextCompat.getMainExecutor(viewContext).execute {
+                                                if (isDisposed.get() || analysisExecutor.isShutdown) return@execute
                                                 latestOnLiveDetection(quad, progress)
                                                 if (shouldCapture && !latestIsBusy && !captureInFlight.get()) {
                                                     triggerShutterCapture()
@@ -463,8 +506,10 @@ private fun ScannerCameraActiveViewport(
                                     analysis
                                 )
                             } catch (e: Exception) {
-                                AppLogger.e("ScannerCameraView", "Failed to bind CameraX", e)
-                                cameraUnavailableMessage = "Camera preview is unavailable on this device. You can still import PDFs or images."
+                                if (!isDisposed.get()) {
+                                    AppLogger.e("ScannerCameraView", "Failed to bind CameraX", e)
+                                    cameraUnavailableMessage = "Camera preview is unavailable on this device. You can still import PDFs or images."
+                                }
                             }
                         },
                         ContextCompat.getMainExecutor(viewContext)
@@ -640,7 +685,7 @@ private fun ScannerCameraActiveViewport(
                     .semantics { contentDescription = "Capture document photo" }
                     .testTag("scanner_shutter_button")
                     .clickable(
-                        enabled = !isBusy,
+                        enabled = !isBusy && cameraUnavailableMessage == null,
                         role = Role.Button,
                         onClickLabel = "Capture document",
                         onClick = { triggerShutterCapture() }

@@ -23,10 +23,12 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import java.io.File
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,7 +67,7 @@ fun PdfScannerScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = FlippTheme.colors
 
-    var pendingSaveExport by remember { mutableStateOf<PreparedExportResult?>(null) }
+    var pendingSaveFilePath by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Multi-format SAF importer (PDFs + JPG/PNG/WEBP images, zero broad storage permissions)
     val importLauncher = rememberLauncherForActivityResult(
@@ -82,10 +84,20 @@ fun PdfScannerScreen(
     val saveDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*")
     ) { destUri ->
-        val prepared = pendingSaveExport
-        pendingSaveExport = null
-        if (destUri != null && prepared != null) {
-            viewModel.saveExportToUri(context, destUri, prepared.primaryFile)
+        val savedPath = pendingSaveFilePath
+        pendingSaveFilePath = null
+        val targetFile = savedPath?.let(::File)?.takeIf { it.isFile && it.length() > 0L }
+            ?: uiState.preparedExport?.primaryFile?.takeIf { it.isFile && it.length() > 0L }
+        if (destUri != null) {
+            if (targetFile != null) {
+                viewModel.saveExportToUri(context, destUri, targetFile)
+            } else {
+                Toast.makeText(
+                    context,
+                    "Export file is no longer available. Please try saving again.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 
@@ -183,7 +195,9 @@ fun PdfScannerScreen(
                         onKeepPage = viewModel::finishPageEditAndOpenReview
                     )
                 } else {
-                    viewModel.navigateToStep(ScannerStep.CAMERA)
+                    LaunchedEffect(uiState.step, activePage?.id) {
+                        viewModel.navigateToStep(ScannerStep.CAMERA)
+                    }
                 }
             }
 
@@ -256,7 +270,9 @@ fun PdfScannerScreen(
                         onDone = { viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW) }
                     )
                 } else {
-                    viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW)
+                    LaunchedEffect(uiState.step, activePage?.id) {
+                        viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW)
+                    }
                 }
             }
 
@@ -272,7 +288,7 @@ fun PdfScannerScreen(
                     onExportFormatChange = viewModel::setExportFormat,
                     onSaveToDevice = {
                         viewModel.prepareExport(context.cacheDir) { prepared ->
-                            pendingSaveExport = prepared
+                            pendingSaveFilePath = prepared.primaryFile.absolutePath
                             saveDocumentLauncher.launch(prepared.displayFileName)
                         }
                     },

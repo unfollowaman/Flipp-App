@@ -44,9 +44,13 @@ import com.example.screens.SettingsScreen
 import com.example.screens.OpenSourceLicensesScreen
 import com.example.scanner.ui.PdfScannerScreen
 import com.example.screens.ToolsDirectoryScreen
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.MyApplicationTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 val PAGE_NUM_POSITIONS_LIST = listOf(
     Pair("top-left", "Top Left"),
@@ -74,10 +78,14 @@ val WATERMARK_COLORS_LIST = listOf(
     Pair("#0000FF", "Blue")
 )
 
+
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        clearStaleScratchFiles(this)
+        lifecycleScope.launch(Dispatchers.IO) {
+            clearStaleScratchFiles(applicationContext)
+        }
         // Flipp is light-only Candy Brutalism: enforce dark icons on light system bars regardless of OS theme.
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(
@@ -109,11 +117,20 @@ fun MainApp(
     var activeToolScreen by rememberSaveable { mutableStateOf<String?>(null) }
     var showMenuSheet by rememberSaveable { mutableStateOf(false) }
     val sessionFiles = remember { mutableStateListOf<SessionInspectedFile>() }
+    val toolSessionViewModel: ToolSessionViewModel = viewModel()
+
+    val closeActiveTool: () -> Unit = {
+        val current = activeToolScreen
+        if (current != null) {
+            toolSessionViewModel.clearTool(current)
+            activeToolScreen = null
+        }
+    }
 
     // Back press exits tool screens back to their parent tab, or returns to Home from non-Home tabs
     BackHandler(enabled = activeToolScreen != null || selectedTab != RootTab.HOME) {
         if (activeToolScreen != null) {
-            activeToolScreen = null
+            closeActiveTool()
         } else {
             selectedTab = RootTab.HOME
         }
@@ -121,7 +138,7 @@ fun MainApp(
 
     val openTool: (String) -> Unit = { key ->
         if (key == "privacy") {
-            activeToolScreen = null
+            closeActiveTool()
             selectedTab = RootTab.SETTINGS
         } else {
             activeToolScreen = key
@@ -129,31 +146,30 @@ fun MainApp(
     }
 
     if (activeToolScreen != null) {
-        val onBackFromTool: () -> Unit = { activeToolScreen = null }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surface)
         ) {
             when (activeToolScreen) {
-                "pdf_png" -> PdfToPngScreen(onBack = onBackFromTool)
-                "image_pdf" -> ImagesToPdfScreen(onBack = onBackFromTool)
-                "merge_pdf" -> MergePdfScreen(onBack = onBackFromTool)
-                "split_pdf" -> SplitPdfScreen(onBack = onBackFromTool)
-                "protect_pdf" -> ProtectPdfScreen(onBack = onBackFromTool)
-                "unlock_pdf" -> UnlockPdfScreen(onBack = onBackFromTool)
-                "add_page_num" -> AddPageNumScreen(onBack = onBackFromTool)
-                "add_watermark" -> AddWatermarkScreen(onBack = onBackFromTool)
-                "sign_pdf" -> SignPdfScreen(onBack = onBackFromTool)
-                "pdf_text" -> PdfToTextScreen(onBack = onBackFromTool)
-                "text_pdf" -> TextToPdfScreen(onBack = onBackFromTool)
-                "pdf_word" -> PdfToWordScreen(onBack = onBackFromTool)
-                "compress_pdf" -> CompressPdfScreen(onBack = onBackFromTool)
-                "delete_pdf" -> DeletePdfPagesScreen(onBack = onBackFromTool)
-                "rearrange_pdf" -> RearrangePdfScreen(onBack = onBackFromTool)
-                "edit_pdf" -> EditPdfScreen(onBack = onBackFromTool)
-                "pdf_scanner" -> PdfScannerScreen(onBack = onBackFromTool)
-                "open_source_licenses" -> OpenSourceLicensesScreen(onBack = onBackFromTool)
+                "pdf_png" -> PdfToPngScreen(onBack = closeActiveTool)
+                "image_pdf" -> ImagesToPdfScreen(onBack = closeActiveTool)
+                "merge_pdf" -> MergePdfScreen(onBack = closeActiveTool)
+                "split_pdf" -> SplitPdfScreen(onBack = closeActiveTool)
+                "protect_pdf" -> ProtectPdfScreen(onBack = closeActiveTool)
+                "unlock_pdf" -> UnlockPdfScreen(onBack = closeActiveTool)
+                "add_page_num" -> AddPageNumScreen(onBack = closeActiveTool)
+                "add_watermark" -> AddWatermarkScreen(onBack = closeActiveTool)
+                "sign_pdf" -> SignPdfScreen(onBack = closeActiveTool)
+                "pdf_text" -> PdfToTextScreen(onBack = closeActiveTool)
+                "text_pdf" -> TextToPdfScreen(onBack = closeActiveTool)
+                "pdf_word" -> PdfToWordScreen(onBack = closeActiveTool)
+                "compress_pdf" -> CompressPdfScreen(onBack = closeActiveTool)
+                "delete_pdf" -> DeletePdfPagesScreen(onBack = closeActiveTool)
+                "rearrange_pdf" -> RearrangePdfScreen(onBack = closeActiveTool)
+                "edit_pdf" -> EditPdfScreen(onBack = closeActiveTool)
+                "pdf_scanner" -> PdfScannerScreen(onBack = closeActiveTool)
+                "open_source_licenses" -> OpenSourceLicensesScreen(onBack = closeActiveTool)
                 else -> activeToolScreen = null
             }
         }

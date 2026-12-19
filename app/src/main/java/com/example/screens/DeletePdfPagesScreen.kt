@@ -62,6 +62,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
@@ -69,7 +70,10 @@ import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
+import com.itextpdf.text.exceptions.BadPasswordException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -89,24 +93,46 @@ fun DeletePdfPagesScreen(
     var pdfFileName by rememberSaveable { mutableStateOf("") }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
     val thumbnails = remember { mutableStateListOf<Bitmap>() }
-    val markedForDeletion = remember { mutableStateListOf<Int>() }
+    var markedPagesList by rememberSaveable { mutableStateOf<List<Int>>(emptyList()) }
 
     var progressVal by remember { mutableFloatStateOf(0f) }
-    var errorMessage by remember { mutableStateOf("") }
-    var savedNotice by remember { mutableStateOf<String?>(null) }
+    var errorMessage by rememberSaveable { mutableStateOf("") }
+    var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeRunToken by remember { mutableIntStateOf(0) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
 
-    val tempPrunedFileState = rememberScratchArtifactState()
+    val tempPrunedFileState = rememberToolScratchArtifactState("delete_pdf")
     var tempPrunedFile by tempPrunedFileState
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && pdfFileName.isEmpty()) {
-            pdfFileName = FileUtils.getFileName(context, initialUri)
-            totalPages = withContext(Dispatchers.IO) {
-                try {
+            val (resolvedName, count) = withContext(Dispatchers.IO) {
+                val name = FileUtils.getFileName(context, initialUri)
+                val pages = try {
                     PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
                 } catch (_: Exception) {
                     1
                 }
+                name to pages
+            }
+            pdfFileName = resolvedName
+            totalPages = count
+        }
+    }
+
+    LaunchedEffect(stage, selectedPdfUri) {
+        val uri = selectedPdfUri
+        if (stage == 2 && uri != null && thumbnails.isEmpty()) {
+            try {
+                val thumbs = withContext(Dispatchers.IO) {
+                    loadPdfThumbnails(context, uri, maxPages = 50)
+                }
+                thumbnails.forEach { if (!it.isRecycled) it.recycle() }
+                thumbnails.clear()
+                thumbnails.addAll(thumbs)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
             }
         }
     }
@@ -125,10 +151,13 @@ fun DeletePdfPagesScreen(
     }
 
     fun resetState() {
+        activeRunToken += 1
+        activeJob?.cancel()
+        activeJob = null
         thumbnails.forEach { if (!it.isRecycled) it.recycle() }
         thumbnails.clear()
-        markedForDeletion.clear()
-        tempPrunedFile = null
+        markedPagesList = emptyList()
+        tempPrunedFileState.clear()
         selectedPdfUri = null
         pdfFileName = ""
         totalPages = 1
@@ -142,26 +171,36 @@ fun DeletePdfPagesScreen(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
+                val pickToken = ++activeRunToken
+                activeJob?.cancel()
                 selectedPdfUri = uri
-                pdfFileName = FileUtils.getFileName(context, uri)
                 savedNotice = null
-                tempPrunedFile = null
+                tempPrunedFileState.clear()
 
-                coroutineScope.launch(Dispatchers.IO) {
+                activeJob = coroutineScope.launch(Dispatchers.IO) {
                     try {
+                        val resolvedName = FileUtils.getFileName(context, uri)
                         val count = PdfUtils.getPdfPageCount(context, uri)
                         val thumbs = loadPdfThumbnails(context, uri, maxPages = 50)
                         withContext(Dispatchers.Main) {
+                            if (pickToken != activeRunToken) {
+                                thumbs.forEach { if (!it.isRecycled) it.recycle() }
+                                return@withContext
+                            }
                             thumbnails.forEach { if (!it.isRecycled) it.recycle() }
                             thumbnails.clear()
                             thumbnails.addAll(thumbs)
+                            pdfFileName = resolvedName
                             totalPages = count
-                            markedForDeletion.clear()
+                            markedPagesList = emptyList()
                             stage = 2
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         AppLogger.e("DeletePdfPagesScreen", "Error opening PDF", e)
                         withContext(Dispatchers.Main) {
+                            if (pickToken != activeRunToken) return@withContext
                             errorMessage = "Could not open PDF: ${e.message ?: "Invalid or protected file"}"
                             stage = 5
                         }
@@ -174,61 +213,72 @@ fun DeletePdfPagesScreen(
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            val scratchArtifact = tempPrunedFile
-            if (uri != null && scratchArtifact != null && tempPrunedFileState.isAvailable) {
-                coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        scratchArtifact.copyTo(context, uri)
-                        withContext(Dispatchers.Main) {
-                            savedNotice = "Saved via Android Files. You can save again or share."
-                            Toast.makeText(context, "Updated PDF saved!", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (e: Exception) {
-                        AppLogger.e("DeletePdfPagesScreen", "Error saving pruned PDF", e)
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving: ${e.message}", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            }
+            saveScratchArtifactToUri(
+                context = context,
+                scope = coroutineScope,
+                artifactState = tempPrunedFileState,
+                destinationUri = uri,
+                successToast = "Updated PDF saved!",
+                failureToastPrefix = "Error saving",
+                onSuccess = { savedNotice = "Saved via Android Files. You can save again or share." },
+                onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
+            )
         }
     )
 
     fun startDeletion() {
+        if (stage == 3) return
         val uri = selectedPdfUri ?: return
-        if (markedForDeletion.isEmpty()) {
+        if (markedPagesList.isEmpty()) {
             Toast.makeText(context, "Select at least one page to remove.", Toast.LENGTH_SHORT).show()
             return
         }
-        if (markedForDeletion.size >= totalPages) {
+        if (markedPagesList.size >= totalPages) {
             Toast.makeText(context, "At least 1 page must remain in the PDF.", Toast.LENGTH_LONG).show()
             return
         }
 
+        val runToken = ++activeRunToken
+        activeJob?.cancel()
+        val pagesSnapshot = markedPagesList.toSet()
         stage = 3
         progressVal = 0.35f
         savedNotice = null
 
-        coroutineScope.launch(Dispatchers.IO) {
+        activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "pruned_document_", ".pdf") { fos ->
                     PdfUtils.deletePdfPages(
                         context = context,
                         pdfUri = uri,
-                        pagesToDelete = markedForDeletion.toSet(),
+                        pagesToDelete = pagesSnapshot,
                         outputStream = fos
                     )
                 }
+                if (runToken != activeRunToken) {
+                    artifact.close()
+                    return@launch
+                }
                 tempPrunedFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
                     progressVal = 1f
                     stage = 4
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLogger.e("DeletePdfPagesScreen", "Deletion failed", e)
+                val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
+                    .any { it is BadPasswordException || it is SecurityException }
                 withContext(Dispatchers.Main) {
-                    tempPrunedFile = null
-                    errorMessage = "Deletion failed: ${e.message ?: "Unable to modify PDF"}"
+                    if (runToken != activeRunToken) return@withContext
+                    tempPrunedFileState.clear()
+                    errorMessage = if (isPasswordProtected) {
+                        "This PDF is password-protected. Unlock it first before removing pages."
+                    } else {
+                        "Deletion failed: ${e.message ?: "Unable to modify PDF"}"
+                    }
                     stage = 5
                 }
             }
@@ -242,10 +292,10 @@ fun DeletePdfPagesScreen(
         resetLabel = "Reset Delete Pages",
         bottomBar = if (stage == 2) {
             {
-                val label = if (markedForDeletion.isEmpty()) {
+                val label = if (markedPagesList.isEmpty()) {
                     "Select Pages to Delete"
                 } else {
-                    "Delete ${markedForDeletion.size} Page${if (markedForDeletion.size == 1) "" else "s"} & Save"
+                    "Delete ${markedPagesList.size} Page${if (markedPagesList.size == 1) "" else "s"} & Save"
                 }
                 StitchStickyActionFooter(
                     text = label,
@@ -253,7 +303,7 @@ fun DeletePdfPagesScreen(
                     onClick = { startDeletion() },
                     containerColor = colors.candyCoral,
                     shadowColor = colors.shadowLavender,
-                    enabled = markedForDeletion.isNotEmpty() && markedForDeletion.size < totalPages,
+                    enabled = markedPagesList.isNotEmpty() && markedPagesList.size < totalPages,
                     testTag = "delete_pages_action_button"
                 )
             }
@@ -299,7 +349,7 @@ fun DeletePdfPagesScreen(
             2 -> {
                 StitchSelectedDocumentCard(
                     fileName = pdfFileName.ifEmpty { "document.pdf" },
-                    metadata = "$totalPages pages • ${markedForDeletion.size} selected to delete",
+                    metadata = "$totalPages pages • ${markedPagesList.size} selected to delete",
                     badgeIcon = CandyIcons.Description,
                     badgeColor = colors.candyCoral,
                     containerColor = colors.candyLavender,
@@ -323,22 +373,22 @@ fun DeletePdfPagesScreen(
                         Box(
                             modifier = Modifier
                                 .background(
-                                    if (markedForDeletion.isEmpty()) colors.surfaceContainerLow else colors.candyCoral,
+                                    if (markedPagesList.isEmpty()) colors.surfaceContainerLow else colors.candyCoral,
                                     CircleShape
                                 )
                                 .border(FlippBorders.Ui, InkColor, CircleShape)
                                 .padding(horizontal = 10.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = "${markedForDeletion.size} MARKED",
+                                text = "${markedPagesList.size} MARKED",
                                 style = FlippTheme.typography.labelSm,
                                 color = InkColor
                             )
                         }
-                        if (markedForDeletion.isNotEmpty()) {
+                        if (markedPagesList.isNotEmpty()) {
                             CandyPillButton(
                                 text = "Clear",
-                                onClick = { markedForDeletion.clear() },
+                                onClick = { markedPagesList = emptyList() },
                                 containerColor = colors.surfaceContainerLowest,
                                 contentColor = InkColor,
                                 visualHeight = 34.dp,
@@ -356,7 +406,7 @@ fun DeletePdfPagesScreen(
                             horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
                         ) {
                             rowPages.forEach { pageNum ->
-                                val isDeleted = markedForDeletion.contains(pageNum)
+                                val isDeleted = markedPagesList.contains(pageNum)
                                 val bitmap = thumbnails.getOrNull(pageNum - 1)
                                 val numLabel = String.format(Locale.US, "%02d", pageNum)
 
@@ -369,12 +419,10 @@ fun DeletePdfPagesScreen(
                                             value = isDeleted,
                                             role = Role.Checkbox,
                                             onValueChange = { marked ->
-                                                if (marked) {
-                                                    if (!markedForDeletion.contains(pageNum)) {
-                                                        markedForDeletion.add(pageNum)
-                                                    }
+                                                markedPagesList = if (marked) {
+                                                    if (markedPagesList.contains(pageNum)) markedPagesList else markedPagesList + pageNum
                                                 } else {
-                                                    markedForDeletion.remove(pageNum)
+                                                    markedPagesList.filterNot { it == pageNum }
                                                 }
                                             }
                                         )
@@ -393,7 +441,7 @@ fun DeletePdfPagesScreen(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.Center
                                         ) {
-                                            if (bitmap != null && !bitmap.isRecycled) {
+                                            if (bitmap != null && !bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0) {
                                                 Image(
                                                     bitmap = bitmap.asImageBitmap(),
                                                     contentDescription = "Page $pageNum preview",
@@ -482,12 +530,12 @@ fun DeletePdfPagesScreen(
             }
 
             4 -> {
-                val remaining = (totalPages - markedForDeletion.size).coerceAtLeast(1)
+                val remaining = (totalPages - markedPagesList.size).coerceAtLeast(1)
                 val baseName = pdfFileName.substringBeforeLast(".").ifBlank { "document" }
                 val outSize = tempPrunedFile?.length()?.let { formatByteSize(it) } ?: "Ready"
                 StitchCompletionCard(
                     title = "Pages Removed!",
-                    metadata = "Deleted ${markedForDeletion.size} • $remaining remaining • $outSize",
+                    metadata = "Deleted ${markedPagesList.size} • $remaining remaining • $outSize",
                     saveLabel = "Save Updated PDF",
                     onSaveClick = { pdfSaver.launch("${baseName}_pruned.pdf") },
                     onShareClick = {

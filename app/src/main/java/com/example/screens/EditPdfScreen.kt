@@ -91,6 +91,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.CandyBlue
 import com.example.ui.theme.CandyCoral
@@ -105,8 +106,10 @@ import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
 import com.example.ui.theme.LightSurfaceContainerLow
+import com.itextpdf.text.exceptions.BadPasswordException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -174,19 +177,24 @@ fun EditPdfScreen(
     var textNoteColorArgb by rememberSaveable { mutableIntStateOf(Color(0xFFD92D20).toArgb()) }
 
     var progressVal by remember { mutableFloatStateOf(0f) }
-    val tempEditedFileState = rememberScratchArtifactState()
+    var activeRunToken by remember { mutableIntStateOf(0) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
+    val tempEditedFileState = rememberToolScratchArtifactState("edit_pdf")
     var tempEditedFile by tempEditedFileState
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && pdfFileName.isEmpty()) {
-            pdfFileName = FileUtils.getFileName(context, initialUri)
-            totalPages = withContext(Dispatchers.IO) {
-                try {
+            val (resolvedName, count) = withContext(Dispatchers.IO) {
+                val name = FileUtils.getFileName(context, initialUri)
+                val pages = try {
                     PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
                 } catch (_: Exception) {
                     1
                 }
+                name to pages
             }
+            pdfFileName = resolvedName
+            totalPages = count
         }
     }
 
@@ -222,12 +230,15 @@ fun EditPdfScreen(
     }
 
     fun resetState() {
+        activeRunToken += 1
+        activeJob?.cancel()
+        activeJob = null
         val oldBitmap = currentPageBitmap
         currentPageBitmap = null
         oldBitmap?.recycle()
         annotationState.clearAll()
         clearTransientGesture()
-        tempEditedFile = null
+        tempEditedFileState.clear()
         selectedPdfUriString = null
         pdfFileName = ""
         totalPages = 1
@@ -266,17 +277,20 @@ fun EditPdfScreen(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
-                coroutineScope.launch(Dispatchers.IO) {
+                val pickToken = ++activeRunToken
+                activeJob?.cancel()
+                activeJob = coroutineScope.launch(Dispatchers.IO) {
                     try {
                         val selectedName = FileUtils.getFileName(context, uri)
                         val count = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
                         withContext(Dispatchers.Main) {
+                            if (pickToken != activeRunToken) return@withContext
                             val oldBitmap = currentPageBitmap
                             currentPageBitmap = null
                             oldBitmap?.recycle()
                             annotationState.clearAll()
                             clearTransientGesture()
-                            tempEditedFile = null
+                            tempEditedFileState.clear()
                             savedNotice = null
                             selectedPdfUriString = uri.toString()
                             pdfFileName = selectedName
@@ -284,10 +298,16 @@ fun EditPdfScreen(
                             currentPageIndex = 1
                             stage = 2
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         AppLogger.e("EditPdfScreen", "Error opening PDF", e)
+                        val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
+                            .any { it is BadPasswordException || it is SecurityException } ||
+                            e.message?.contains("password", ignoreCase = true) == true
                         withContext(Dispatchers.Main) {
-                            errorMessage = if (e is SecurityException || e.message?.contains("password", ignoreCase = true) == true) {
+                            if (pickToken != activeRunToken) return@withContext
+                            errorMessage = if (isPasswordProtected) {
                                 "This PDF is password-protected. Unlock it first before editing."
                             } else {
                                 "Could not open this PDF file: ${e.message ?: "Invalid PDF"}"
@@ -303,34 +323,30 @@ fun EditPdfScreen(
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            val scratchArtifact = tempEditedFile
-            if (uri != null && scratchArtifact != null && scratchArtifact.file.exists()) {
-                coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        scratchArtifact.copyTo(context, uri)
-                        withContext(Dispatchers.Main) {
-                            savedNotice = "Saved via Android Files. You can save another copy or share anytime."
-                            Toast.makeText(context, "Edited PDF saved!", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (e: Exception) {
-                        AppLogger.e("EditPdfScreen", "Failed saving edited PDF", e)
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving: ${e.message}", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            }
+            saveScratchArtifactToUri(
+                context = context,
+                scope = coroutineScope,
+                artifactState = tempEditedFileState,
+                destinationUri = uri,
+                successToast = "Edited PDF saved!",
+                failureToastPrefix = "Error saving",
+                onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share anytime." },
+                onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
+            )
         }
     )
 
     fun startExport() {
+        if (stage == 3) return
         val uri = selectedPdfUri ?: return
+        val runToken = ++activeRunToken
+        activeJob?.cancel()
         val annotations = annotationsByPage.toMap()
         savedNotice = null
         stage = 3
         progressVal = 0.45f
 
-        coroutineScope.launch(Dispatchers.IO) {
+        activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "edited_document_", ".pdf") { fos ->
                     PdfUtils.stampAnnotationsOnPdfPages(
@@ -340,16 +356,30 @@ fun EditPdfScreen(
                         outputStream = fos
                     )
                 }
+                if (runToken != activeRunToken) {
+                    artifact.close()
+                    return@launch
+                }
                 tempEditedFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
                     progressVal = 1f
                     stage = 4
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLogger.e("EditPdfScreen", "Failed exporting edited PDF", e)
+                val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
+                    .any { it is BadPasswordException || it is SecurityException }
                 withContext(Dispatchers.Main) {
-                    tempEditedFile = null
-                    errorMessage = "Failed to export edited PDF: ${e.message ?: "Unknown error"}"
+                    if (runToken != activeRunToken) return@withContext
+                    tempEditedFileState.clear()
+                    errorMessage = if (isPasswordProtected) {
+                        "This PDF is password-protected. Unlock it first before exporting edits."
+                    } else {
+                        "Failed to export edited PDF: ${e.message ?: "Unknown error"}"
+                    }
                     stage = 5
                 }
             }
@@ -363,7 +393,11 @@ fun EditPdfScreen(
 
     StitchToolScaffold(
         title = "Edit PDF",
-        onBack = onBack,
+        onBack = {
+            annotationState.clearAll()
+            clearTransientGesture()
+            onBack()
+        },
         onReset = if (stage != 1) ::resetState else null,
         bottomBar = {
             if (stage == 2) {
@@ -555,7 +589,7 @@ fun EditPdfScreen(
                                 .testTag("edit_pdf_canvas_container")
                         ) {
                             val density = LocalDensity.current
-                            val bitmap = currentPageBitmap
+                            val bitmap = currentPageBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
                             val pageViewport = bitmap?.let {
                                 PageViewport.fit(
                                     containerWidth = with(density) { maxWidth.toPx() },

@@ -14,9 +14,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **GitHub Community Foundation:** Added `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `.github/ISSUE_TEMPLATE/bug_report.yml`, `.github/ISSUE_TEMPLATE/feature_request.yml`, `.github/ISSUE_TEMPLATE/config.yml`, `.github/PULL_REQUEST_TEMPLATE.md`, and `CHANGELOG.md`.
 - **Pull Request & Main Branch CI:** Added `.github/workflows/ci.yml` to verify license/notice presence, zero network permissions in `AndroidManifest.xml`, `:app:assembleDebug`, `:app:testDebugUnitTest`, and `:app:lintDebug`.
 - **In-App Open-Source Experience:** Added an **Open Source & Licensing** card on `SettingsScreen` (displaying `GNU AGPL-3.0`, source repository action/copy controls, and navigation trigger) plus `OpenSourceLicensesScreen` with accessible `Overview`, `AGPL-3.0`, and `Notices` tabs and Robolectric UI/resource tests (`OpenSourceLicensesTest`).
+- **Phase 2 Session & Stabilization Tests:** Added `ToolSessionViewModel` for Activity-scoped non-sensitive session state (scratch artifacts, large text buffers, uploaded bitmaps, signature strokes) alongside `Phase2StabilizationTest` (8 tests) and `ScannerPhase2StabilizationTest` (2 tests).
 
 ### Changed
 - **Documentation & Hygiene:** Updated `README.md` to reflect Kotlin `2.4.21`, PDF + image watermarking in `Add Watermark`, `Red Hat Mono` font attribution, current Edit PDF/Sign PDF/system-bar capabilities, CI workflows, and GNU AGPL-3.0 governance. Hardened `.gitignore` against build binaries, keystores, certificates, and local env files.
+- **Phase 2 Application Stabilization:** Switched `UnlockPdfScreen` and `ProtectPdfScreen` passwords to transient `remember` state, removed `PdfReader.unethicalreading = true` across PDF tools, hardened SAF repeated exports and UUID-scoped scratch-file cleanup on `Dispatchers.IO`, enforced bounded EXIF-normalized bitmap/PDF decoding (`4096px`/`2400px` caps) and DOCX XML control-character sanitization, hardened `SignPdfScreen`/`EditPdfScreen` bitmap and annotation lifecycles, and stabilized CameraX resume/disposal and 0-byte capture cleanup (`PHASE_2_STABILIZATION_COMPLETION_REPORT.md`; current snapshot requires resolving duplicate imports in `MainActivity.kt` before Gradle sign-off).
 
 ---
 

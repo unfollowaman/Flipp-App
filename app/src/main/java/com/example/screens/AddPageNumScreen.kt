@@ -53,13 +53,17 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
+import com.itextpdf.text.exceptions.BadPasswordException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -86,8 +90,10 @@ fun AddPageNumScreen(onBack: () -> Unit) {
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var outputSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
     var savedCount by rememberSaveable { mutableIntStateOf(0) }
+    var activeRunToken by remember { mutableIntStateOf(0) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
 
-    val tempPdfFileState = rememberScratchArtifactState()
+    val tempPdfFileState = rememberToolScratchArtifactState("add_page_num")
     val tempPdfFile by tempPdfFileState
 
     LaunchedEffect(stage, tempPdfFile) {
@@ -97,6 +103,9 @@ fun AddPageNumScreen(onBack: () -> Unit) {
     }
 
     fun resetTool() {
+        activeRunToken += 1
+        activeJob?.cancel()
+        activeJob = null
         selectedPdfUriString = null
         fileName = ""
         fileSizeStr = null
@@ -115,18 +124,25 @@ fun AddPageNumScreen(onBack: () -> Unit) {
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
+                val pickToken = ++activeRunToken
+                activeJob?.cancel()
                 tempPdfFileState.clear()
                 selectedPdfUriString = uri.toString()
-                fileName = FileUtils.getFileName(context, uri)
-                fileSizeStr = FileUtils.getFileSizeString(context, uri)
                 savedCount = 0
-                coroutineScope.launch(Dispatchers.IO) {
+                activeJob = coroutineScope.launch(Dispatchers.IO) {
+                    val resolvedName = FileUtils.getFileName(context, uri)
+                    val resolvedSize = FileUtils.getFileSizeString(context, uri)
                     val pages = try {
                         PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (_: Exception) {
                         1
                     }
                     withContext(Dispatchers.Main) {
+                        if (pickToken != activeRunToken) return@withContext
+                        fileName = resolvedName
+                        fileSizeStr = resolvedSize
                         totalPages = pages
                         stage = 2
                     }
@@ -138,27 +154,16 @@ fun AddPageNumScreen(onBack: () -> Unit) {
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            val scratchArtifact = tempPdfFile
-            if (uri != null && scratchArtifact != null && scratchArtifact.file.exists()) {
-                coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        // Keep scratch artifact open for repeated Save / Share
-                        scratchArtifact.copyTo(context, uri)
-                        withContext(Dispatchers.Main) {
-                            savedCount += 1
-                            Toast.makeText(context, "Numbered PDF saved successfully!", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (e: Exception) {
-                        AppLogger.e(ADD_PAGE_NUM_TAG, "Error saving numbered PDF", e)
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving PDF. Please try again.", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            } else if (uri != null) {
-                Toast.makeText(context, "Output file expired. Please stamp again.", Toast.LENGTH_SHORT).show()
-                stage = if (selectedPdfUri != null) 2 else 1
-            }
+            saveScratchArtifactToUri(
+                context = context,
+                scope = coroutineScope,
+                artifactState = tempPdfFileState,
+                destinationUri = uri,
+                successToast = "Numbered PDF saved successfully!",
+                failureToastPrefix = "Error saving PDF",
+                onSuccess = { savedCount += 1 },
+                onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
+            )
         }
     )
 
@@ -166,34 +171,52 @@ fun AddPageNumScreen(onBack: () -> Unit) {
     val startNumValid = parsedStartNum != null && parsedStartNum >= 1
 
     fun startStamping() {
+        if (stage == 3) return
         val uri = selectedPdfUri ?: return
         val startNum = parsedStartNum?.takeIf { it >= 1 } ?: return
+        val runToken = ++activeRunToken
+        activeJob?.cancel()
+        val positionSnapshot = position
         stage = 3
         progressVal = 0.45f
         savedCount = 0
-        coroutineScope.launch(Dispatchers.IO) {
+        activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "numbered_", ".pdf") { fos ->
                     PdfUtils.addPageNumbers(
                         context = context,
                         pdfUri = uri,
-                        position = position,
+                        position = positionSnapshot,
                         startNumber = startNum,
                         outputStream = fos
                     )
                 }
+                if (runToken != activeRunToken) {
+                    artifact.close()
+                    return@launch
+                }
                 val bytes = artifact.file.length()
                 tempPdfFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
                     outputSizeBytes = bytes
                     progressVal = 1f
                     stage = 4
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLogger.e(ADD_PAGE_NUM_TAG, "Page numbering failed", e)
+                val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
+                    .any { it is BadPasswordException || it is SecurityException }
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
                     tempPdfFileState.clear()
-                    errorMessage = "Could not stamp page numbers. Check that the PDF is valid and not password-protected."
+                    errorMessage = if (isPasswordProtected) {
+                        "This PDF is password-protected. Unlock it first before adding page numbers."
+                    } else {
+                        "Could not stamp page numbers. Check that the PDF is valid and not password-protected."
+                    }
                     stage = 5
                 }
             }

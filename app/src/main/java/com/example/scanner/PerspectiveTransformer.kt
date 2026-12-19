@@ -155,6 +155,9 @@ object PerspectiveTransformer {
         quad: DocumentQuad,
         maxOutputDimension: Int = 2200
     ): Bitmap {
+        require(!source.isRecycled && source.width > 0 && source.height > 0) {
+            "Source bitmap is recycled or empty"
+        }
         val srcW = source.width
         val srcH = source.height
         val clamped = quad.clamped()
@@ -253,6 +256,9 @@ object PerspectiveTransformer {
      * without unnecessary intermediate allocations.
      */
     fun rotateBitmap(source: Bitmap, rotationDegrees: Int): Bitmap {
+        require(!source.isRecycled && source.width > 0 && source.height > 0) {
+            "Source bitmap is recycled or empty"
+        }
         val rot = ((rotationDegrees % 360) + 360) % 360
         if (rot == 0) return source
 

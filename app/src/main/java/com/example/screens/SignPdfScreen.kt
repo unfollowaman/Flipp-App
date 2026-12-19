@@ -89,6 +89,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.CandyCoral
 import com.example.ui.theme.CandyLavender
@@ -101,8 +102,10 @@ import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
 import com.example.ui.theme.LightOutlineVariant
 import com.example.ui.theme.LightSurfaceContainerLow
+import com.itextpdf.text.exceptions.BadPasswordException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -151,13 +154,14 @@ fun SignPdfScreen(
     // Type signature mode
     var typedName by rememberSaveable { mutableStateOf("Alex Morgan") }
 
-    // Draw signature pad
-    val drawPaths = remember { mutableStateListOf<List<Offset>>() }
+    // Draw signature pad (backed by ToolSessionViewModel to survive rotation)
+    var persistedDrawPaths by rememberToolStrokesState("sign_pdf", "drawn_strokes")
+    val drawPaths = remember { mutableStateListOf<List<Offset>>().apply { addAll(persistedDrawPaths) } }
     val currentPath = remember { mutableStateListOf<Offset>() }
     var drawPadSize by remember { mutableStateOf(IntSize(400, 160)) }
 
-    // Upload mode
-    var uploadedSignatureBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    // Upload mode (owned by ToolSessionViewModel across configuration changes)
+    var uploadedSignatureBitmap by rememberToolBitmapState("sign_pdf", "uploaded_sig")
 
     // Session-only saved signatures (D8 Option A — in-memory only, zero DB)
     val sessionSignatures = remember {
@@ -173,20 +177,26 @@ fun SignPdfScreen(
     var sigPosY by rememberSaveable { mutableFloatStateOf(0.72f) }
 
     var progressVal by remember { mutableFloatStateOf(0f) }
-    val tempSignedFileState = rememberScratchArtifactState()
+    var activeRunToken by remember { mutableIntStateOf(0) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
+    val tempSignedFileState = rememberToolScratchArtifactState("sign_pdf")
     var tempSignedFile by tempSignedFileState
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && fileSizeStr == null) {
-            pdfFileName = FileUtils.getFileName(context, initialUri)
-            fileSizeStr = FileUtils.getFileSizeString(context, initialUri)
-            totalPages = withContext(Dispatchers.IO) {
-                try {
+            val (resolvedName, resolvedSize, count) = withContext(Dispatchers.IO) {
+                val name = FileUtils.getFileName(context, initialUri)
+                val size = FileUtils.getFileSizeString(context, initialUri)
+                val pages = try {
                     PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
                 } catch (_: Exception) {
                     1
                 }
+                Triple(name, size, pages)
             }
+            pdfFileName = resolvedName
+            fileSizeStr = resolvedSize
+            totalPages = count
         }
     }
 
@@ -199,10 +209,9 @@ fun SignPdfScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            // Only recycle the transient page preview; uploadedSignatureBitmap lives in ToolSessionViewModel across rotations.
             pageThumb?.recycle()
             pageThumb = null
-            uploadedSignatureBitmap?.recycle()
-            uploadedSignatureBitmap = null
         }
     }
 
@@ -226,6 +235,9 @@ fun SignPdfScreen(
     }
 
     fun resetAll() {
+        activeRunToken += 1
+        activeJob?.cancel()
+        activeJob = null
         selectedPdfUriString = null
         pdfFileName = "document.pdf"
         fileSizeStr = null
@@ -233,9 +245,18 @@ fun SignPdfScreen(
         currentPageIndex = 1
         pageThumb?.recycle()
         pageThumb = null
+        drawPaths.clear()
+        currentPath.clear()
+        persistedDrawPaths = emptyList()
+        val oldUploaded = uploadedSignatureBitmap
+        uploadedSignatureBitmap = null
+        if (oldUploaded != null && !oldUploaded.isRecycled) {
+            oldUploaded.recycle()
+        }
+        selectedPresetId = null
         savedNotice = null
         errorMessage = ""
-        tempSignedFile = null
+        tempSignedFileState.clear()
         stage = 1
     }
 
@@ -243,23 +264,34 @@ fun SignPdfScreen(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
-                tempSignedFile = null
+                val pickToken = ++activeRunToken
+                activeJob?.cancel()
+                tempSignedFileState.clear()
                 savedNotice = null
                 selectedPdfUriString = uri.toString()
-                pdfFileName = FileUtils.getFileName(context, uri)
-                fileSizeStr = FileUtils.getFileSizeString(context, uri)
-                coroutineScope.launch(Dispatchers.IO) {
+                activeJob = coroutineScope.launch(Dispatchers.IO) {
                     try {
+                        val resolvedName = FileUtils.getFileName(context, uri)
+                        val resolvedSize = FileUtils.getFileSizeString(context, uri)
                         val pages = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
                         withContext(Dispatchers.Main) {
+                            if (pickToken != activeRunToken) return@withContext
+                            pdfFileName = resolvedName
+                            fileSizeStr = resolvedSize
                             totalPages = pages
                             currentPageIndex = 1
                             stage = 2
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         AppLogger.e("SignPdfScreen", "Failed opening PDF", e)
+                        val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
+                            .any { it is BadPasswordException || it is SecurityException } ||
+                            e.message?.contains("password", ignoreCase = true) == true
                         withContext(Dispatchers.Main) {
-                            errorMessage = if (e is SecurityException || e.message?.contains("password", ignoreCase = true) == true) {
+                            if (pickToken != activeRunToken) return@withContext
+                            errorMessage = if (isPasswordProtected) {
                                 "This PDF is password-protected. Unlock it first before signing."
                             } else {
                                 "Could not open this PDF file."
@@ -277,11 +309,18 @@ fun SignPdfScreen(
         onResult = { uri ->
             if (uri != null) {
                 coroutineScope.launch(Dispatchers.IO) {
-                    val bmp = loadImageThumbnail(context, uri)
+                    val bmp = ImageUtils.decodeNormalizedBitmap(context, uri, 800)
                     withContext(Dispatchers.Main) {
-                        uploadedSignatureBitmap?.recycle()
-                        uploadedSignatureBitmap = bmp
-                        selectedPresetId = null
+                        if (bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
+                            val previous = uploadedSignatureBitmap
+                            uploadedSignatureBitmap = bmp
+                            if (previous != null && previous !== bmp && !previous.isRecycled) {
+                                previous.recycle()
+                            }
+                            selectedPresetId = null
+                        } else {
+                            Toast.makeText(context, "Could not decode signature image.", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             }
@@ -291,23 +330,16 @@ fun SignPdfScreen(
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            val scratchArtifact = tempSignedFile
-            if (uri != null && scratchArtifact != null && scratchArtifact.file.exists()) {
-                coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        scratchArtifact.copyTo(context, uri)
-                        withContext(Dispatchers.Main) {
-                            savedNotice = "Saved via Android Files. You can save another copy or share anytime."
-                            Toast.makeText(context, "Signed PDF saved!", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (e: Exception) {
-                        AppLogger.e("SignPdfScreen", "Error saving signed PDF", e)
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving PDF: ${e.message}", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            }
+            saveScratchArtifactToUri(
+                context = context,
+                scope = coroutineScope,
+                artifactState = tempSignedFileState,
+                destinationUri = uri,
+                successToast = "Signed PDF saved!",
+                failureToastPrefix = "Error saving PDF",
+                onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share anytime." },
+                onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
+            )
         }
     )
 
@@ -348,8 +380,12 @@ fun SignPdfScreen(
                     }
                 }
             }
-        } else if (signMode == "UPLOAD" && uploadedSignatureBitmap != null) {
-            return uploadedSignatureBitmap!!
+        } else if (signMode == "UPLOAD") {
+            val existing = uploadedSignatureBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+            if (existing != null) {
+                bitmap.recycle()
+                return existing
+            }
         } else {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = androidInk
@@ -392,12 +428,14 @@ fun SignPdfScreen(
     }
 
     fun applySignature() {
+        if (stage == 3) return
         val uri = selectedPdfUri ?: return
         if (signMode == "DRAW" && drawPaths.isEmpty()) {
             Toast.makeText(context, "Draw your signature or pick a saved signature first.", Toast.LENGTH_SHORT).show()
             return
         }
-        if (signMode == "UPLOAD" && uploadedSignatureBitmap == null) {
+        val activeUploaded = uploadedSignatureBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+        if (signMode == "UPLOAD" && activeUploaded == null) {
             Toast.makeText(context, "Choose a signature image first.", Toast.LENGTH_SHORT).show()
             return
         }
@@ -406,37 +444,57 @@ fun SignPdfScreen(
             return
         }
 
+        val runToken = ++activeRunToken
+        activeJob?.cancel()
         savedNotice = null
         stage = 3
         progressVal = 0.5f
 
-        coroutineScope.launch(Dispatchers.IO) {
-            val ownsBitmap = signMode != "UPLOAD"
-            val sigBmp = createSignatureBitmap()
+        val ownsBitmap = signMode != "UPLOAD"
+        val sigBmp = createSignatureBitmap()
+        val pageSnapshot = currentPageIndex
+        val posXSnapshot = sigPosX.coerceIn(0.05f, 0.65f)
+        val posYSnapshot = sigPosY.coerceIn(0.05f, 0.85f)
+
+        activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "signed_", ".pdf") { fos ->
                     PdfUtils.signPdf(
                         context = context,
                         pdfUri = uri,
                         signatureBitmap = sigBmp,
-                        pageIndex = currentPageIndex,
-                        xRatio = sigPosX.coerceIn(0.05f, 0.65f),
-                        yRatio = sigPosY.coerceIn(0.05f, 0.85f),
+                        pageIndex = pageSnapshot,
+                        xRatio = posXSnapshot,
+                        yRatio = posYSnapshot,
                         widthRatio = 0.34f,
                         heightRatio = 0.14f,
                         outputStream = fos
                     )
                 }
+                if (runToken != activeRunToken) {
+                    artifact.close()
+                    return@launch
+                }
                 tempSignedFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
                     progressVal = 1f
                     stage = 4
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLogger.e("SignPdfScreen", "Signing PDF failed", e)
+                val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
+                    .any { it is BadPasswordException || it is SecurityException }
                 withContext(Dispatchers.Main) {
-                    tempSignedFile = null
-                    errorMessage = "Signing failed: ${e.message ?: "Unable to stamp signature"}"
+                    if (runToken != activeRunToken) return@withContext
+                    tempSignedFileState.clear()
+                    errorMessage = if (isPasswordProtected) {
+                        "This PDF is password-protected. Unlock it first before signing."
+                    } else {
+                        "Signing failed: ${e.message ?: "Unable to stamp signature"}"
+                    }
                     stage = 5
                 }
             } finally {
@@ -569,6 +627,7 @@ fun SignPdfScreen(
                                     onClick = {
                                         drawPaths.clear()
                                         currentPath.clear()
+                                        persistedDrawPaths = emptyList()
                                         selectedPresetId = null
                                     },
                                     containerColor = FlippTheme.colors.surfaceContainerLowest,
@@ -623,6 +682,7 @@ fun SignPdfScreen(
                                                         if (currentPath.isNotEmpty()) {
                                                             drawPaths.add(currentPath.toList())
                                                             currentPath.clear()
+                                                            persistedDrawPaths = drawPaths.map { it.toList() }
                                                         }
                                                     },
                                                     onDragCancel = { currentPath.clear() }
@@ -783,6 +843,7 @@ fun SignPdfScreen(
                                                 signMode = "DRAW"
                                                 drawPaths.clear()
                                                 drawPaths.addAll(preset.strokes)
+                                                persistedDrawPaths = drawPaths.map { it.toList() }
                                             } else {
                                                 signMode = "TYPE"
                                                 typedName = preset.typedText
@@ -870,7 +931,7 @@ fun SignPdfScreen(
                             val latestX by rememberUpdatedState(sigPosX)
                             val latestY by rememberUpdatedState(sigPosY)
 
-                            val bmp = pageThumb
+                            val bmp = pageThumb?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
                             if (bmp != null) {
                                 Image(
                                     bitmap = bmp.asImageBitmap(),

@@ -204,7 +204,7 @@ fun PageAnnotateView(
                     .testTag("annotate_canvas_container"),
                 contentAlignment = Alignment.Center
             ) {
-                val bmp = pageBitmap
+                val bmp = pageBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
                 if (bmp == null) {
                     Text(
                         text = "Loading page for annotation...",
@@ -403,7 +403,7 @@ fun PageAnnotateView(
                         color = InkColor
                     )
                     Slider(
-                        value = activeWidthRatio,
+                        value = activeWidthRatio.coerceIn(0.004f, 0.045f),
                         onValueChange = onWidthRatioChanged,
                         valueRange = 0.004f..0.045f,
                         colors = SliderDefaults.colors(

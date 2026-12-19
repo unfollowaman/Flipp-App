@@ -993,11 +993,13 @@ fun ThumbnailCard(
                     .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = label,
-                    modifier = Modifier.fillMaxSize()
-                )
+                if (!bitmap.isRecycled) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = label,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 if (onDelete != null) {
                     IconButton(
                         onClick = onDelete,
@@ -1181,7 +1183,7 @@ fun IndividualOutputCard(
                         .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (bitmap != null) {
+                    if (bitmap != null && !bitmap.isRecycled) {
                         Image(
                             bitmap = bitmap.asImageBitmap(),
                             contentDescription = label,
@@ -1519,7 +1521,7 @@ fun SelectedFileCard(
                 .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (previewBitmap != null) {
+            if (previewBitmap != null && !previewBitmap.isRecycled) {
                 Image(
                     bitmap = previewBitmap.asImageBitmap(),
                     contentDescription = "Document thumbnail preview",
@@ -1954,7 +1956,7 @@ fun IndividualOutputCard(
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (bitmap != null) {
+            if (bitmap != null && !bitmap.isRecycled) {
                 Image(
                     bitmap = bitmap.asImageBitmap(),
                     contentDescription = "Page thumbnail for $title",
@@ -2171,7 +2173,7 @@ fun InteractivePageThumbnailCard(
                     .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                if (bitmap != null) {
+                if (bitmap != null && !bitmap.isRecycled) {
                     Image(
                         bitmap = bitmap.asImageBitmap(),
                         contentDescription = "Thumbnail for page ${pageIndex + 1}",
@@ -2271,6 +2273,7 @@ fun StepItem(number: String, title: String, desc: String, accentColor: Color) {
 
 fun loadPdfThumbnails(context: Context, pdfUri: Uri, maxPages: Int = 4): List<Bitmap> {
     val bitmaps = mutableListOf<Bitmap>()
+    val maxThumbEdge = 480
     try {
         context.contentResolver.openFileDescriptor(pdfUri, "r")?.use { pfd ->
             val renderer = try {
@@ -2283,11 +2286,20 @@ fun loadPdfThumbnails(context: Context, pdfUri: Uri, maxPages: Int = 4): List<Bi
                 for (i in 0 until pagesToRender) {
                     val page = renderer.openPage(i)
                     try {
-                        val width = (page.width / 2).coerceAtLeast(1)
-                        val height = (page.height / 2).coerceAtLeast(1)
+                        val rawW = (page.width / 2).coerceAtLeast(1)
+                        val rawH = (page.height / 2).coerceAtLeast(1)
+                        val longest = maxOf(rawW, rawH)
+                        val scale = if (longest > maxThumbEdge) maxThumbEdge.toFloat() / longest.toFloat() else 1f
+                        val width = (rawW * scale).toInt().coerceAtLeast(1)
+                        val height = (rawH * scale).toInt().coerceAtLeast(1)
                         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        bitmaps.add(bitmap)
+                        try {
+                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            bitmaps.add(bitmap)
+                        } catch (t: Throwable) {
+                            if (!bitmap.isRecycled) bitmap.recycle()
+                            throw t
+                        }
                     } finally {
                         page.close()
                     }
@@ -2296,13 +2308,17 @@ fun loadPdfThumbnails(context: Context, pdfUri: Uri, maxPages: Int = 4): List<Bi
                 renderer.close()
             }
         }
+        return bitmaps
     } catch (e: Exception) {
+        bitmaps.forEach { if (!it.isRecycled) it.recycle() }
+        bitmaps.clear()
         AppLogger.e("UiComponents", "Error loading PDF thumbnails", e)
+        return emptyList()
     }
-    return bitmaps
 }
 
 fun loadPdfPageBitmap(context: Context, pdfUri: Uri, pageIndex: Int): Bitmap? {
+    val maxPageEdge = 1600
     return try {
         context.contentResolver.openFileDescriptor(pdfUri, "r")?.use { pfd ->
             val renderer = try {
@@ -2314,11 +2330,20 @@ fun loadPdfPageBitmap(context: Context, pdfUri: Uri, pageIndex: Int): Bitmap? {
                 if (pageIndex in 0 until renderer.pageCount) {
                     val page = renderer.openPage(pageIndex)
                     try {
-                        val width = (page.width / 2).coerceAtLeast(1)
-                        val height = (page.height / 2).coerceAtLeast(1)
+                        val rawW = (page.width / 2).coerceAtLeast(1)
+                        val rawH = (page.height / 2).coerceAtLeast(1)
+                        val longest = maxOf(rawW, rawH)
+                        val scale = if (longest > maxPageEdge) maxPageEdge.toFloat() / longest.toFloat() else 1f
+                        val width = (rawW * scale).toInt().coerceAtLeast(1)
+                        val height = (rawH * scale).toInt().coerceAtLeast(1)
                         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        bitmap
+                        try {
+                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            bitmap
+                        } catch (t: Throwable) {
+                            if (!bitmap.isRecycled) bitmap.recycle()
+                            throw t
+                        }
                     } finally {
                         page.close()
                     }
@@ -2337,12 +2362,7 @@ fun loadPdfPageBitmap(context: Context, pdfUri: Uri, pageIndex: Int): Bitmap? {
 
 fun loadImageThumbnail(context: Context, uri: Uri): Bitmap? {
     return try {
-        val options = BitmapFactory.Options().apply {
-            inSampleSize = 8
-        }
-        context.contentResolver.openInputStream(uri)?.use { inputStream ->
-            BitmapFactory.decodeStream(inputStream, null, options)
-        }
+        ImageUtils.decodeNormalizedBitmap(context, uri, maxDimension = 256)
     } catch (e: Exception) {
         AppLogger.e("UiComponents", "Error loading image thumbnail", e)
         null

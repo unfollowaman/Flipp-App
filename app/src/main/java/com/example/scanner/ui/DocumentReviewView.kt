@@ -310,14 +310,15 @@ private fun ReviewPageCard(
                         .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default)),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (thumbnail != null) {
+                    val validThumbnail = thumbnail?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+                    if (validThumbnail != null) {
                         Image(
-                            bitmap = thumbnail.asImageBitmap(),
+                            bitmap = validThumbnail.asImageBitmap(),
                             contentDescription = "Page ${pageIndex + 1} preview",
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .aspectRatio(thumbnail.width.toFloat() / thumbnail.height.coerceAtLeast(1).toFloat(), matchHeightConstraintsFirst = false)
+                                .aspectRatio(validThumbnail.width.toFloat() / validThumbnail.height.coerceAtLeast(1).toFloat(), matchHeightConstraintsFirst = false)
                         )
                     } else {
                         Icon(

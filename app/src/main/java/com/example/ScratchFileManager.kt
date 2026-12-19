@@ -83,7 +83,9 @@ object ScratchFileManager {
         try {
             val file = operation.createTempFile(prefix, suffix)
             writer(operation, file)
-            if (!file.isFile) throw IOException("Temporary result was not created")
+            if (!file.isFile || file.length() <= 0L) {
+                throw IOException("Temporary result was not created or is empty")
+            }
             return operation.retain(file)
         } finally {
             operation.close()
@@ -385,9 +387,18 @@ class ScratchArtifact internal constructor(
 
     /** Copies a result to the SAF destination selected by the user without retaining that output. */
     fun copyTo(context: Context, destination: Uri) {
+        if (isClosed || !file.isFile || file.length() <= 0L) {
+            throw IOException("Processed file is missing or empty")
+        }
         val output = context.contentResolver.openOutputStream(destination)
             ?: throw IOException("Unable to open the selected export destination")
-        output.use { copyTo(it) }
+        output.use { stream ->
+            val copied = copyTo(stream)
+            stream.flush()
+            if (copied <= 0L) {
+                throw IOException("No data was written to the selected export destination")
+            }
+        }
     }
 
     fun length(): Long = operation.artifactLength(this)

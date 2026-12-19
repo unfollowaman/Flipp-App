@@ -178,7 +178,7 @@ fun ScannerExportView(
                                 } else if (pages.size > 1) {
                                     append(" • Individual ${exportFormat.extension.uppercase()} files")
                                 }
-                                preparedExport?.let {
+                                preparedExport?.takeIf { it.primaryFile.isFile && it.primaryFile.length() > 0L }?.let {
                                     append(" • ${FileUtils.formatFileSize(it.primaryFile.length())}")
                                 }
                             }

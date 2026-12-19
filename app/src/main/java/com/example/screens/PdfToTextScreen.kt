@@ -48,9 +48,12 @@ import com.example.ui.components.ToolHeroKind
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 @Composable
 fun PdfToTextScreen(
@@ -68,26 +71,35 @@ fun PdfToTextScreen(
     var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
 
-    var extractedText by rememberSaveable { mutableStateOf("") }
+    var extractedText by rememberToolTextState("pdf_text", "extracted")
     var progressVal by remember { mutableFloatStateOf(0f) }
-    var errorMessage by remember { mutableStateOf("") }
-    var savedNotice by remember { mutableStateOf<String?>(null) }
+    var errorMessage by rememberSaveable { mutableStateOf("") }
+    var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeRunToken by remember { mutableIntStateOf(0) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
 
     androidx.compose.runtime.LaunchedEffect(initialUri) {
         if (initialUri != null && fileName.isEmpty()) {
-            fileName = FileUtils.getFileName(context, initialUri)
-            fileSizeStr = FileUtils.getFileSizeString(context, initialUri)
-            totalPages = withContext(Dispatchers.IO) {
-                try {
+            val (resolvedName, resolvedSize, resolvedPages) = withContext(Dispatchers.IO) {
+                val name = FileUtils.getFileName(context, initialUri)
+                val size = FileUtils.getFileSizeString(context, initialUri)
+                val pages = try {
                     PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
                 } catch (_: Exception) {
                     1
                 }
+                Triple(name, size, pages)
             }
+            fileName = resolvedName
+            fileSizeStr = resolvedSize
+            totalPages = resolvedPages
         }
     }
 
     fun resetState() {
+        activeRunToken += 1
+        activeJob?.cancel()
+        activeJob = null
         selectedPdfUri = null
         fileName = ""
         fileSizeStr = null
@@ -103,24 +115,33 @@ fun PdfToTextScreen(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
+                val pickToken = ++activeRunToken
+                activeJob?.cancel()
                 selectedPdfUri = uri
-                fileName = FileUtils.getFileName(context, uri)
-                fileSizeStr = FileUtils.getFileSizeString(context, uri)
                 extractedText = ""
                 savedNotice = null
 
-                coroutineScope.launch(Dispatchers.IO) {
+                activeJob = coroutineScope.launch(Dispatchers.IO) {
                     try {
-                        val pages = PdfUtils.getPdfPageCount(context, uri)
-                        withContext(Dispatchers.Main) {
-                            totalPages = pages
-                            stage = 2
+                        val name = FileUtils.getFileName(context, uri)
+                        val size = FileUtils.getFileSizeString(context, uri)
+                        val pages = try {
+                            PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
+                        } catch (_: Exception) {
+                            1
                         }
-                    } catch (_: Exception) {
                         withContext(Dispatchers.Main) {
-                            totalPages = 1
-                            stage = 2
+                            if (pickToken == activeRunToken) {
+                                fileName = name
+                                fileSizeStr = size
+                                totalPages = pages
+                                stage = 2
+                            }
                         }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        AppLogger.w("PdfToTextScreen", "Error reading selected PDF", e)
                     }
                 }
             }
@@ -131,10 +152,18 @@ fun PdfToTextScreen(
         contract = ActivityResultContracts.CreateDocument("text/plain"),
         onResult = { uri ->
             if (uri != null) {
+                val contentToSave = extractedText
+                if (contentToSave.isBlank()) {
+                    Toast.makeText(context, "No text to save.", Toast.LENGTH_SHORT).show()
+                    return@rememberLauncherForActivityResult
+                }
                 coroutineScope.launch(Dispatchers.IO) {
                     try {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            out.write(extractedText.toByteArray(Charsets.UTF_8))
+                        val out = context.contentResolver.openOutputStream(uri)
+                            ?: throw IOException("Unable to open the selected destination")
+                        out.use { stream ->
+                            stream.write(contentToSave.toByteArray(Charsets.UTF_8))
+                            stream.flush()
                         }
                         withContext(Dispatchers.Main) {
                             savedNotice = "Saved .txt via Android Files."
@@ -143,7 +172,7 @@ fun PdfToTextScreen(
                     } catch (e: Exception) {
                         AppLogger.e("PdfToTextScreen", "Error saving extracted text", e)
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving: ${e.message}", Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, "Error saving: ${e.message ?: "Write error"}", Toast.LENGTH_LONG).show()
                         }
                     }
                 }
@@ -152,24 +181,38 @@ fun PdfToTextScreen(
     )
 
     fun startExtraction() {
+        if (stage == 3) return
         val uri = selectedPdfUri ?: return
+        val runToken = ++activeRunToken
+        activeJob?.cancel()
         stage = 3
         progressVal = 0.1f
         savedNotice = null
 
-        coroutineScope.launch(Dispatchers.IO) {
+        activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
                 val text = PdfUtils.extractTextFromPdf(context, uri) { current, total ->
-                    if (total > 0) progressVal = current.toFloat() / total.toFloat()
+                    if (total > 0) {
+                        val ratio = current.toFloat() / total.toFloat()
+                        coroutineScope.launch(Dispatchers.Main) {
+                            if (runToken == activeRunToken && stage == 3) {
+                                progressVal = ratio
+                            }
+                        }
+                    }
                 }
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
                     extractedText = text
                     progressVal = 1f
                     stage = 4
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLogger.e("PdfToTextScreen", "Text extraction failed", e)
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
                     errorMessage = "Failed to extract text. Is this a valid, unencrypted PDF?"
                     stage = 5
                 }

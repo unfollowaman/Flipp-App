@@ -39,7 +39,9 @@ class ScratchArtifactState internal constructor(initialArtifact: ScratchArtifact
 
     val isAvailable: Boolean
         get() = synchronized(lock) {
-            !disposed && state.value?.file?.exists() == true
+            !disposed && state.value?.let { artifact ->
+                !artifact.isClosed && artifact.file.isFile && artifact.file.length() > 0L
+            } == true
         }
 
     fun clear() {

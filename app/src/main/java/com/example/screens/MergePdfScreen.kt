@@ -28,7 +28,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +53,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
@@ -61,10 +61,19 @@ import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
+import com.itextpdf.text.exceptions.BadPasswordException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+
+private data class MergeFileMeta(
+    val name: String,
+    val sizeStr: String?,
+    val pageCount: Int
+)
 
 @Composable
 fun MergePdfScreen(
@@ -77,33 +86,37 @@ fun MergePdfScreen(
 
     // 1: Idle, 2: Files Selected & Queue, 3: Processing, 4: Completed, 5: Error
     var stage by rememberSaveable { mutableIntStateOf(if (initialUris.isNotEmpty()) 2 else 1) }
-    val selectedPdfUris = remember { mutableStateListOf<Uri>().apply { addAll(initialUris) } }
-    val pdfPageCounts = remember { mutableStateMapOf<Uri, Int>() }
+    var selectedPdfUriStrings by rememberSaveable { mutableStateOf(initialUris.map(Uri::toString)) }
+    val selectedPdfUris = remember(selectedPdfUriStrings) { selectedPdfUriStrings.map(Uri::parse) }
+    val fileMetaMap = remember { mutableStateMapOf<String, MergeFileMeta>() }
 
     var progressVal by remember { mutableFloatStateOf(0f) }
     var progressLabel by remember { mutableStateOf("") }
-    var errorMessage by remember { mutableStateOf("") }
-    var savedNotice by remember { mutableStateOf<String?>(null) }
+    var errorMessage by rememberSaveable { mutableStateOf("") }
+    var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeRunToken by remember { mutableIntStateOf(0) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
 
-    val tempPdfFileState = rememberScratchArtifactState()
+    val tempPdfFileState = rememberToolScratchArtifactState("merge_pdf")
     var tempPdfFile by tempPdfFileState
 
-    LaunchedEffect(initialUris) {
-        if (initialUris.isNotEmpty()) {
-            withContext(Dispatchers.IO) {
-                initialUris.forEach { uri ->
-                    if (!pdfPageCounts.containsKey(uri)) {
-                        val count = try {
-                            PdfUtils.getPdfPageCount(context, uri)
-                        } catch (_: Exception) {
-                            1
-                        }
-                        withContext(Dispatchers.Main) {
-                            pdfPageCounts[uri] = count
-                        }
+    LaunchedEffect(selectedPdfUriStrings) {
+        val missingUris = selectedPdfUriStrings.filterNot { fileMetaMap.containsKey(it) }
+        if (missingUris.isNotEmpty()) {
+            val loaded = withContext(Dispatchers.IO) {
+                missingUris.associateWith { uriStr ->
+                    val uri = Uri.parse(uriStr)
+                    val name = FileUtils.getFileName(context, uri)
+                    val size = FileUtils.getFileSizeString(context, uri)
+                    val count = try {
+                        PdfUtils.getPdfPageCount(context, uri)
+                    } catch (_: Exception) {
+                        0
                     }
+                    MergeFileMeta(name = name, sizeStr = size, pageCount = count)
                 }
             }
+            fileMetaMap.putAll(loaded)
         }
     }
 
@@ -115,9 +128,12 @@ fun MergePdfScreen(
     }
 
     fun resetAll() {
-        selectedPdfUris.clear()
-        pdfPageCounts.clear()
-        tempPdfFile = null
+        activeRunToken += 1
+        activeJob?.cancel()
+        activeJob = null
+        selectedPdfUriStrings = emptyList()
+        fileMetaMap.clear()
+        tempPdfFileState.clear()
         progressVal = 0f
         progressLabel = ""
         errorMessage = ""
@@ -129,27 +145,11 @@ fun MergePdfScreen(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
         onResult = { uris ->
             if (uris.isNotEmpty()) {
-                selectedPdfUris.addAll(uris)
+                selectedPdfUriStrings = selectedPdfUriStrings + uris.map(Uri::toString)
+                tempPdfFileState.clear()
                 savedNotice = null
                 stage = 2
-
-                coroutineScope.launch(Dispatchers.IO) {
-                    uris.forEach { uri ->
-                        if (!pdfPageCounts.containsKey(uri)) {
-                            try {
-                                val count = PdfUtils.getPdfPageCount(context, uri)
-                                withContext(Dispatchers.Main) {
-                                    pdfPageCounts[uri] = count
-                                }
-                            } catch (_: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    pdfPageCounts[uri] = 0
-                                }
-                            }
-                        }
-                    }
-                }
-            } else if (selectedPdfUris.isEmpty()) {
+            } else if (selectedPdfUriStrings.isEmpty()) {
                 Toast.makeText(context, "Please select at least two PDF files.", Toast.LENGTH_SHORT).show()
             }
         }
@@ -158,59 +158,74 @@ fun MergePdfScreen(
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            val scratchArtifact = tempPdfFile
-            if (uri != null && scratchArtifact != null && tempPdfFileState.isAvailable) {
-                coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        scratchArtifact.copyTo(context, uri)
-                        withContext(Dispatchers.Main) {
-                            savedNotice = "Saved via Android Files. You can save another copy or share."
-                            Toast.makeText(context, "Merged PDF saved!", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (e: Exception) {
-                        AppLogger.e("MergePdfScreen", "Error saving merged PDF", e)
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving PDF: ${e.message}", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            }
+            saveScratchArtifactToUri(
+                context = context,
+                scope = coroutineScope,
+                artifactState = tempPdfFileState,
+                destinationUri = uri,
+                successToast = "Merged PDF saved!",
+                failureToastPrefix = "Error saving PDF",
+                onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share." },
+                onMissingArtifact = { stage = if (selectedPdfUris.isNotEmpty()) 2 else 1 }
+            )
         }
     )
 
     fun startMerge() {
+        if (stage == 3) return
         if (selectedPdfUris.size < 2) {
             Toast.makeText(context, "Please select at least 2 PDFs to merge.", Toast.LENGTH_SHORT).show()
             return
         }
+        val runToken = ++activeRunToken
+        activeJob?.cancel()
+        val urisToMerge = selectedPdfUris.toList()
         stage = 3
         progressVal = 0.15f
         progressLabel = "Starting merge..."
         savedNotice = null
 
-        coroutineScope.launch(Dispatchers.IO) {
+        activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "merged_pdf_", ".pdf") { fos ->
                     PdfUtils.mergePdfs(
                         context = context,
-                        pdfUris = selectedPdfUris.toList(),
+                        pdfUris = urisToMerge,
                         outputStream = fos
                     ) { current, total ->
                         val ratio = if (total > 0) current.toFloat() / total else 0.5f
-                        progressVal = ratio
-                        progressLabel = "Merging PDF $current of $total..."
+                        coroutineScope.launch(Dispatchers.Main) {
+                            if (runToken == activeRunToken && stage == 3) {
+                                progressVal = ratio
+                                progressLabel = "Merging PDF $current of $total..."
+                            }
+                        }
                     }
+                }
+                if (runToken != activeRunToken) {
+                    artifact.close()
+                    return@launch
                 }
                 tempPdfFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
                     progressVal = 1f
                     stage = 4
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLogger.e("MergePdfScreen", "Merge failed", e)
+                val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
+                    .any { it is BadPasswordException || it is SecurityException }
                 withContext(Dispatchers.Main) {
-                    tempPdfFile = null
-                    errorMessage = "Merge failed: ${e.message ?: "Invalid or password-protected PDF"}"
+                    if (runToken != activeRunToken) return@withContext
+                    tempPdfFileState.clear()
+                    errorMessage = if (isPasswordProtected) {
+                        "One or more selected PDFs are password-protected. Unlock them first before merging."
+                    } else {
+                        "Merge failed: ${e.message ?: "Invalid or password-protected PDF"}"
+                    }
                     stage = 5
                 }
             }
@@ -301,11 +316,13 @@ fun MergePdfScreen(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)) {
-                    selectedPdfUris.forEachIndexed { index, uri ->
-                        val pages = pdfPageCounts[uri]
+                    selectedPdfUriStrings.forEachIndexed { index, uriStr ->
+                        val meta = fileMetaMap[uriStr]
+                        val pages = meta?.pageCount
                         val pageStr = if (pages != null && pages > 0) "$pages pages" else "Reading..."
-                        val sizeStr = FileUtils.getFileSizeString(context, uri)
+                        val sizeStr = meta?.sizeStr
                         val metaStr = if (sizeStr != null) "$pageStr • $sizeStr" else pageStr
+                        val displayName = meta?.name ?: Uri.parse(uriStr).lastPathSegment ?: "document.pdf"
                         val numberLabel = String.format(Locale.US, "%02d", index + 1)
 
                         CandyShadowSurface(
@@ -343,7 +360,7 @@ fun MergePdfScreen(
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = FileUtils.getFileName(context, uri),
+                                            text = displayName,
                                             style = FlippTheme.typography.titleMd,
                                             color = InkColor,
                                             maxLines = 1,
@@ -363,8 +380,10 @@ fun MergePdfScreen(
                                     IconButton(
                                         onClick = {
                                             if (index > 0) {
-                                                val item = selectedPdfUris.removeAt(index)
-                                                selectedPdfUris.add(index - 1, item)
+                                                val updated = selectedPdfUriStrings.toMutableList()
+                                                val item = updated.removeAt(index)
+                                                updated.add(index - 1, item)
+                                                selectedPdfUriStrings = updated
                                             }
                                         },
                                         enabled = index > 0,
@@ -378,24 +397,28 @@ fun MergePdfScreen(
                                     }
                                     IconButton(
                                         onClick = {
-                                            if (index < selectedPdfUris.size - 1) {
-                                                val item = selectedPdfUris.removeAt(index)
-                                                selectedPdfUris.add(index + 1, item)
+                                            if (index < selectedPdfUriStrings.lastIndex) {
+                                                val updated = selectedPdfUriStrings.toMutableList()
+                                                val item = updated.removeAt(index)
+                                                updated.add(index + 1, item)
+                                                selectedPdfUriStrings = updated
                                             }
                                         },
-                                        enabled = index < selectedPdfUris.size - 1,
+                                        enabled = index < selectedPdfUriStrings.lastIndex,
                                         modifier = Modifier.size(48.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.KeyboardArrowDown,
                                             contentDescription = "Move file ${index + 1} down",
-                                            tint = if (index < selectedPdfUris.size - 1) InkColor else colors.outlineVariant
+                                            tint = if (index < selectedPdfUriStrings.lastIndex) InkColor else colors.outlineVariant
                                         )
                                     }
                                     IconButton(
                                         onClick = {
-                                            selectedPdfUris.removeAt(index)
-                                            if (selectedPdfUris.isEmpty()) stage = 1
+                                            val updated = selectedPdfUriStrings.toMutableList()
+                                            updated.removeAt(index)
+                                            selectedPdfUriStrings = updated
+                                            if (updated.isEmpty()) stage = 1
                                         },
                                         modifier = Modifier.size(48.dp)
                                     ) {

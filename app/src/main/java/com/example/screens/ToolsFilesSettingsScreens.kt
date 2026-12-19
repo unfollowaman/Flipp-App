@@ -1,5 +1,7 @@
 package com.example.screens
 
+import android.app.Activity
+import android.content.ClipData
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -372,8 +374,15 @@ fun FilesHubScreen(
     var activeFilter by rememberSaveable { mutableStateOf(FilesFilterTab.SESSION) }
     var sortOrder by rememberSaveable { mutableStateOf(FilesSortOrder.NEWEST) }
 
-    fun refreshScratchSize() {
-        scratchBytes = calculateScratchBytes(context.cacheDir)
+    fun clearAndRefreshScratch() {
+        scope.launch(Dispatchers.IO) {
+            ScratchFileManager.clearStaleScratchFiles(context.cacheDir)
+            val bytes = calculateScratchBytes(context.cacheDir)
+            withContext(Dispatchers.Main) {
+                scratchBytes = bytes
+                Toast.makeText(context, "Temporary cache cleared", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -568,9 +577,15 @@ fun FilesHubScreen(
                                 runCatching {
                                     val intent = Intent(Intent.ACTION_VIEW).apply {
                                         setDataAndType(file.uri, file.mimeType)
+                                        clipData = ClipData.newUri(context.contentResolver, file.name, file.uri)
                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     }
-                                    context.startActivity(Intent.createChooser(intent, "Open ${file.name}"))
+                                    val chooser = Intent.createChooser(intent, "Open ${file.name}").apply {
+                                        if (context !is Activity) {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    }
+                                    context.startActivity(chooser)
                                 }.onFailure {
                                     Toast.makeText(context, "No viewer found for this file", Toast.LENGTH_SHORT).show()
                                 }
@@ -580,9 +595,15 @@ fun FilesHubScreen(
                                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                         type = file.mimeType
                                         putExtra(Intent.EXTRA_STREAM, file.uri)
+                                        clipData = ClipData.newUri(context.contentResolver, file.name, file.uri)
                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     }
-                                    context.startActivity(Intent.createChooser(shareIntent, "Share ${file.name}"))
+                                    val chooser = Intent.createChooser(shareIntent, "Share ${file.name}").apply {
+                                        if (context !is Activity) {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    }
+                                    context.startActivity(chooser)
                                 }.onFailure {
                                     Toast.makeText(context, "Unable to share this file", Toast.LENGTH_SHORT).show()
                                 }
@@ -639,11 +660,7 @@ fun FilesHubScreen(
                     CandyPillButton(
                         text = "Clear",
                         leadingIcon = Icons.Rounded.Delete,
-                        onClick = {
-                            ScratchFileManager.clearStaleScratchFiles(context.cacheDir)
-                            refreshScratchSize()
-                            Toast.makeText(context, "Temporary cache cleared", Toast.LENGTH_SHORT).show()
-                        },
+                        onClick = { clearAndRefreshScratch() },
                         containerColor = colors.candyCoral,
                         contentColor = InkColor,
                         visualHeight = 40.dp,
@@ -692,9 +709,10 @@ private fun SessionFileCard(
                         .border(FlippBorders.Ui, InkColor, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (file.thumbnail != null) {
+                    val thumb = file.thumbnail?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+                    if (thumb != null) {
                         Image(
-                            bitmap = file.thumbnail.asImageBitmap(),
+                            bitmap = thumb.asImageBitmap(),
                             contentDescription = "Preview of ${file.name}",
                             modifier = Modifier
                                 .fillMaxSize()
@@ -806,6 +824,7 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val colors = FlippTheme.colors
+    val scope = rememberCoroutineScope()
     val licenseName = stringResource(R.string.flipp_license_name)
     val repoUrl = stringResource(R.string.flipp_source_repository_url)
     var scratchBytes by remember { mutableLongStateOf(0L) }
@@ -913,9 +932,14 @@ fun SettingsScreen(
                         CandyPillButton(
                             text = "Clear",
                             onClick = {
-                                ScratchFileManager.clearStaleScratchFiles(context.cacheDir)
-                                scratchBytes = calculateScratchBytes(context.cacheDir)
-                                Toast.makeText(context, "Temporary cache cleared", Toast.LENGTH_SHORT).show()
+                                scope.launch(Dispatchers.IO) {
+                                    ScratchFileManager.clearStaleScratchFiles(context.cacheDir)
+                                    val bytes = calculateScratchBytes(context.cacheDir)
+                                    withContext(Dispatchers.Main) {
+                                        scratchBytes = bytes
+                                        Toast.makeText(context, "Temporary cache cleared", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
                             },
                             containerColor = colors.candyCoral,
                             contentColor = InkColor,

@@ -55,12 +55,16 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
+import com.itextpdf.text.exceptions.BadPasswordException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -83,16 +87,18 @@ fun CompressPdfScreen(
     val thumbnails = remember { mutableStateListOf<Bitmap>() }
 
     var progressVal by remember { mutableFloatStateOf(0f) }
-    var errorMessage by remember { mutableStateOf("") }
-    var savedNotice by remember { mutableStateOf<String?>(null) }
+    var errorMessage by rememberSaveable { mutableStateOf("") }
+    var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeRunToken by remember { mutableIntStateOf(0) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
 
-    val tempCompressedFileState = rememberScratchArtifactState()
+    val tempCompressedFileState = rememberToolScratchArtifactState("compress_pdf")
     var tempCompressedFile by tempCompressedFileState
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && pdfFileName.isEmpty()) {
-            pdfFileName = FileUtils.getFileName(context, initialUri)
-            val (sizeBytes, count) = withContext(Dispatchers.IO) {
+            val (resolvedName, sizeBytes, count) = withContext(Dispatchers.IO) {
+                val name = FileUtils.getFileName(context, initialUri)
                 val sz = try {
                     context.contentResolver.openAssetFileDescriptor(initialUri, "r")?.use { it.length.coerceAtLeast(0L) } ?: 0L
                 } catch (_: Exception) {
@@ -103,10 +109,28 @@ fun CompressPdfScreen(
                 } catch (_: Exception) {
                     1
                 }
-                sz to pages
+                Triple(name, sz, pages)
             }
+            pdfFileName = resolvedName
             originalSizeBytes = sizeBytes
             totalPages = count
+        }
+    }
+
+    LaunchedEffect(stage, selectedPdfUri) {
+        val uri = selectedPdfUri
+        if (stage == 2 && uri != null && thumbnails.isEmpty()) {
+            try {
+                val thumbs = withContext(Dispatchers.IO) {
+                    loadPdfThumbnails(context, uri, maxPages = 4)
+                }
+                thumbnails.forEach { if (!it.isRecycled) it.recycle() }
+                thumbnails.clear()
+                thumbnails.addAll(thumbs)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -124,9 +148,12 @@ fun CompressPdfScreen(
     }
 
     fun resetState() {
+        activeRunToken += 1
+        activeJob?.cancel()
+        activeJob = null
         thumbnails.forEach { if (!it.isRecycled) it.recycle() }
         thumbnails.clear()
-        tempCompressedFile = null
+        tempCompressedFileState.clear()
         selectedPdfUri = null
         pdfFileName = ""
         originalSizeBytes = 0L
@@ -142,10 +169,12 @@ fun CompressPdfScreen(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
+                val pickToken = ++activeRunToken
+                activeJob?.cancel()
                 selectedPdfUri = uri
                 savedNotice = null
-                tempCompressedFile = null
-                coroutineScope.launch(Dispatchers.IO) {
+                tempCompressedFileState.clear()
+                activeJob = coroutineScope.launch(Dispatchers.IO) {
                     var resolvedName = FileUtils.getFileName(context, uri)
                     var resolvedSize = 0L
                     try {
@@ -164,6 +193,10 @@ fun CompressPdfScreen(
                         val count = PdfUtils.getPdfPageCount(context, uri)
                         val thumbs = loadPdfThumbnails(context, uri, maxPages = 4)
                         withContext(Dispatchers.Main) {
+                            if (pickToken != activeRunToken) {
+                                thumbs.forEach { if (!it.isRecycled) it.recycle() }
+                                return@withContext
+                            }
                             thumbnails.forEach { if (!it.isRecycled) it.recycle() }
                             thumbnails.clear()
                             thumbnails.addAll(thumbs)
@@ -172,10 +205,19 @@ fun CompressPdfScreen(
                             totalPages = count
                             stage = 2
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         AppLogger.e("CompressPdfScreen", "Error opening PDF", e)
+                        val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
+                            .any { it is BadPasswordException || it is SecurityException }
                         withContext(Dispatchers.Main) {
-                            errorMessage = "Could not open PDF: ${e.message ?: "Invalid or protected document"}"
+                            if (pickToken != activeRunToken) return@withContext
+                            errorMessage = if (isPasswordProtected) {
+                                "This PDF is password-protected. Unlock it first before compressing."
+                            } else {
+                                "Could not open PDF: ${e.message ?: "Invalid or protected document"}"
+                            }
                             stage = 5
                         }
                     }
@@ -187,33 +229,29 @@ fun CompressPdfScreen(
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            val scratchArtifact = tempCompressedFile
-            if (uri != null && scratchArtifact != null && tempCompressedFileState.isAvailable) {
-                coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        scratchArtifact.copyTo(context, uri)
-                        withContext(Dispatchers.Main) {
-                            savedNotice = "Saved via Android Files. You can save again or share."
-                            Toast.makeText(context, "Optimized PDF saved!", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (e: Exception) {
-                        AppLogger.e("CompressPdfScreen", "Error saving compressed PDF", e)
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving: ${e.message}", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            }
+            saveScratchArtifactToUri(
+                context = context,
+                scope = coroutineScope,
+                artifactState = tempCompressedFileState,
+                destinationUri = uri,
+                successToast = "Optimized PDF saved!",
+                failureToastPrefix = "Error saving",
+                onSuccess = { savedNotice = "Saved via Android Files. You can save again or share." },
+                onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
+            )
         }
     )
 
     fun startCompression() {
+        if (stage == 3) return
         val uri = selectedPdfUri ?: return
+        val runToken = ++activeRunToken
+        activeJob?.cancel()
         stage = 3
         progressVal = 0.35f
         savedNotice = null
 
-        coroutineScope.launch(Dispatchers.IO) {
+        activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "compressed_document_", ".pdf") { fos ->
                     PdfUtils.compressPdf(
@@ -222,18 +260,32 @@ fun CompressPdfScreen(
                         outputStream = fos
                     )
                 }
+                if (runToken != activeRunToken) {
+                    artifact.close()
+                    return@launch
+                }
                 val newSize = artifact.length()
                 tempCompressedFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
                     compressedSizeBytes = newSize
                     progressVal = 1f
                     stage = 4
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLogger.e("CompressPdfScreen", "Compression failed", e)
+                val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
+                    .any { it is BadPasswordException || it is SecurityException }
                 withContext(Dispatchers.Main) {
-                    tempCompressedFile = null
-                    errorMessage = "Compression failed: ${e.message ?: "Unable to optimize PDF"}"
+                    if (runToken != activeRunToken) return@withContext
+                    tempCompressedFileState.clear()
+                    errorMessage = if (isPasswordProtected) {
+                        "This PDF is password-protected. Unlock it first before compressing."
+                    } else {
+                        "Compression failed: ${e.message ?: "Unable to optimize PDF"}"
+                    }
                     stage = 5
                 }
             }
@@ -347,7 +399,7 @@ fun CompressPdfScreen(
                         horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
                     ) {
                         thumbnails.take(4).forEachIndexed { idx, bmp ->
-                            if (!bmp.isRecycled) {
+                            if (!bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
                                 Image(
                                     bitmap = bmp.asImageBitmap(),
                                     contentDescription = "Page ${idx + 1} preview",

@@ -57,6 +57,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
@@ -64,7 +65,10 @@ import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
+import com.itextpdf.text.exceptions.BadPasswordException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -85,29 +89,50 @@ fun RearrangePdfScreen(
     var pdfFileSize by rememberSaveable { mutableStateOf("") }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
     val thumbnails = remember { mutableStateListOf<Bitmap>() }
-    val pageOrder = remember { mutableStateListOf<Int>() }
+    var pageOrderList by rememberSaveable { mutableStateOf<List<Int>>(emptyList()) }
 
     var progressVal by remember { mutableFloatStateOf(0f) }
-    var errorMessage by remember { mutableStateOf("") }
-    var savedNotice by remember { mutableStateOf<String?>(null) }
+    var errorMessage by rememberSaveable { mutableStateOf("") }
+    var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeRunToken by remember { mutableIntStateOf(0) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
 
-    val tempReorderedFileState = rememberScratchArtifactState()
+    val tempReorderedFileState = rememberToolScratchArtifactState("rearrange_pdf")
     var tempReorderedFile by tempReorderedFileState
 
     LaunchedEffect(initialUri) {
-        if (initialUri != null && pageOrder.isEmpty()) {
-            pdfFileName = FileUtils.getFileName(context, initialUri)
-            pdfFileSize = FileUtils.getFileSizeString(context, initialUri) ?: ""
-            val count = withContext(Dispatchers.IO) {
-                try {
+        if (initialUri != null && pageOrderList.isEmpty()) {
+            val (resolvedName, resolvedSize, count) = withContext(Dispatchers.IO) {
+                val name = FileUtils.getFileName(context, initialUri)
+                val size = FileUtils.getFileSizeString(context, initialUri) ?: ""
+                val pages = try {
                     PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
                 } catch (_: Exception) {
                     1
                 }
+                Triple(name, size, pages)
             }
+            pdfFileName = resolvedName
+            pdfFileSize = resolvedSize
             totalPages = count
-            pageOrder.clear()
-            pageOrder.addAll(1..count)
+            pageOrderList = (1..count).toList()
+        }
+    }
+
+    LaunchedEffect(stage, selectedPdfUri) {
+        val uri = selectedPdfUri
+        if (stage == 2 && uri != null && thumbnails.isEmpty()) {
+            try {
+                val thumbs = withContext(Dispatchers.IO) {
+                    loadPdfThumbnails(context, uri, maxPages = 50)
+                }
+                thumbnails.forEach { if (!it.isRecycled) it.recycle() }
+                thumbnails.clear()
+                thumbnails.addAll(thumbs)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -120,15 +145,18 @@ fun RearrangePdfScreen(
 
     LaunchedEffect(stage, tempReorderedFile) {
         if (stage == 4 && !tempReorderedFileState.isAvailable) {
-            stage = if (selectedPdfUri != null && pageOrder.isNotEmpty()) 2 else 1
+            stage = if (selectedPdfUri != null && pageOrderList.isNotEmpty()) 2 else 1
         }
     }
 
     fun resetState() {
+        activeRunToken += 1
+        activeJob?.cancel()
+        activeJob = null
         thumbnails.forEach { if (!it.isRecycled) it.recycle() }
         thumbnails.clear()
-        pageOrder.clear()
-        tempReorderedFile = null
+        pageOrderList = emptyList()
+        tempReorderedFileState.clear()
         selectedPdfUri = null
         pdfFileName = ""
         pdfFileSize = ""
@@ -143,28 +171,38 @@ fun RearrangePdfScreen(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
+                val pickToken = ++activeRunToken
+                activeJob?.cancel()
                 selectedPdfUri = uri
-                pdfFileName = FileUtils.getFileName(context, uri)
-                pdfFileSize = FileUtils.getFileSizeString(context, uri) ?: ""
                 savedNotice = null
-                tempReorderedFile = null
+                tempReorderedFileState.clear()
 
-                coroutineScope.launch(Dispatchers.IO) {
+                activeJob = coroutineScope.launch(Dispatchers.IO) {
                     try {
+                        val resolvedName = FileUtils.getFileName(context, uri)
+                        val resolvedSize = FileUtils.getFileSizeString(context, uri) ?: ""
                         val count = PdfUtils.getPdfPageCount(context, uri)
                         val thumbs = loadPdfThumbnails(context, uri, maxPages = 50)
                         withContext(Dispatchers.Main) {
+                            if (pickToken != activeRunToken) {
+                                thumbs.forEach { if (!it.isRecycled) it.recycle() }
+                                return@withContext
+                            }
                             thumbnails.forEach { if (!it.isRecycled) it.recycle() }
                             thumbnails.clear()
                             thumbnails.addAll(thumbs)
+                            pdfFileName = resolvedName
+                            pdfFileSize = resolvedSize
                             totalPages = count
-                            pageOrder.clear()
-                            pageOrder.addAll(1..count)
+                            pageOrderList = (1..count).toList()
                             stage = 2
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         AppLogger.e("RearrangePdfScreen", "Error opening PDF for rearrange", e)
                         withContext(Dispatchers.Main) {
+                            if (pickToken != activeRunToken) return@withContext
                             errorMessage = "Could not open PDF: ${e.message ?: "Invalid or protected file"}"
                             stage = 5
                         }
@@ -177,53 +215,64 @@ fun RearrangePdfScreen(
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            val scratchArtifact = tempReorderedFile
-            if (uri != null && scratchArtifact != null && tempReorderedFileState.isAvailable) {
-                coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        scratchArtifact.copyTo(context, uri)
-                        withContext(Dispatchers.Main) {
-                            savedNotice = "Saved via Android Files. You can save again or share."
-                            Toast.makeText(context, "Reordered PDF saved!", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (e: Exception) {
-                        AppLogger.e("RearrangePdfScreen", "Error saving reordered PDF", e)
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving: ${e.message}", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            }
+            saveScratchArtifactToUri(
+                context = context,
+                scope = coroutineScope,
+                artifactState = tempReorderedFileState,
+                destinationUri = uri,
+                successToast = "Reordered PDF saved!",
+                failureToastPrefix = "Error saving",
+                onSuccess = { savedNotice = "Saved via Android Files. You can save again or share." },
+                onMissingArtifact = { stage = if (selectedPdfUri != null && pageOrderList.isNotEmpty()) 2 else 1 }
+            )
         }
     )
 
     fun startReorder() {
+        if (stage == 3) return
         val uri = selectedPdfUri ?: return
-        if (pageOrder.isEmpty()) return
+        if (pageOrderList.isEmpty()) return
+        val runToken = ++activeRunToken
+        activeJob?.cancel()
+        val orderSnapshot = pageOrderList.toList()
         stage = 3
         progressVal = 0.35f
         savedNotice = null
 
-        coroutineScope.launch(Dispatchers.IO) {
+        activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "reordered_document_", ".pdf") { fos ->
                     PdfUtils.reorderPdfPages(
                         context = context,
                         pdfUri = uri,
-                        newOrder = pageOrder.toList(),
+                        newOrder = orderSnapshot,
                         outputStream = fos
                     )
                 }
+                if (runToken != activeRunToken) {
+                    artifact.close()
+                    return@launch
+                }
                 tempReorderedFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
                     progressVal = 1f
                     stage = 4
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLogger.e("RearrangePdfScreen", "Reordering failed", e)
+                val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
+                    .any { it is BadPasswordException || it is SecurityException }
                 withContext(Dispatchers.Main) {
-                    tempReorderedFile = null
-                    errorMessage = "Reordering failed: ${e.message ?: "Unable to write PDF"}"
+                    if (runToken != activeRunToken) return@withContext
+                    tempReorderedFileState.clear()
+                    errorMessage = if (isPasswordProtected) {
+                        "This PDF is password-protected. Unlock it first before rearranging pages."
+                    } else {
+                        "Reordering failed: ${e.message ?: "Unable to write PDF"}"
+                    }
                     stage = 5
                 }
             }
@@ -328,11 +377,7 @@ fun RearrangePdfScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         CandyPillButton(
                             text = "Reverse",
-                            onClick = {
-                                val rev = pageOrder.reversed()
-                                pageOrder.clear()
-                                pageOrder.addAll(rev)
-                            },
+                            onClick = { pageOrderList = pageOrderList.reversed() },
                             containerColor = colors.surfaceContainerLow,
                             contentColor = InkColor,
                             visualHeight = 36.dp,
@@ -340,10 +385,7 @@ fun RearrangePdfScreen(
                         )
                         CandyPillButton(
                             text = "Reset",
-                            onClick = {
-                                pageOrder.clear()
-                                pageOrder.addAll(1..totalPages)
-                            },
+                            onClick = { pageOrderList = (1..totalPages).toList() },
                             containerColor = colors.surfaceContainerLowest,
                             contentColor = InkColor,
                             visualHeight = 36.dp,
@@ -353,7 +395,7 @@ fun RearrangePdfScreen(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)) {
-                    pageOrder.forEachIndexed { positionIndex, originalPageNum ->
+                    pageOrderList.forEachIndexed { positionIndex, originalPageNum ->
                         val bitmap = thumbnails.getOrNull(originalPageNum - 1)
                         val posLabel = String.format(Locale.US, "%02d", positionIndex + 1)
 
@@ -391,7 +433,7 @@ fun RearrangePdfScreen(
                                         )
                                     }
 
-                                    if (bitmap != null && !bitmap.isRecycled) {
+                                    if (bitmap != null && !bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0) {
                                         Image(
                                             bitmap = bitmap.asImageBitmap(),
                                             contentDescription = "Preview of original page $originalPageNum",
@@ -425,8 +467,10 @@ fun RearrangePdfScreen(
                                     IconButton(
                                         onClick = {
                                             if (positionIndex > 0) {
-                                                val item = pageOrder.removeAt(positionIndex)
-                                                pageOrder.add(positionIndex - 1, item)
+                                                val updated = pageOrderList.toMutableList()
+                                                val item = updated.removeAt(positionIndex)
+                                                updated.add(positionIndex - 1, item)
+                                                pageOrderList = updated
                                             }
                                         },
                                         enabled = positionIndex > 0,
@@ -452,19 +496,21 @@ fun RearrangePdfScreen(
 
                                     IconButton(
                                         onClick = {
-                                            if (positionIndex < pageOrder.size - 1) {
-                                                val item = pageOrder.removeAt(positionIndex)
-                                                pageOrder.add(positionIndex + 1, item)
+                                            if (positionIndex < pageOrderList.lastIndex) {
+                                                val updated = pageOrderList.toMutableList()
+                                                val item = updated.removeAt(positionIndex)
+                                                updated.add(positionIndex + 1, item)
+                                                pageOrderList = updated
                                             }
                                         },
-                                        enabled = positionIndex < pageOrder.size - 1,
+                                        enabled = positionIndex < pageOrderList.lastIndex,
                                         modifier = Modifier.size(48.dp)
                                     ) {
                                         Box(
                                             modifier = Modifier
                                                 .size(36.dp)
                                                 .background(
-                                                    if (positionIndex < pageOrder.size - 1) colors.candyMint else colors.surfaceContainerLow,
+                                                    if (positionIndex < pageOrderList.lastIndex) colors.candyMint else colors.surfaceContainerLow,
                                                     CircleShape
                                                 )
                                                 .border(FlippBorders.Ui, InkColor, CircleShape),
@@ -473,7 +519,7 @@ fun RearrangePdfScreen(
                                             Icon(
                                                 imageVector = Icons.Rounded.KeyboardArrowDown,
                                                 contentDescription = "Move page $originalPageNum down",
-                                                tint = if (positionIndex < pageOrder.size - 1) InkColor else colors.outlineVariant
+                                                tint = if (positionIndex < pageOrderList.lastIndex) InkColor else colors.outlineVariant
                                             )
                                         }
                                     }
@@ -513,7 +559,7 @@ fun RearrangePdfScreen(
                 StitchErrorCard(
                     message = errorMessage.ifEmpty { "Could not rearrange this PDF." },
                     retryLabel = "Try Again",
-                    onRetry = { stage = if (selectedPdfUri != null && pageOrder.isNotEmpty()) 2 else 1 }
+                    onRetry = { stage = if (selectedPdfUri != null && pageOrderList.isNotEmpty()) 2 else 1 }
                 )
             }
         }

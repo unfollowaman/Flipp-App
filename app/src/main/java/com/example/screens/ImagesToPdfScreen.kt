@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,6 +59,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
@@ -65,7 +67,9 @@ import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -90,9 +94,25 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var outputSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
     var savedCount by rememberSaveable { mutableIntStateOf(0) }
+    val imageMetaMap = remember { mutableStateMapOf<String, Pair<String, String?>>() }
+    var activeRunToken by remember { mutableIntStateOf(0) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
 
-    val tempPdfFileState = rememberScratchArtifactState()
+    val tempPdfFileState = rememberToolScratchArtifactState("image_pdf")
     val tempPdfFile by tempPdfFileState
+
+    LaunchedEffect(selectedImageUriStrings) {
+        val missing = selectedImageUriStrings.filterNot { imageMetaMap.containsKey(it) }
+        if (missing.isNotEmpty()) {
+            val loaded = withContext(Dispatchers.IO) {
+                missing.associateWith { uriStr ->
+                    val uri = Uri.parse(uriStr)
+                    FileUtils.getFileName(context, uri) to FileUtils.getFileSizeString(context, uri)
+                }
+            }
+            imageMetaMap.putAll(loaded)
+        }
+    }
 
     // Recover cleanly if activity recreated and transient scratch file was cleared
     LaunchedEffect(stage, tempPdfFile) {
@@ -102,7 +122,11 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
     }
 
     fun resetTool() {
+        activeRunToken += 1
+        activeJob?.cancel()
+        activeJob = null
         selectedImageUriStrings = emptyList()
+        imageMetaMap.clear()
         pageSizeSelection = "AUTO"
         progressVal = 0f
         progressLabel = ""
@@ -130,63 +154,67 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            val scratchArtifact = tempPdfFile
-            if (uri != null && scratchArtifact != null && scratchArtifact.file.exists()) {
-                coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        // Keep scratch artifact open so the user can save or share repeatedly
-                        scratchArtifact.copyTo(context, uri)
-                        withContext(Dispatchers.Main) {
-                            savedCount += 1
-                            Toast.makeText(context, "PDF saved successfully!", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (e: Exception) {
-                        AppLogger.e(IMAGES_TO_PDF_TAG, "Error saving combined PDF", e)
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving PDF. Please try again.", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            } else if (uri != null) {
-                Toast.makeText(context, "Output file expired. Please generate again.", Toast.LENGTH_SHORT).show()
-                stage = if (selectedImageUris.isNotEmpty()) 2 else 1
-            }
+            saveScratchArtifactToUri(
+                context = context,
+                scope = coroutineScope,
+                artifactState = tempPdfFileState,
+                destinationUri = uri,
+                successToast = "PDF saved successfully!",
+                failureToastPrefix = "Error saving PDF",
+                onSuccess = { savedCount += 1 },
+                onMissingArtifact = { stage = if (selectedImageUris.isNotEmpty()) 2 else 1 }
+            )
         }
     )
 
     fun startConversion() {
+        if (stage == 3) return
         if (selectedImageUris.isEmpty()) return
+        val runToken = ++activeRunToken
+        activeJob?.cancel()
+        val urisSnapshot = selectedImageUris.toList()
+        val sizeSnapshot = pageSizeSelection
         stage = 3
         progressVal = 0.1f
         progressLabel = "Packing images..."
         savedCount = 0
-        coroutineScope.launch(Dispatchers.IO) {
+        activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "combined_pdf_", ".pdf") { fos ->
                     PdfUtils.combineImagesToPdf(
                         context = context,
-                        imageUris = selectedImageUris,
-                        pageSizeOption = pageSizeSelection,
+                        imageUris = urisSnapshot,
+                        pageSizeOption = sizeSnapshot,
                         outputStream = fos,
                         onProgress = { current, total ->
                             val frac = if (total > 0) current.toFloat() / total else 1f
                             coroutineScope.launch(Dispatchers.Main) {
-                                progressVal = frac
-                                progressLabel = "Adding image $current of $total..."
+                                if (runToken == activeRunToken && stage == 3) {
+                                    progressVal = frac
+                                    progressLabel = "Adding image $current of $total..."
+                                }
                             }
                         }
                     )
                 }
+                if (runToken != activeRunToken) {
+                    artifact.close()
+                    return@launch
+                }
                 val bytes = artifact.file.length()
                 tempPdfFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
                     outputSizeBytes = bytes
                     progressVal = 1f
                     stage = 4
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLogger.e(IMAGES_TO_PDF_TAG, "Image to PDF conversion failed", e)
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
                     tempPdfFileState.clear()
                     errorMessage = "Could not combine the selected images. Verify each file is a valid PNG or JPG."
                     stage = 5
@@ -280,9 +308,10 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)) {
-                    selectedImageUris.forEachIndexed { index, uri ->
-                        val displayName = remember(uri) { FileUtils.getFileName(context, uri) }
-                        val sizeText = remember(uri) { FileUtils.getFileSizeString(context, uri) ?: "Image" }
+                    selectedImageUriStrings.forEachIndexed { index, uriStr ->
+                        val meta = imageMetaMap[uriStr]
+                        val displayName = meta?.first ?: Uri.parse(uriStr).lastPathSegment ?: "Image"
+                        val sizeText = meta?.second ?: "Image"
 
                         CandyShadowSurface(
                             modifier = Modifier.fillMaxWidth(),

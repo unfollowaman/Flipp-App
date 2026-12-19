@@ -50,13 +50,16 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
 import com.itextpdf.text.exceptions.BadPasswordException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -108,16 +111,19 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
     var pdfFileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
     var detectedEncrypted by rememberSaveable { mutableStateOf<Boolean?>(null) }
 
-    var password by rememberSaveable { mutableStateOf("") }
-    var isPasswordVisible by rememberSaveable { mutableStateOf(false) }
+    // Keep sensitive PDF passwords strictly in volatile heap memory (never in savedInstanceState)
+    var password by remember { mutableStateOf("") }
+    var isPasswordVisible by remember { mutableStateOf(false) }
     var inlinePasswordError by rememberSaveable { mutableStateOf<String?>(null) }
 
     var progressVal by remember { mutableFloatStateOf(0f) }
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var outputSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
     var savedCount by rememberSaveable { mutableIntStateOf(0) }
+    var activeRunToken by remember { mutableIntStateOf(0) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
 
-    val tempUnlockedFileState = rememberScratchArtifactState()
+    val tempUnlockedFileState = rememberToolScratchArtifactState("unlock_pdf")
     val tempUnlockedFile by tempUnlockedFileState
 
     LaunchedEffect(stage, tempUnlockedFile) {
@@ -127,6 +133,9 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
     }
 
     fun resetTool() {
+        activeRunToken += 1
+        activeJob?.cancel()
+        activeJob = null
         selectedPdfUriString = null
         pdfFileName = "encrypted.pdf"
         pdfFileSizeStr = null
@@ -146,19 +155,32 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
+                val pickToken = ++activeRunToken
+                activeJob?.cancel()
                 tempUnlockedFileState.clear()
                 selectedPdfUriString = uri.toString()
-                pdfFileName = FileUtils.getFileName(context, uri)
-                pdfFileSizeStr = FileUtils.getFileSizeString(context, uri)
                 password = ""
+                isPasswordVisible = false
                 inlinePasswordError = null
                 savedCount = 0
                 detectedEncrypted = null
                 stage = 2
-                coroutineScope.launch(Dispatchers.IO) {
-                    val encrypted = PdfUtils.isPdfEncrypted(context, uri)
-                    withContext(Dispatchers.Main) {
-                        detectedEncrypted = encrypted
+                activeJob = coroutineScope.launch(Dispatchers.IO) {
+                    try {
+                        val name = FileUtils.getFileName(context, uri)
+                        val size = FileUtils.getFileSizeString(context, uri)
+                        val encrypted = PdfUtils.isPdfEncrypted(context, uri)
+                        withContext(Dispatchers.Main) {
+                            if (pickToken == activeRunToken) {
+                                pdfFileName = name
+                                pdfFileSizeStr = size
+                                detectedEncrypted = encrypted
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        AppLogger.w(UNLOCK_PDF_TAG, "Unable to inspect selected PDF: ${e.javaClass.simpleName}")
                     }
                 }
             }
@@ -168,54 +190,56 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            val scratchArtifact = tempUnlockedFile
-            if (uri != null && scratchArtifact != null && scratchArtifact.file.exists()) {
-                coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        // Keep scratch artifact open for repeated Save / Share
-                        scratchArtifact.copyTo(context, uri)
-                        withContext(Dispatchers.Main) {
-                            savedCount += 1
-                            Toast.makeText(context, "Unlocked PDF saved successfully!", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (e: Exception) {
-                        AppLogger.e(UNLOCK_PDF_TAG, "Error saving unlocked PDF", e)
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving PDF. Please try again.", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            } else if (uri != null) {
-                Toast.makeText(context, "Unlocked file expired. Please unlock again.", Toast.LENGTH_SHORT).show()
-                stage = if (selectedPdfUri != null) 2 else 1
-            }
+            saveScratchArtifactToUri(
+                context = context,
+                scope = coroutineScope,
+                artifactState = tempUnlockedFileState,
+                destinationUri = uri,
+                successToast = "Unlocked PDF saved successfully!",
+                failureToastPrefix = "Error saving PDF",
+                onSuccess = { savedCount += 1 },
+                onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
+            )
         }
     )
 
     fun startUnlock() {
+        if (stage == 3) return
         val uri = selectedPdfUri ?: return
+        val runToken = ++activeRunToken
+        activeJob?.cancel()
         inlinePasswordError = null
         stage = 3
         progressVal = 0.35f
         savedCount = 0
         val currentPassword = password
-        coroutineScope.launch(Dispatchers.IO) {
+        activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "unlocked_", ".pdf") { fos ->
                     PdfUtils.unlockPdf(context, uri, currentPassword, fos)
                 }
                 val bytes = artifact.file.length()
+                if (runToken != activeRunToken) {
+                    artifact.close()
+                    return@launch
+                }
                 tempUnlockedFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
+                    password = ""
+                    isPasswordVisible = false
                     outputSizeBytes = bytes
                     progressVal = 1f
                     stage = 4
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // Never log passwords or file paths
                 AppLogger.e(UNLOCK_PDF_TAG, "PDF unlock failed: ${e.javaClass.simpleName}")
                 val classified = classifyUnlockFailure(e, passwordWasBlank = currentPassword.isEmpty())
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
                     tempUnlockedFileState.clear()
                     if (classified.isPasswordError) {
                         inlinePasswordError = classified.message

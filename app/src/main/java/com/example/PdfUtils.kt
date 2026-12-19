@@ -58,6 +58,22 @@ class ConversionResult(
 
 object PdfUtils {
 
+    private const val MAX_RENDER_EDGE = 4096
+    private const val MAX_IMAGE_EMBED_EDGE = 2400
+    private val unethicalReadingLock = Any()
+
+    private fun computeBoundedSize(pageWidth: Int, pageHeight: Int, scale: Int, maxEdge: Int = MAX_RENDER_EDGE): Pair<Int, Int> {
+        val rawW = (pageWidth * scale).coerceAtLeast(1)
+        val rawH = (pageHeight * scale).coerceAtLeast(1)
+        val longest = maxOf(rawW, rawH)
+        return if (longest > maxEdge) {
+            val factor = maxEdge.toFloat() / longest.toFloat()
+            Pair((rawW * factor).toInt().coerceAtLeast(1), (rawH * factor).toInt().coerceAtLeast(1))
+        } else {
+            Pair(rawW, rawH)
+        }
+    }
+
     /**
      * Renders all pages of a PDF to a ZIP output stream.
      */
@@ -82,14 +98,13 @@ object PdfUtils {
                     try {
                         for (i in 0 until pageCount) {
                             renderer.openPage(i).use { page ->
-                                val width = page.width * scale
-                                val height = page.height * scale
+                                val (width, height) = computeBoundedSize(page.width, page.height, scale.coerceIn(1, 4))
 
-                                val bitmap = if (reusableBitmap != null && reusableBitmap.width == width && reusableBitmap.height == height) {
+                                val bitmap = if (reusableBitmap != null && !reusableBitmap.isRecycled && reusableBitmap.width == width && reusableBitmap.height == height) {
                                     reusableBitmap.eraseColor(Color.TRANSPARENT)
                                     reusableBitmap
                                 } else {
-                                    reusableBitmap?.recycle()
+                                    reusableBitmap?.let { if (!it.isRecycled) it.recycle() }
                                     Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
                                         reusableBitmap = it
                                     }
@@ -106,9 +121,10 @@ object PdfUtils {
                             }
                         }
                     } finally {
-                        reusableBitmap?.recycle()
+                        reusableBitmap?.let { if (!it.isRecycled) it.recycle() }
                     }
                     zipOut.finish()
+                    zipOut.flush()
                 } finally {
                     zipOut.close()
                 }
@@ -122,10 +138,9 @@ object PdfUtils {
     fun getPdfPageCount(context: Context, pdfUri: Uri): Int {
         val contentResolver = context.contentResolver
         return contentResolver.openFileDescriptor(pdfUri, "r")?.use { pfd ->
-            val renderer = PdfRenderer(pfd)
-            val pages = renderer.pageCount
-            renderer.close()
-            pages
+            PdfRenderer(pfd).use { renderer ->
+                renderer.pageCount
+            }
         } ?: 0
     }
 
@@ -140,56 +155,66 @@ object PdfUtils {
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         orientation: String = "PORTRAIT" // "PORTRAIT", "LANDSCAPE"
     ) {
+        if (imageUris.isEmpty()) throw IllegalArgumentException("No images selected")
         val total = imageUris.size
         val optionUpper = pageSizeOption.uppercase()
         val isAuto = optionUpper == "AUTO"
         val isLandscape = orientation.uppercase() == "LANDSCAPE"
-        
-        // Initial page size placeholder; adjusted depending on options
+
         val baseSize = when (optionUpper) {
             "A4" -> PageSize.A4
             "LETTER" -> PageSize.LETTER
-            else -> PageSize.A4 // Default or will adjust dynamically below
+            else -> PageSize.A4
         }
         val docSize = if (isLandscape && !isAuto) baseSize.rotate() else baseSize
-        
-        // Optimize I/O: Wrap outputStream in BufferedOutputStream to minimize disk write system calls during PDF creation
+
         val bufferedOut = outputStream.buffered()
         val doc = Document(docSize, 36f, 36f, 36f, 36f)
         val writer = PdfWriter.getInstance(doc, bufferedOut)
-        
+
         doc.open()
-        
-        for ((index, uri) in imageUris.withIndex()) {
-            val bytes = readBytesFromUri(context, uri) ?: continue
-            val image = Image.getInstance(bytes)
+        var addedPages = 0
+        try {
+            for ((index, uri) in imageUris.withIndex()) {
+                val imageBytes = prepareNormalizedImageBytes(context, uri) ?: continue
+                val image = Image.getInstance(imageBytes)
 
-            if (isAuto) {
-                // Adjust page size dynamically to accommodate the image dimensions
-                val rect = Rectangle(image.width, image.height)
-                doc.setPageSize(rect)
-                doc.newPage()
-                image.setAbsolutePosition(0f, 0f)
-                doc.add(image)
-            } else {
-                // Scale image to fit within A4 or Letter page margins
-                doc.newPage()
-                val targetWidth = doc.pageSize.width - doc.leftMargin() - doc.rightMargin()
-                val targetHeight = doc.pageSize.height - doc.topMargin() - doc.bottomMargin()
-                
-                image.scaleToFit(targetWidth, targetHeight)
+                if (isAuto) {
+                    val rect = Rectangle(image.width, image.height)
+                    doc.setPageSize(rect)
+                    doc.newPage()
+                    image.setAbsolutePosition(0f, 0f)
+                    doc.add(image)
+                } else {
+                    doc.newPage()
+                    val targetWidth = doc.pageSize.width - doc.leftMargin() - doc.rightMargin()
+                    val targetHeight = doc.pageSize.height - doc.topMargin() - doc.bottomMargin()
 
-                // Center image
-                val x = (doc.pageSize.width - image.scaledWidth) / 2f
-                val y = (doc.pageSize.height - image.scaledHeight) / 2f
-                image.setAbsolutePosition(x, y)
-                doc.add(image)
+                    image.scaleToFit(targetWidth, targetHeight)
+
+                    val x = (doc.pageSize.width - image.scaledWidth) / 2f
+                    val y = (doc.pageSize.height - image.scaledHeight) / 2f
+                    image.setAbsolutePosition(x, y)
+                    doc.add(image)
+                }
+                addedPages++
+                onProgress(index + 1, total)
             }
-            onProgress(index + 1, total)
+            if (addedPages == 0) {
+                throw IllegalArgumentException("None of the selected images could be read")
+            }
+            doc.close()
+            writer.close()
+            bufferedOut.flush()
+        } catch (e: Throwable) {
+            try {
+                if (doc.isOpen) doc.close()
+            } catch (_: Throwable) {}
+            try {
+                writer.close()
+            } catch (_: Throwable) {}
+            throw e
         }
-        
-        doc.close()
-        writer.close()
     }
 
     /**
@@ -201,11 +226,13 @@ object PdfUtils {
         outputStream: OutputStream,
         onProgress: (Int, Int) -> Unit
     ) {
+        if (pdfUris.isEmpty()) throw IllegalArgumentException("No PDF files selected to merge")
         val bufferedOut = outputStream.buffered()
         val doc = Document()
         val copy = PdfCopy(doc, bufferedOut)
         doc.open()
-        
+
+        var importedPages = 0
         try {
             val total = pdfUris.size
             for ((index, uri) in pdfUris.withIndex()) {
@@ -217,6 +244,7 @@ object PdfUtils {
                         val numPages = reader.numberOfPages
                         for (p in 1..numPages) {
                             copy.addPage(copy.getImportedPage(reader, p))
+                            importedPages++
                         }
                         copy.freeReader(reader)
                     } finally {
@@ -225,8 +253,12 @@ object PdfUtils {
                 }
                 onProgress(index + 1, total)
             }
+            if (importedPages == 0) {
+                throw IllegalArgumentException("Selected PDFs contain no pages")
+            }
             doc.close()
             copy.close()
+            bufferedOut.flush()
         } catch (e: Throwable) {
             try {
                 if (doc.isOpen) doc.close()
@@ -298,16 +330,19 @@ object PdfUtils {
         inputStream.use { stream ->
             val reader = PdfReader(stream)
             try {
-                // Optimize I/O: Wrap outputStream in BufferedOutputStream to minimize disk write system calls during PDF encryption
                 val bufferedOut = outputStream.buffered()
                 val stamper = PdfStamper(reader, bufferedOut)
-                stamper.setEncryption(
-                    password.toByteArray(),
-                    password.toByteArray(),
-                    PdfWriter.ALLOW_PRINTING or PdfWriter.ALLOW_COPY,
-                    PdfWriter.ENCRYPTION_AES_256
-                )
-                stamper.close()
+                try {
+                    stamper.setEncryption(
+                        password.toByteArray(),
+                        password.toByteArray(),
+                        PdfWriter.ALLOW_PRINTING or PdfWriter.ALLOW_COPY,
+                        PdfWriter.ENCRYPTION_AES_256
+                    )
+                } finally {
+                    stamper.close()
+                }
+                bufferedOut.flush()
             } finally {
                 reader.close()
             }
@@ -326,54 +361,55 @@ object PdfUtils {
     ) {
         context.contentResolver.openInputStream(pdfUri)?.use { inputStream ->
             val reader = PdfReader(inputStream)
-            val totalPages = reader.numberOfPages
-            
-            // Optimize I/O: Wrap outputStream in BufferedOutputStream to minimize disk write system calls during PDF stamping
-            val bufferedOut = outputStream.buffered()
-            val stamper = PdfStamper(reader, bufferedOut)
-            val baseFont = BaseFont.createFont(BaseFont.HELVETICA_BOLD, BaseFont.WINANSI, BaseFont.EMBEDDED)
-            
-            val fontSize = 11f
-            val margin = 36f // Margin from edges
-            
-            // Optimize: Evaluate position flags and alignment ONCE outside the page loop
-            // to eliminate redundant string search pattern matching on every iteration.
-            val isLeft = position.contains("left")
-            val isCenter = position.contains("center")
-            val isTop = position.contains("top")
+            try {
+                val totalPages = reader.numberOfPages
+                val bufferedOut = outputStream.buffered()
+                val stamper = PdfStamper(reader, bufferedOut)
+                try {
+                    val baseFont = BaseFont.createFont(BaseFont.HELVETICA_BOLD, BaseFont.WINANSI, BaseFont.EMBEDDED)
 
-            val alignment = when {
-                isLeft -> Element.ALIGN_LEFT
-                isCenter -> Element.ALIGN_CENTER
-                else -> Element.ALIGN_RIGHT
-            }
+                    val fontSize = 11f
+                    val margin = 36f
 
-            for (i in 1..totalPages) {
-                val overContent = stamper.getOverContent(i)
-                val pageSize = reader.getPageSize(i)
-                val width = pageSize.width
-                val height = pageSize.height
+                    val isLeft = position.contains("left")
+                    val isCenter = position.contains("center")
+                    val isTop = position.contains("top")
 
-                // Current page number designation
-                val currentNumber = startNumber + (i - 1)
-                val labelText = currentNumber.toString()
+                    val alignment = when {
+                        isLeft -> Element.ALIGN_LEFT
+                        isCenter -> Element.ALIGN_CENTER
+                        else -> Element.ALIGN_RIGHT
+                    }
 
-                val x = when {
-                    isLeft -> margin
-                    isCenter -> width / 2f
-                    else -> width - margin
+                    for (i in 1..totalPages) {
+                        val overContent = stamper.getOverContent(i)
+                        val pageSize = reader.getPageSize(i)
+                        val width = pageSize.width
+                        val height = pageSize.height
+
+                        val currentNumber = startNumber + (i - 1)
+                        val labelText = currentNumber.toString()
+
+                        val x = when {
+                            isLeft -> margin
+                            isCenter -> width / 2f
+                            else -> width - margin
+                        }
+
+                        val y = if (isTop) height - margin else margin
+
+                        overContent.beginText()
+                        overContent.setFontAndSize(baseFont, fontSize)
+                        overContent.showTextAligned(alignment, labelText, x, y, 0f)
+                        overContent.endText()
+                    }
+                } finally {
+                    stamper.close()
                 }
-
-                val y = if (isTop) height - margin else margin
-
-                overContent.beginText()
-                overContent.setFontAndSize(baseFont, fontSize)
-                overContent.showTextAligned(alignment, labelText, x, y, 0f)
-                overContent.endText()
+                bufferedOut.flush()
+            } finally {
+                reader.close()
             }
-            
-            stamper.close()
-            reader.close()
         } ?: throw Exception("Failed to open file descriptor")
     }
 
@@ -395,32 +431,39 @@ object PdfUtils {
             else -> PageSize.A4
         }
 
-        // Optimize I/O: Wrap outputStream in BufferedOutputStream to minimize disk write system calls during PDF generation
         val bufferedOut = outputStream.buffered()
         val doc = Document(docSize, margin, margin, margin, margin)
         val writer = PdfWriter.getInstance(doc, bufferedOut)
 
         doc.open()
+        try {
+            val baseFont = BaseFont.createFont(BaseFont.HELVETICA, BaseFont.WINANSI, BaseFont.EMBEDDED)
+            val font = Font(baseFont, fontSize)
 
-        val baseFont = BaseFont.createFont(BaseFont.HELVETICA, BaseFont.WINANSI, BaseFont.EMBEDDED)
-        val font = Font(baseFont, fontSize)
+            val paragraph = Paragraph(text.ifEmpty { " " }, font)
 
-        val paragraph = Paragraph(text.ifEmpty { " " }, font)
+            when (alignment.lowercase()) {
+                "left" -> paragraph.alignment = Element.ALIGN_LEFT
+                "center" -> paragraph.alignment = Element.ALIGN_CENTER
+                "right" -> paragraph.alignment = Element.ALIGN_RIGHT
+                "justified" -> paragraph.alignment = Element.ALIGN_JUSTIFIED
+                else -> paragraph.alignment = Element.ALIGN_LEFT
+            }
 
-        when (alignment.lowercase()) {
-            "left" -> paragraph.alignment = Element.ALIGN_LEFT
-            "center" -> paragraph.alignment = Element.ALIGN_CENTER
-            "right" -> paragraph.alignment = Element.ALIGN_RIGHT
-            "justified" -> paragraph.alignment = Element.ALIGN_JUSTIFIED
-            else -> paragraph.alignment = Element.ALIGN_LEFT
+            doc.add(paragraph)
+            doc.close()
+            writer.close()
+            bufferedOut.flush()
+        } catch (e: Throwable) {
+            try {
+                if (doc.isOpen) doc.close()
+            } catch (_: Throwable) {}
+            try {
+                writer.close()
+            } catch (_: Throwable) {}
+            throw e
         }
-
-        doc.add(paragraph)
-
-        doc.close()
-        writer.close()
     }
-
 
     /**
      * Extracts text from a PDF file.
@@ -430,37 +473,68 @@ object PdfUtils {
         pdfUri: Uri,
         onProgress: (Int, Int) -> Unit
     ): String {
-        val inputStream = context.contentResolver.openInputStream(pdfUri) ?: throw Exception("Failed to open input stream for PDF")
+        val inputStream = context.contentResolver.openInputStream(pdfUri)
+            ?: throw Exception("Failed to open input stream for PDF")
         return inputStream.use { stream ->
             val reader = PdfReader(stream)
-            val numPages = reader.numberOfPages
-            val stringBuilder = StringBuilder()
-            // Optimize: Instead of unconditionally appending "\n\n" string objects on every page and calling .trim()
-            // at the end (which allocates a secondary full String copy of the result), conditionally append page separators
-            // with primitive char appends and check for non-blank page content to avoid unnecessary String allocations.
-            for (i in 1..numPages) {
-                val textFromPage = PdfTextExtractor.getTextFromPage(reader, i)
-                if (!textFromPage.isNullOrBlank()) {
-                    if (stringBuilder.isNotEmpty()) {
-                        stringBuilder.append('\n').append('\n')
+            try {
+                val numPages = reader.numberOfPages
+                val stringBuilder = StringBuilder()
+                for (i in 1..numPages) {
+                    val textFromPage = PdfTextExtractor.getTextFromPage(reader, i)
+                    if (!textFromPage.isNullOrBlank()) {
+                        if (stringBuilder.isNotEmpty()) {
+                            stringBuilder.append('\n').append('\n')
+                        }
+                        stringBuilder.append(textFromPage.trim())
                     }
-                    stringBuilder.append(textFromPage.trim())
+                    onProgress(i, numPages)
                 }
-                onProgress(i, numPages)
+                stringBuilder.toString()
+            } finally {
+                reader.close()
             }
-            reader.close()
-            stringBuilder.toString()
         }
     }
 
-    // Optimize: Use Kotlin's `readBytes()` on InputStream with `use` block.
-    // This reduces manual byte buffer copying overhead and ensures stream is safely closed.
     private fun readBytesFromUri(context: Context, uri: Uri): ByteArray? {
         return try {
-            context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                inputStream.readBytes()
-            } ?: ByteArray(0)
-        } catch (e: Exception) {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun prepareNormalizedImageBytes(context: Context, uri: Uri): ByteArray? {
+        return try {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                android.graphics.BitmapFactory.decodeStream(input, null, bounds)
+            } ?: return null
+
+            val origW = bounds.outWidth
+            val origH = bounds.outHeight
+            if (origW <= 0 || origH <= 0) return null
+
+            val orientation = ImageUtils.readExifOrientation(context, uri)
+            val needsOrientation = orientation != androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL &&
+                orientation != androidx.exifinterface.media.ExifInterface.ORIENTATION_UNDEFINED
+            val needsDownscale = maxOf(origW, origH) > MAX_IMAGE_EMBED_EDGE
+
+            if (!needsOrientation && !needsDownscale) {
+                return readBytesFromUri(context, uri)
+            }
+
+            val normalized = ImageUtils.decodeNormalizedBitmap(context, uri, MAX_IMAGE_EMBED_EDGE)
+                ?: return null
+            try {
+                val baos = ByteArrayOutputStream()
+                normalized.compress(Bitmap.CompressFormat.JPEG, 92, baos)
+                baos.toByteArray()
+            } finally {
+                if (!normalized.isRecycled) normalized.recycle()
+            }
+        } catch (_: Exception) {
             null
         }
     }
@@ -494,6 +568,9 @@ object PdfUtils {
                     val range = pageRange ?: (0 until totalPages)
                     val validRange = range.filter { it in 0 until totalPages }
                     val count = validRange.size
+                    if (count == 0) {
+                        throw IllegalArgumentException("No valid pages selected to convert")
+                    }
 
                     ZipOutputStream(operation.openOutputStream(zipFile).buffered()).use { zipOut ->
                         if (!isJpg) {
@@ -502,8 +579,7 @@ object PdfUtils {
 
                         for ((index, pageIndex) in validRange.withIndex()) {
                             renderer.openPage(pageIndex).use { page ->
-                                val width = page.width * scale
-                                val height = page.height * scale
+                                val (width, height) = computeBoundedSize(page.width, page.height, scale.coerceIn(1, 4))
                                 val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                                 var thumbBitmap: Bitmap? = null
                                 try {
@@ -514,17 +590,25 @@ object PdfUtils {
                                     val pageFile = operation.createTempFile("page_${pageIndex + 1}_", ".$extension")
                                     operation.openOutputStream(pageFile).use { fos ->
                                         bitmap.compress(compressFormat, compressQuality, fos)
+                                        fos.flush()
                                     }
 
                                     zipOut.putNextEntry(ZipEntry(filename))
                                     operation.openInputStream(pageFile).use { it.copyTo(zipOut) }
                                     zipOut.closeEntry()
 
-                                    // Downsample thumbnail for UI preview.
-                                    val thumbScale = 300f / maxOf(width, height)
+                                    // Downsample thumbnail via Matrix + Canvas without intermediate Bitmap.createScaledBitmap.
+                                    val thumbScale = 300f / maxOf(width, height).coerceAtLeast(1)
                                     val thumbWidth = maxOf(1, (width * thumbScale).toInt())
                                     val thumbHeight = maxOf(1, (height * thumbScale).toInt())
-                                    thumbBitmap = Bitmap.createScaledBitmap(bitmap, thumbWidth, thumbHeight, true)
+                                    thumbBitmap = Bitmap.createBitmap(thumbWidth, thumbHeight, Bitmap.Config.ARGB_8888).also { target ->
+                                        val canvas = android.graphics.Canvas(target)
+                                        val matrix = android.graphics.Matrix().apply {
+                                            postScale(thumbWidth.toFloat() / width.toFloat(), thumbHeight.toFloat() / height.toFloat())
+                                        }
+                                        val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+                                        canvas.drawBitmap(bitmap, matrix, paint)
+                                    }
 
                                     val pageArtifact = operation.retain(pageFile)
                                     try {
@@ -542,17 +626,21 @@ object PdfUtils {
                                     }
                                     thumbBitmap = null
                                 } finally {
-                                    bitmap.recycle()
-                                    thumbBitmap?.recycle()
+                                    if (!bitmap.isRecycled) bitmap.recycle()
+                                    thumbBitmap?.let { if (!it.isRecycled) it.recycle() }
                                 }
                             }
 
                             onProgress(index + 1, count)
                         }
+                        zipOut.finish()
                     }
                 }
             }
 
+            if (!zipFile.isFile || zipFile.length() <= 0L) {
+                throw IllegalStateException("Generated image archive is empty")
+            }
             val zipArtifact = operation.retain(zipFile)
             return try {
                 ConversionResult(pages = results, zipFile = zipArtifact)
@@ -563,7 +651,7 @@ object PdfUtils {
         } catch (exception: Throwable) {
             results.forEach { page ->
                 page.file.close()
-                page.bitmap?.recycle()
+                page.bitmap?.let { if (!it.isRecycled) it.recycle() }
             }
             throw exception
         } finally {
@@ -583,41 +671,50 @@ object PdfUtils {
     ) {
         val inputStream = context.contentResolver.openInputStream(pdfUri)
             ?: throw Exception("Failed to open input stream")
-        val reader = PdfReader(inputStream)
-        val numPages = reader.numberOfPages
-        if (n < 1 || numPages == 0) {
-            reader.close()
-            inputStream.close()
-            throw IllegalArgumentException("Invalid split configuration")
-        }
+        inputStream.use { stream ->
+            val reader = PdfReader(stream)
+            try {
+                val numPages = reader.numberOfPages
+                if (n < 1 || numPages == 0) {
+                    throw IllegalArgumentException("Invalid split configuration")
+                }
 
-        val chunks = (1..numPages).chunked(n)
-        val zipOut = ZipOutputStream(outputStream.buffered())
+                val chunks = (1..numPages).chunked(n)
+                ZipOutputStream(outputStream.buffered()).use { zipOut ->
+                    for ((index, chunk) in chunks.withIndex()) {
+                        val start = chunk.first()
+                        val end = chunk.last()
+                        val entryName = "split_part_${index + 1}_pages_${start}-${end}.pdf"
+                        zipOut.putNextEntry(ZipEntry(entryName))
 
-        for ((index, chunk) in chunks.withIndex()) {
-            val start = chunk.first()
-            val end = chunk.last()
-            val entryName = "split_part_${index + 1}_pages_${start}-${end}.pdf"
-            zipOut.putNextEntry(ZipEntry(entryName))
-
-            val doc = Document()
-            val copy = PdfCopy(doc, zipOut)
-            doc.open()
-
-            for (p in chunk) {
-                copy.addPage(copy.getImportedPage(reader, p))
+                        val doc = Document()
+                        val copy = PdfCopy(doc, zipOut)
+                        copy.setCloseStream(false)
+                        doc.open()
+                        try {
+                            for (p in chunk) {
+                                copy.addPage(copy.getImportedPage(reader, p))
+                            }
+                            doc.close()
+                            copy.close()
+                        } catch (e: Throwable) {
+                            try {
+                                if (doc.isOpen) doc.close()
+                            } catch (_: Throwable) {}
+                            try {
+                                copy.close()
+                            } catch (_: Throwable) {}
+                            throw e
+                        }
+                        zipOut.closeEntry()
+                        onProgress(index + 1, chunks.size)
+                    }
+                    zipOut.finish()
+                }
+            } finally {
+                reader.close()
             }
-
-            doc.close()
-            copy.close()
-            zipOut.closeEntry()
-            onProgress(index + 1, chunks.size)
         }
-
-        zipOut.finish()
-        zipOut.close()
-        reader.close()
-        inputStream.close()
     }
 
     /**
@@ -688,31 +785,41 @@ object PdfUtils {
         heightRatio: Float,
         outputStream: OutputStream
     ) {
+        require(!signatureBitmap.isRecycled && signatureBitmap.width > 0 && signatureBitmap.height > 0) {
+            "Signature image is missing or invalid"
+        }
         val stream = context.contentResolver.openInputStream(pdfUri)
             ?: throw Exception("Failed to open input stream")
         stream.use { s ->
             val reader = PdfReader(s)
-            val stamper = PdfStamper(reader, outputStream.buffered())
-            val targetPage = if (pageIndex in 1..reader.numberOfPages) pageIndex else 1
-            val overContent = stamper.getOverContent(targetPage)
-            val pageSize = reader.getPageSize(targetPage)
+            try {
+                val bufferedOut = outputStream.buffered()
+                val stamper = PdfStamper(reader, bufferedOut)
+                try {
+                    val targetPage = if (pageIndex in 1..reader.numberOfPages) pageIndex else 1
+                    val overContent = stamper.getOverContent(targetPage)
+                    val pageSize = reader.getPageSize(targetPage)
 
-            val streamBytes = ByteArrayOutputStream()
-            signatureBitmap.compress(Bitmap.CompressFormat.PNG, 100, streamBytes)
-            val image = Image.getInstance(streamBytes.toByteArray())
+                    val streamBytes = ByteArrayOutputStream()
+                    signatureBitmap.compress(Bitmap.CompressFormat.PNG, 100, streamBytes)
+                    val image = Image.getInstance(streamBytes.toByteArray())
 
-            val targetWidth = pageSize.width * widthRatio.coerceIn(0.1f, 0.9f)
-            val targetHeight = (targetWidth / signatureBitmap.width) * signatureBitmap.height
-            image.scaleToFit(targetWidth, targetHeight)
+                    val targetWidth = pageSize.width * widthRatio.coerceIn(0.1f, 0.9f)
+                    val targetHeight = (targetWidth / signatureBitmap.width) * signatureBitmap.height
+                    image.scaleToFit(targetWidth, targetHeight)
 
-            val x = (pageSize.width * xRatio).coerceIn(0f, pageSize.width - targetWidth)
-            val y = (pageSize.height * (1f - yRatio) - targetHeight).coerceIn(0f, pageSize.height - targetHeight)
+                    val x = (pageSize.width * xRatio).coerceIn(0f, (pageSize.width - targetWidth).coerceAtLeast(0f))
+                    val y = (pageSize.height * (1f - yRatio) - targetHeight).coerceIn(0f, (pageSize.height - targetHeight).coerceAtLeast(0f))
 
-            image.setAbsolutePosition(x, y)
-            overContent.addImage(image)
-
-            stamper.close()
-            reader.close()
+                    image.setAbsolutePosition(x, y)
+                    overContent.addImage(image)
+                } finally {
+                    stamper.close()
+                }
+                bufferedOut.flush()
+            } finally {
+                reader.close()
+            }
         }
     }
 
@@ -729,24 +836,36 @@ object PdfUtils {
             ?: throw Exception("Failed to open input stream")
         stream.use { s ->
             val reader = PdfReader(s)
-            val total = reader.numberOfPages
-            val remainingPages = (1..total).filter { it !in pagesToDelete }
-            if (remainingPages.isEmpty()) {
+            try {
+                val total = reader.numberOfPages
+                val remainingPages = (1..total).filter { it !in pagesToDelete }
+                if (remainingPages.isEmpty()) {
+                    throw IllegalArgumentException("Cannot delete all pages from PDF")
+                }
+
+                val bufferedOut = outputStream.buffered()
+                val doc = Document()
+                val copy = PdfCopy(doc, bufferedOut)
+                doc.open()
+                try {
+                    for (p in remainingPages) {
+                        copy.addPage(copy.getImportedPage(reader, p))
+                    }
+                    doc.close()
+                    copy.close()
+                    bufferedOut.flush()
+                } catch (e: Throwable) {
+                    try {
+                        if (doc.isOpen) doc.close()
+                    } catch (_: Throwable) {}
+                    try {
+                        copy.close()
+                    } catch (_: Throwable) {}
+                    throw e
+                }
+            } finally {
                 reader.close()
-                throw IllegalArgumentException("Cannot delete all pages from PDF")
             }
-
-            val doc = Document()
-            val copy = PdfCopy(doc, outputStream.buffered())
-            doc.open()
-
-            for (p in remainingPages) {
-                copy.addPage(copy.getImportedPage(reader, p))
-            }
-
-            doc.close()
-            copy.close()
-            reader.close()
         }
     }
 
@@ -763,29 +882,42 @@ object PdfUtils {
             ?: throw Exception("Failed to open input stream")
         stream.use { s ->
             val reader = PdfReader(s)
-            val total = reader.numberOfPages
-            val validOrder = newOrder.filter { it in 1..total }
-            if (validOrder.isEmpty()) {
+            try {
+                val total = reader.numberOfPages
+                val validOrder = newOrder.filter { it in 1..total }
+                if (validOrder.isEmpty()) {
+                    throw IllegalArgumentException("Invalid reorder list")
+                }
+
+                val bufferedOut = outputStream.buffered()
+                val doc = Document()
+                val copy = PdfCopy(doc, bufferedOut)
+                doc.open()
+                try {
+                    for (p in validOrder) {
+                        copy.addPage(copy.getImportedPage(reader, p))
+                    }
+                    doc.close()
+                    copy.close()
+                    bufferedOut.flush()
+                } catch (e: Throwable) {
+                    try {
+                        if (doc.isOpen) doc.close()
+                    } catch (_: Throwable) {}
+                    try {
+                        copy.close()
+                    } catch (_: Throwable) {}
+                    throw e
+                }
+            } finally {
                 reader.close()
-                throw IllegalArgumentException("Invalid reorder list")
             }
-
-            val doc = Document()
-            val copy = PdfCopy(doc, outputStream.buffered())
-            doc.open()
-
-            for (p in validOrder) {
-                copy.addPage(copy.getImportedPage(reader, p))
-            }
-
-            doc.close()
-            copy.close()
-            reader.close()
         }
     }
 
     /**
      * Compresses a PDF file using full object stream compression.
+     * Note: Rejects password-protected PDFs rather than bypassing owner permissions with global static flags.
      */
     fun compressPdf(
         context: Context,
@@ -796,13 +928,20 @@ object PdfUtils {
         val stream = context.contentResolver.openInputStream(pdfUri)
             ?: throw Exception("Failed to open input stream")
         stream.use { s ->
-            PdfReader.unethicalreading = true
             val reader = PdfReader(s)
-            val stamper = PdfStamper(reader, outputStream.buffered())
-            stamper.setFullCompression()
-            stamper.writer.compressionLevel = 9
-            stamper.close()
-            reader.close()
+            try {
+                val bufferedOut = outputStream.buffered()
+                val stamper = PdfStamper(reader, bufferedOut)
+                try {
+                    stamper.setFullCompression()
+                    stamper.writer.compressionLevel = if (level.uppercase() == "MAXIMUM") 9 else 6
+                } finally {
+                    stamper.close()
+                }
+                bufferedOut.flush()
+            } finally {
+                reader.close()
+            }
         }
     }
 
@@ -817,49 +956,67 @@ object PdfUtils {
         val extractedText = extractTextFromPdf(context, pdfUri) { _, _ -> }
         val paragraphs = extractedText.split("\n\n").filter { it.isNotBlank() }
 
-        val zipOut = ZipOutputStream(outputStream.buffered())
-
-        // 1. [Content_Types].xml
-        zipOut.putNextEntry(ZipEntry("[Content_Types].xml"))
-        val contentTypes = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        ZipOutputStream(outputStream.buffered()).use { zipOut ->
+            // 1. [Content_Types].xml
+            zipOut.putNextEntry(ZipEntry("[Content_Types].xml"))
+            val contentTypes = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
 </Types>""".trimIndent()
-        zipOut.write(contentTypes.toByteArray(Charsets.UTF_8))
-        zipOut.closeEntry()
+            zipOut.write(contentTypes.toByteArray(Charsets.UTF_8))
+            zipOut.closeEntry()
 
-        // 2. _rels/.rels
-        zipOut.putNextEntry(ZipEntry("_rels/.rels"))
-        val rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            // 2. _rels/.rels
+            zipOut.putNextEntry(ZipEntry("_rels/.rels"))
+            val rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
 </Relationships>""".trimIndent()
-        zipOut.write(rels.toByteArray(Charsets.UTF_8))
-        zipOut.closeEntry()
+            zipOut.write(rels.toByteArray(Charsets.UTF_8))
+            zipOut.closeEntry()
 
-        // 3. word/document.xml
-        zipOut.putNextEntry(ZipEntry("word/document.xml"))
-        val docXml = buildString {
-            append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            // 3. word/document.xml
+            zipOut.putNextEntry(ZipEntry("word/document.xml"))
+            val docXml = buildString {
+                append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:body>
 """)
-            for (para in paragraphs) {
-                append("    <w:p><w:r><w:t>")
-                append(para.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;"))
-                append("</w:t></w:r></w:p>\n")
-            }
-            append("""    <w:sectPr/>
+                for (para in paragraphs) {
+                    append("    <w:p><w:r><w:t>")
+                    append(escapeAndSanitizeXml(para))
+                    append("</w:t></w:r></w:p>\n")
+                }
+                append("""    <w:sectPr/>
   </w:body>
 </w:document>""")
-        }
-        zipOut.write(docXml.toByteArray(Charsets.UTF_8))
-        zipOut.closeEntry()
+            }
+            zipOut.write(docXml.toByteArray(Charsets.UTF_8))
+            zipOut.closeEntry()
 
-        zipOut.finish()
-        zipOut.close()
+            zipOut.finish()
+        }
+    }
+
+    private fun escapeAndSanitizeXml(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        for (ch in raw) {
+            val code = ch.code
+            val validXmlChar = code == 0x9 || code == 0xA || code == 0xD ||
+                (code in 0x20..0xD7FF) || (code in 0xE000..0xFFFD)
+            if (!validXmlChar) continue
+            when (ch) {
+                '&' -> sb.append("&amp;")
+                '<' -> sb.append("&lt;")
+                '>' -> sb.append("&gt;")
+                '"' -> sb.append("&quot;")
+                '\'' -> sb.append("&apos;")
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
     }
 
     /**
@@ -879,56 +1036,61 @@ object PdfUtils {
             ?: throw Exception("Failed to open input stream")
         stream.use { s ->
             val reader = PdfReader(s)
-            val stamper = PdfStamper(reader, outputStream.buffered())
             try {
-                val baseFont = BaseFont.createFont(BaseFont.HELVETICA_BOLD, BaseFont.WINANSI, BaseFont.EMBEDDED)
-                val gState = com.itextpdf.text.pdf.PdfGState()
-                gState.setFillOpacity(opacity.coerceIn(0.05f, 1f))
+                val bufferedOut = outputStream.buffered()
+                val stamper = PdfStamper(reader, bufferedOut)
+                try {
+                    val baseFont = BaseFont.createFont(BaseFont.HELVETICA_BOLD, BaseFont.WINANSI, BaseFont.EMBEDDED)
+                    val gState = com.itextpdf.text.pdf.PdfGState()
+                    gState.setFillOpacity(opacity.coerceIn(0.05f, 1f))
 
-                for (i in 1..reader.numberOfPages) {
-                    val overContent = stamper.getOverContent(i)
-                    val pageSize = reader.getPageSizeWithRotation(i)
-                    val width = pageSize.width
-                    val height = pageSize.height
+                    for (i in 1..reader.numberOfPages) {
+                        val overContent = stamper.getOverContent(i)
+                        val pageSize = reader.getPageSizeWithRotation(i)
+                        val width = pageSize.width
+                        val height = pageSize.height
 
-                    overContent.saveState()
-                    overContent.setGState(gState)
-                    overContent.beginText()
-                    if (tiled) {
-                        val tileFontSize = (fontSize * 0.65f).coerceIn(14f, 44f)
-                        overContent.setFontAndSize(baseFont, tileFontSize)
-                        val cols = 3
-                        val rows = 4
-                        val stepX = width / cols
-                        val stepY = height / rows
-                        for (row in 0 until rows) {
-                            for (col in 0 until cols) {
-                                val x = (col + 0.5f) * stepX
-                                val y = (row + 0.5f) * stepY
-                                overContent.showTextAligned(
-                                    Element.ALIGN_CENTER,
-                                    watermarkText,
-                                    x,
-                                    y,
-                                    rotation
-                                )
+                        overContent.saveState()
+                        overContent.setGState(gState)
+                        overContent.beginText()
+                        if (tiled) {
+                            val tileFontSize = (fontSize * 0.65f).coerceIn(14f, 44f)
+                            overContent.setFontAndSize(baseFont, tileFontSize)
+                            val cols = 3
+                            val rows = 4
+                            val stepX = width / cols
+                            val stepY = height / rows
+                            for (row in 0 until rows) {
+                                for (col in 0 until cols) {
+                                    val x = (col + 0.5f) * stepX
+                                    val y = (row + 0.5f) * stepY
+                                    overContent.showTextAligned(
+                                        Element.ALIGN_CENTER,
+                                        watermarkText,
+                                        x,
+                                        y,
+                                        rotation
+                                    )
+                                }
                             }
+                        } else {
+                            overContent.setFontAndSize(baseFont, fontSize)
+                            overContent.showTextAligned(
+                                Element.ALIGN_CENTER,
+                                watermarkText,
+                                width / 2f,
+                                height / 2f,
+                                rotation
+                            )
                         }
-                    } else {
-                        overContent.setFontAndSize(baseFont, fontSize)
-                        overContent.showTextAligned(
-                            Element.ALIGN_CENTER,
-                            watermarkText,
-                            width / 2f,
-                            height / 2f,
-                            rotation
-                        )
+                        overContent.endText()
+                        overContent.restoreState()
                     }
-                    overContent.endText()
-                    overContent.restoreState()
+                } finally {
+                    stamper.close()
                 }
+                bufferedOut.flush()
             } finally {
-                stamper.close()
                 reader.close()
             }
         }
@@ -944,24 +1106,35 @@ object PdfUtils {
         pageIndex: Int,
         outputStream: OutputStream
     ) {
+        require(!overlayBitmap.isRecycled && overlayBitmap.width > 0 && overlayBitmap.height > 0) {
+            "Overlay bitmap is invalid"
+        }
         val stream = context.contentResolver.openInputStream(pdfUri)
             ?: throw Exception("Failed to open input stream")
         stream.use { s ->
             val reader = PdfReader(s)
-            val stamper = PdfStamper(reader, outputStream.buffered())
-            val targetPage = if (pageIndex in 1..reader.numberOfPages) pageIndex else 1
-            val overContent = stamper.getOverContent(targetPage)
-            val pageSize = reader.getPageSize(targetPage)
+            try {
+                val bufferedOut = outputStream.buffered()
+                val stamper = PdfStamper(reader, bufferedOut)
+                try {
+                    val targetPage = if (pageIndex in 1..reader.numberOfPages) pageIndex else 1
+                    val overContent = stamper.getOverContent(targetPage)
+                    val pageSize = reader.getPageSize(targetPage)
 
-            val streamBytes = ByteArrayOutputStream()
-            overlayBitmap.compress(Bitmap.CompressFormat.PNG, 100, streamBytes)
-            val image = Image.getInstance(streamBytes.toByteArray())
-            image.scaleToFit(pageSize.width, pageSize.height)
-            image.setAbsolutePosition(0f, 0f)
+                    val streamBytes = ByteArrayOutputStream()
+                    overlayBitmap.compress(Bitmap.CompressFormat.PNG, 100, streamBytes)
+                    val image = Image.getInstance(streamBytes.toByteArray())
+                    image.scaleToFit(pageSize.width, pageSize.height)
+                    image.setAbsolutePosition(0f, 0f)
 
-            overContent.addImage(image)
-            stamper.close()
-            reader.close()
+                    overContent.addImage(image)
+                } finally {
+                    stamper.close()
+                }
+                bufferedOut.flush()
+            } finally {
+                reader.close()
+            }
         }
     }
 

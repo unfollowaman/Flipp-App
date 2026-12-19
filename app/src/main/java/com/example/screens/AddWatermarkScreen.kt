@@ -1,5 +1,6 @@
 package com.example
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -58,6 +59,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.CandyCoral
 import com.example.ui.theme.CandyLavender
@@ -70,7 +72,10 @@ import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
 import com.example.ui.theme.LightSurfaceContainerLow
+import com.itextpdf.text.exceptions.BadPasswordException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -116,30 +121,35 @@ fun AddWatermarkScreen(
     var imagePosition by rememberSaveable { mutableStateOf("center") }
 
     var progressVal by remember { mutableFloatStateOf(0f) }
-    var errorMessage by remember { mutableStateOf("") }
-    val tempResultFileState = rememberScratchArtifactState()
+    var errorMessage by rememberSaveable { mutableStateOf("") }
+    var activeRunToken by remember { mutableIntStateOf(0) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
+    val tempResultFileState = rememberToolScratchArtifactState("add_watermark")
     var tempResultFile by tempResultFileState
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && fileName.isEmpty()) {
-            val resolvedName = FileUtils.getFileName(context, initialUri)
-            val mimeType = context.contentResolver.getType(initialUri)
-            val detectedPdf = mimeType?.contains("pdf", ignoreCase = true) == true ||
-                resolvedName.endsWith(".pdf", ignoreCase = true)
-            isPdfTarget = detectedPdf
-            fileName = resolvedName
-            fileSizeStr = FileUtils.getFileSizeString(context, initialUri)
-            totalPages = if (detectedPdf) {
-                withContext(Dispatchers.IO) {
+            val (detectedPdf, resolvedName, resolvedSize, pages) = withContext(Dispatchers.IO) {
+                val name = FileUtils.getFileName(context, initialUri)
+                val mimeType = context.contentResolver.getType(initialUri)
+                val pdf = mimeType?.contains("pdf", ignoreCase = true) == true ||
+                    name.endsWith(".pdf", ignoreCase = true)
+                val size = FileUtils.getFileSizeString(context, initialUri)
+                val count = if (pdf) {
                     try {
                         PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
                     } catch (_: Exception) {
                         1
                     }
+                } else {
+                    1
                 }
-            } else {
-                1
+                listOf(pdf, name, size, count)
             }
+            isPdfTarget = detectedPdf as Boolean
+            fileName = resolvedName as String
+            fileSizeStr = resolvedSize as String?
+            totalPages = pages as Int
         }
     }
 
@@ -151,13 +161,16 @@ fun AddWatermarkScreen(
     }
 
     fun resetAll() {
+        activeRunToken += 1
+        activeJob?.cancel()
+        activeJob = null
         selectedFileUriString = null
         fileName = ""
         fileSizeStr = null
         totalPages = 1
         savedNotice = null
         watermarkImageUriString = null
-        tempResultFile = null
+        tempResultFileState.clear()
         errorMessage = ""
         stage = 1
     }
@@ -166,29 +179,33 @@ fun AddWatermarkScreen(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
-                tempResultFile = null
+                val pickToken = ++activeRunToken
+                activeJob?.cancel()
+                tempResultFileState.clear()
                 savedNotice = null
                 selectedFileUriString = uri.toString()
-                val resolvedName = FileUtils.getFileName(context, uri)
-                val mimeType = context.contentResolver.getType(uri)
-                val detectedPdf = mimeType?.contains("pdf", ignoreCase = true) == true ||
-                    resolvedName.endsWith(".pdf", ignoreCase = true)
-                isPdfTarget = detectedPdf
-                fileName = resolvedName
-                fileSizeStr = FileUtils.getFileSizeString(context, uri)
 
-                coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        val pages = if (detectedPdf) PdfUtils.getPdfPageCount(context, uri) else 1
-                        withContext(Dispatchers.Main) {
-                            totalPages = pages
-                            stage = 2
-                        }
+                activeJob = coroutineScope.launch(Dispatchers.IO) {
+                    val resolvedName = FileUtils.getFileName(context, uri)
+                    val mimeType = context.contentResolver.getType(uri)
+                    val detectedPdf = mimeType?.contains("pdf", ignoreCase = true) == true ||
+                        resolvedName.endsWith(".pdf", ignoreCase = true)
+                    val resolvedSize = FileUtils.getFileSizeString(context, uri)
+                    val pages = try {
+                        if (detectedPdf) PdfUtils.getPdfPageCount(context, uri) else 1
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         AppLogger.w("AddWatermarkScreen", "Failed reading file metadata: ${e.message}")
-                        withContext(Dispatchers.Main) {
-                            stage = 2
-                        }
+                        1
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (pickToken != activeRunToken) return@withContext
+                        isPdfTarget = detectedPdf
+                        fileName = resolvedName
+                        fileSizeStr = resolvedSize
+                        totalPages = pages
+                        stage = 2
                     }
                 }
             }
@@ -208,50 +225,37 @@ fun AddWatermarkScreen(
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            val scratchArtifact = tempResultFile
-            if (uri != null && scratchArtifact != null && scratchArtifact.file.exists()) {
-                coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        scratchArtifact.copyTo(context, uri)
-                        withContext(Dispatchers.Main) {
-                            savedNotice = "Saved via Android Files. You can save another copy or share anytime."
-                            Toast.makeText(context, "Watermarked PDF saved!", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (e: Exception) {
-                        AppLogger.e("AddWatermarkScreen", "Failed saving watermarked PDF", e)
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving: ${e.message}", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            }
+            saveScratchArtifactToUri(
+                context = context,
+                scope = coroutineScope,
+                artifactState = tempResultFileState,
+                destinationUri = uri,
+                successToast = "Watermarked PDF saved!",
+                failureToastPrefix = "Error saving",
+                onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share anytime." },
+                onMissingArtifact = { stage = if (selectedFileUri != null) 2 else 1 }
+            )
         }
     )
 
     val imageSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("image/jpeg"),
         onResult = { uri ->
-            val scratchArtifact = tempResultFile
-            if (uri != null && scratchArtifact != null && scratchArtifact.file.exists()) {
-                coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        scratchArtifact.copyTo(context, uri)
-                        withContext(Dispatchers.Main) {
-                            savedNotice = "Saved via Android Files. You can save another copy or share anytime."
-                            Toast.makeText(context, "Watermarked image saved!", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (e: Exception) {
-                        AppLogger.e("AddWatermarkScreen", "Failed saving watermarked image", e)
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving: ${e.message}", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            }
+            saveScratchArtifactToUri(
+                context = context,
+                scope = coroutineScope,
+                artifactState = tempResultFileState,
+                destinationUri = uri,
+                successToast = "Watermarked image saved!",
+                failureToastPrefix = "Error saving",
+                onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share anytime." },
+                onMissingArtifact = { stage = if (selectedFileUri != null) 2 else 1 }
+            )
         }
     )
 
     fun applyWatermark() {
+        if (stage == 3) return
         val uri = selectedFileUri ?: return
         if (isPdfTarget) {
             if (watermarkText.isBlank()) {
@@ -269,52 +273,78 @@ fun AddWatermarkScreen(
             }
         }
 
+        val runToken = ++activeRunToken
+        activeJob?.cancel()
         savedNotice = null
         stage = 3
         progressVal = 0.5f
 
-        coroutineScope.launch(Dispatchers.IO) {
+        val isPdfSnapshot = isPdfTarget
+        val textSnapshot = watermarkText.trim()
+        val opacitySnapshot = opacity
+        val placementSnapshot = pdfPlacement
+        val fontSizeSnapshot = fontSize
+        val imageTypeSnapshot = imageWatermarkType
+        val logoUriSnapshot = watermarkImageUri
+        val imagePosSnapshot = imagePosition
+        val imageRotSnapshot = imageRotation
+        val colorHexSnapshot = textColorHex
+
+        activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
-                val artifact = if (isPdfTarget) {
+                val artifact = if (isPdfSnapshot) {
                     ScratchFileManager.createArtifact(context.cacheDir, "watermarked_pdf_", ".pdf") { fos ->
                         PdfUtils.addWatermarkToPdf(
                             context = context,
                             pdfUri = uri,
-                            watermarkText = watermarkText.trim(),
-                            opacity = opacity,
-                            rotation = pdfPlacement.rotation,
-                            fontSize = fontSize,
+                            watermarkText = textSnapshot,
+                            opacity = opacitySnapshot,
+                            rotation = placementSnapshot.rotation,
+                            fontSize = fontSizeSnapshot,
                             outputStream = fos,
-                            tiled = pdfPlacement.tiled
+                            tiled = placementSnapshot.tiled
                         )
                     }
                 } else {
+                    val normalizedSize = (fontSizeSnapshot / 48f).coerceIn(0.35f, 2.5f)
                     ScratchFileManager.createArtifact(context.cacheDir, "watermarked_img_", ".jpg") { fos ->
                         ImageUtils.addWatermark(
                             context = context,
                             baseImageUri = uri,
-                            watermarkType = imageWatermarkType,
-                            watermarkText = watermarkText.trim(),
-                            watermarkImageUri = watermarkImageUri,
-                            position = imagePosition,
-                            opacity = opacity,
-                            rotation = imageRotation,
-                            size = fontSize,
-                            colorStr = textColorHex,
-                            outputStream = fos
+                            watermarkType = imageTypeSnapshot,
+                            watermarkText = textSnapshot,
+                            watermarkImageUri = logoUriSnapshot,
+                            position = imagePosSnapshot,
+                            opacity = opacitySnapshot,
+                            rotation = imageRotSnapshot,
+                            size = normalizedSize,
+                            colorStr = colorHexSnapshot,
+                            outputStream = fos,
+                            outputFormat = Bitmap.CompressFormat.JPEG
                         )
                     }
                 }
+                if (runToken != activeRunToken) {
+                    artifact.close()
+                    return@launch
+                }
                 tempResultFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
                     progressVal = 1f
                     stage = 4
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLogger.e("AddWatermarkScreen", "Watermarking failed", e)
+                val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
+                    .any { it is BadPasswordException || it is SecurityException } ||
+                    e.message?.contains("password", ignoreCase = true) == true
                 withContext(Dispatchers.Main) {
-                    tempResultFile = null
-                    errorMessage = if (e is SecurityException || e.message?.contains("password", ignoreCase = true) == true) {
+                    if (runToken != activeRunToken) return@withContext
+                    tempResultFileState.clear()
+                    errorMessage = if (isPasswordProtected) {
                         "This PDF is password-protected. Unlock it first before adding a watermark."
                     } else {
                         "Watermarking failed: ${e.message ?: "Unsupported or invalid file"}"

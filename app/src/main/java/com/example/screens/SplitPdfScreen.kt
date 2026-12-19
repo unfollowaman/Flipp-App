@@ -27,7 +27,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,6 +55,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
@@ -63,7 +63,10 @@ import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
+import com.itextpdf.text.exceptions.BadPasswordException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -87,29 +90,37 @@ fun SplitPdfScreen(
     var splitMode by rememberSaveable { mutableStateOf("RANGE") } // "RANGE" or "INDIVIDUAL"
     var startPageStr by rememberSaveable { mutableStateOf("1") }
     var endPageStr by rememberSaveable { mutableStateOf("1") }
-    val selectedIndividualPages = remember { mutableStateListOf<Int>() }
+    var selectedPagesList by rememberSaveable { mutableStateOf<List<Int>>(emptyList()) }
 
     var progressVal by remember { mutableFloatStateOf(0f) }
-    var errorMessage by remember { mutableStateOf("") }
-    var savedNotice by remember { mutableStateOf<String?>(null) }
+    var errorMessage by rememberSaveable { mutableStateOf("") }
+    var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
     var completionSummary by rememberSaveable { mutableStateOf("") }
+    var activeRunToken by remember { mutableIntStateOf(0) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
 
-    val tempPdfFileState = rememberScratchArtifactState()
+    val tempPdfFileState = rememberToolScratchArtifactState("split_pdf")
     var tempPdfFile by tempPdfFileState
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && fileName.isEmpty()) {
-            fileName = FileUtils.getFileName(context, initialUri)
-            fileSizeStr = FileUtils.getFileSizeString(context, initialUri)
-            val count = withContext(Dispatchers.IO) {
-                try {
+            val (resolvedName, resolvedSize, count) = withContext(Dispatchers.IO) {
+                val name = FileUtils.getFileName(context, initialUri)
+                val size = FileUtils.getFileSizeString(context, initialUri)
+                val pages = try {
                     PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
                 } catch (_: Exception) {
                     1
                 }
+                Triple(name, size, pages)
             }
+            fileName = resolvedName
+            fileSizeStr = resolvedSize
             totalPages = count
             endPageStr = count.toString()
+            if (selectedPagesList.isEmpty() && count >= 1) {
+                selectedPagesList = listOf(1)
+            }
         }
     }
 
@@ -120,6 +131,9 @@ fun SplitPdfScreen(
     }
 
     fun resetAll() {
+        activeRunToken += 1
+        activeJob?.cancel()
+        activeJob = null
         selectedPdfUri = null
         fileName = ""
         fileSizeStr = null
@@ -127,8 +141,8 @@ fun SplitPdfScreen(
         splitMode = "RANGE"
         startPageStr = "1"
         endPageStr = "1"
-        selectedIndividualPages.clear()
-        tempPdfFile = null
+        selectedPagesList = emptyList()
+        tempPdfFileState.clear()
         progressVal = 0f
         errorMessage = ""
         savedNotice = null
@@ -140,26 +154,33 @@ fun SplitPdfScreen(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
+                val pickToken = ++activeRunToken
+                activeJob?.cancel()
                 selectedPdfUri = uri
-                fileName = FileUtils.getFileName(context, uri)
-                fileSizeStr = FileUtils.getFileSizeString(context, uri)
                 savedNotice = null
-                tempPdfFile = null
+                tempPdfFileState.clear()
 
-                coroutineScope.launch(Dispatchers.IO) {
+                activeJob = coroutineScope.launch(Dispatchers.IO) {
                     try {
+                        val resolvedName = FileUtils.getFileName(context, uri)
+                        val resolvedSize = FileUtils.getFileSizeString(context, uri)
                         val pages = PdfUtils.getPdfPageCount(context, uri)
                         withContext(Dispatchers.Main) {
+                            if (pickToken != activeRunToken) return@withContext
+                            fileName = resolvedName
+                            fileSizeStr = resolvedSize
                             totalPages = pages
                             startPageStr = "1"
                             endPageStr = pages.toString()
-                            selectedIndividualPages.clear()
-                            if (pages >= 1) selectedIndividualPages.add(1)
+                            selectedPagesList = if (pages >= 1) listOf(1) else emptyList()
                             stage = 2
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         AppLogger.e("SplitPdfScreen", "Failed to load PDF", e)
                         withContext(Dispatchers.Main) {
+                            if (pickToken != activeRunToken) return@withContext
                             errorMessage = "Failed to load PDF. Is it a valid, unencrypted document?"
                             stage = 5
                         }
@@ -172,27 +193,21 @@ fun SplitPdfScreen(
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            val scratchArtifact = tempPdfFile
-            if (uri != null && scratchArtifact != null && tempPdfFileState.isAvailable) {
-                coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        scratchArtifact.copyTo(context, uri)
-                        withContext(Dispatchers.Main) {
-                            savedNotice = "Saved via Android Files. You can save again or share."
-                            Toast.makeText(context, "Split PDF saved!", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (e: Exception) {
-                        AppLogger.e("SplitPdfScreen", "Error saving split PDF", e)
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving PDF: ${e.message}", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            }
+            saveScratchArtifactToUri(
+                context = context,
+                scope = coroutineScope,
+                artifactState = tempPdfFileState,
+                destinationUri = uri,
+                successToast = "Split PDF saved!",
+                failureToastPrefix = "Error saving PDF",
+                onSuccess = { savedNotice = "Saved via Android Files. You can save again or share." },
+                onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
+            )
         }
     )
 
     fun startSplit() {
+        if (stage == 3) return
         val uri = selectedPdfUri ?: return
         savedNotice = null
 
@@ -203,9 +218,11 @@ fun SplitPdfScreen(
                 Toast.makeText(context, "Enter a valid page range (1–$totalPages).", Toast.LENGTH_LONG).show()
                 return
             }
+            val runToken = ++activeRunToken
+            activeJob?.cancel()
             stage = 3
             progressVal = 0.45f
-            coroutineScope.launch(Dispatchers.IO) {
+            activeJob = coroutineScope.launch(Dispatchers.IO) {
                 try {
                     val artifact = ScratchFileManager.createArtifact(context.cacheDir, "split_", ".pdf") { fos ->
                         PdfUtils.splitPdf(
@@ -216,30 +233,47 @@ fun SplitPdfScreen(
                             outputStream = fos
                         )
                     }
+                    if (runToken != activeRunToken) {
+                        artifact.close()
+                        return@launch
+                    }
+                    val bytes = artifact.length()
                     tempPdfFileState.publish(artifact)
                     withContext(Dispatchers.Main) {
+                        if (runToken != activeRunToken) return@withContext
                         progressVal = 1f
-                        completionSummary = "Pages $start–$end extracted • ${formatByteSize(artifact.length())}"
+                        completionSummary = "Pages $start–$end extracted • ${formatByteSize(bytes)}"
                         stage = 4
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     AppLogger.e("SplitPdfScreen", "Split range failed", e)
+                    val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
+                        .any { it is BadPasswordException || it is SecurityException }
                     withContext(Dispatchers.Main) {
-                        tempPdfFile = null
-                        errorMessage = "Could not extract pages $start–$end."
+                        if (runToken != activeRunToken) return@withContext
+                        tempPdfFileState.clear()
+                        errorMessage = if (isPasswordProtected) {
+                            "This PDF is password-protected. Unlock it first before splitting."
+                        } else {
+                            "Could not extract pages $start–$end."
+                        }
                         stage = 5
                     }
                 }
             }
         } else {
-            val pages = selectedIndividualPages.filter { it in 1..totalPages }.distinct().sorted()
+            val pages = selectedPagesList.filter { it in 1..totalPages }.distinct().sorted()
             if (pages.isEmpty()) {
                 Toast.makeText(context, "Select at least one page to extract.", Toast.LENGTH_SHORT).show()
                 return
             }
+            val runToken = ++activeRunToken
+            activeJob?.cancel()
             stage = 3
             progressVal = 0.45f
-            coroutineScope.launch(Dispatchers.IO) {
+            activeJob = coroutineScope.launch(Dispatchers.IO) {
                 try {
                     val artifact = ScratchFileManager.createArtifact(context.cacheDir, "split_pages_", ".pdf") { fos ->
                         PdfUtils.reorderPdfPages(
@@ -249,17 +283,32 @@ fun SplitPdfScreen(
                             outputStream = fos
                         )
                     }
+                    if (runToken != activeRunToken) {
+                        artifact.close()
+                        return@launch
+                    }
+                    val bytes = artifact.length()
                     tempPdfFileState.publish(artifact)
                     withContext(Dispatchers.Main) {
+                        if (runToken != activeRunToken) return@withContext
                         progressVal = 1f
-                        completionSummary = "${pages.size} page(s) extracted • ${formatByteSize(artifact.length())}"
+                        completionSummary = "${pages.size} page(s) extracted • ${formatByteSize(bytes)}"
                         stage = 4
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     AppLogger.e("SplitPdfScreen", "Extract individual pages failed", e)
+                    val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
+                        .any { it is BadPasswordException || it is SecurityException }
                     withContext(Dispatchers.Main) {
-                        tempPdfFile = null
-                        errorMessage = "Could not extract selected pages."
+                        if (runToken != activeRunToken) return@withContext
+                        tempPdfFileState.clear()
+                        errorMessage = if (isPasswordProtected) {
+                            "This PDF is password-protected. Unlock it first before splitting."
+                        } else {
+                            "Could not extract selected pages."
+                        }
                         stage = 5
                     }
                 }
@@ -448,7 +497,7 @@ fun SplitPdfScreen(
                                     color = InkColor
                                 )
                                 Text(
-                                    text = "${selectedIndividualPages.size} selected",
+                                    text = "${selectedPagesList.size} selected",
                                     style = FlippTheme.typography.monoSm,
                                     color = colors.onSurfaceVariant
                                 )
@@ -459,7 +508,7 @@ fun SplitPdfScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 for (page in 1..displayMax) {
-                                    val isSelected = selectedIndividualPages.contains(page)
+                                    val isSelected = selectedPagesList.contains(page)
                                     Box(
                                         modifier = Modifier
                                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -468,12 +517,10 @@ fun SplitPdfScreen(
                                                 value = isSelected,
                                                 role = Role.Checkbox,
                                                 onValueChange = { checked ->
-                                                    if (checked) {
-                                                        if (!selectedIndividualPages.contains(page)) {
-                                                            selectedIndividualPages.add(page)
-                                                        }
+                                                    selectedPagesList = if (checked) {
+                                                        if (selectedPagesList.contains(page)) selectedPagesList else selectedPagesList + page
                                                     } else {
-                                                        selectedIndividualPages.remove(page)
+                                                        selectedPagesList.filterNot { it == page }
                                                     }
                                                 }
                                             ),

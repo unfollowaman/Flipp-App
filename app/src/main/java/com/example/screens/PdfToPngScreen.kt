@@ -47,12 +47,16 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
+import com.itextpdf.text.exceptions.BadPasswordException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -77,23 +81,46 @@ fun PdfToPngScreen(
 
     var progressVal by remember { mutableFloatStateOf(0f) }
     var progressLabel by remember { mutableStateOf("") }
-    var errorMessage by remember { mutableStateOf("") }
-    var savedNotice by remember { mutableStateOf<String?>(null) }
+    var errorMessage by rememberSaveable { mutableStateOf("") }
+    var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeRunToken by remember { mutableIntStateOf(0) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
 
     val pdfThumbnails = remember { mutableStateListOf<Bitmap>() }
-    val tempZipFileState = rememberScratchArtifactState()
+    val tempZipFileState = rememberToolScratchArtifactState("pdf_png")
     var tempZipFile by tempZipFileState
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && fileName.isEmpty()) {
-            fileName = FileUtils.getFileName(context, initialUri)
-            fileSizeStr = FileUtils.getFileSizeString(context, initialUri)
-            totalPages = withContext(Dispatchers.IO) {
-                try {
+            val (resolvedName, resolvedSize, pages) = withContext(Dispatchers.IO) {
+                val name = FileUtils.getFileName(context, initialUri)
+                val size = FileUtils.getFileSizeString(context, initialUri)
+                val count = try {
                     PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
                 } catch (_: Exception) {
                     1
                 }
+                Triple(name, size, count)
+            }
+            fileName = resolvedName
+            fileSizeStr = resolvedSize
+            totalPages = pages
+        }
+    }
+
+    LaunchedEffect(stage, selectedPdfUri) {
+        val uri = selectedPdfUri
+        if (stage == 2 && uri != null && pdfThumbnails.isEmpty()) {
+            try {
+                val thumbs = withContext(Dispatchers.IO) {
+                    loadPdfThumbnails(context, uri, maxPages = 4)
+                }
+                pdfThumbnails.forEach { if (!it.isRecycled) it.recycle() }
+                pdfThumbnails.clear()
+                pdfThumbnails.addAll(thumbs)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
             }
         }
     }
@@ -112,9 +139,12 @@ fun PdfToPngScreen(
     }
 
     fun resetState() {
+        activeRunToken += 1
+        activeJob?.cancel()
+        activeJob = null
         pdfThumbnails.forEach { if (!it.isRecycled) it.recycle() }
         pdfThumbnails.clear()
-        tempZipFile = null
+        tempZipFileState.clear()
         selectedPdfUri = null
         fileName = ""
         fileSizeStr = null
@@ -130,26 +160,37 @@ fun PdfToPngScreen(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
+                val pickToken = ++activeRunToken
+                activeJob?.cancel()
                 selectedPdfUri = uri
-                fileName = FileUtils.getFileName(context, uri)
-                fileSizeStr = FileUtils.getFileSizeString(context, uri)
                 savedNotice = null
-                tempZipFile = null
+                tempZipFileState.clear()
 
-                coroutineScope.launch(Dispatchers.IO) {
+                activeJob = coroutineScope.launch(Dispatchers.IO) {
                     try {
+                        val resolvedName = FileUtils.getFileName(context, uri)
+                        val resolvedSize = FileUtils.getFileSizeString(context, uri)
                         val count = PdfUtils.getPdfPageCount(context, uri)
                         val thumbs = loadPdfThumbnails(context, uri, maxPages = 4)
                         withContext(Dispatchers.Main) {
+                            if (pickToken != activeRunToken) {
+                                thumbs.forEach { if (!it.isRecycled) it.recycle() }
+                                return@withContext
+                            }
                             pdfThumbnails.forEach { if (!it.isRecycled) it.recycle() }
                             pdfThumbnails.clear()
                             pdfThumbnails.addAll(thumbs)
+                            fileName = resolvedName
+                            fileSizeStr = resolvedSize
                             totalPages = count
                             stage = 2
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         AppLogger.e("PdfToPngScreen", "Failed to open PDF", e)
                         withContext(Dispatchers.Main) {
+                            if (pickToken != activeRunToken) return@withContext
                             errorMessage = "Failed to load PDF. Is it a valid, unencrypted document?"
                             stage = 5
                         }
@@ -162,65 +203,79 @@ fun PdfToPngScreen(
     val zipSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip"),
         onResult = { uri ->
-            val scratchArtifact = tempZipFile
-            if (uri != null && scratchArtifact != null && tempZipFileState.isAvailable) {
-                coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        scratchArtifact.copyTo(context, uri)
-                        withContext(Dispatchers.Main) {
-                            savedNotice = "ZIP saved via Android Files. You can save again or share."
-                            Toast.makeText(context, "Image ZIP saved!", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (e: Exception) {
-                        AppLogger.e("PdfToPngScreen", "Error saving ZIP", e)
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving ZIP: ${e.message}", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            }
+            saveScratchArtifactToUri(
+                context = context,
+                scope = coroutineScope,
+                artifactState = tempZipFileState,
+                destinationUri = uri,
+                successToast = "Image ZIP saved!",
+                failureToastPrefix = "Error saving ZIP",
+                onSuccess = { savedNotice = "ZIP saved via Android Files. You can save again or share." },
+                onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
+            )
         }
     )
 
     fun startConversion() {
+        if (stage == 3) return
         val uri = selectedPdfUri ?: return
+        val runToken = ++activeRunToken
+        activeJob?.cancel()
         stage = 3
         progressVal = 0.1f
         progressLabel = "Rendering pages..."
         savedNotice = null
 
-        coroutineScope.launch(Dispatchers.IO) {
+        activeJob = coroutineScope.launch(Dispatchers.IO) {
+            var result: ConversionResult? = null
             try {
-                val result = PdfUtils.convertPdfToImages(
+                result = PdfUtils.convertPdfToImages(
                     context = context,
                     pdfUri = uri,
                     format = formatOption,
                     scale = scaleOption
                 ) { current, total ->
                     val ratio = if (total > 0) current.toFloat() / total else 0.5f
-                    progressVal = ratio
-                    progressLabel = "Rendering page $current of $total ($formatOption)..."
+                    coroutineScope.launch(Dispatchers.Main) {
+                        if (runToken == activeRunToken && stage == 3) {
+                            progressVal = ratio
+                            progressLabel = "Rendering page $current of $total ($formatOption)..."
+                        }
+                    }
                 }
-                // Release per-page scratch files immediately since we export the bundled ZIP
-                result.pages.forEach { page ->
-                    page.file.close()
-                    page.bitmap?.recycle()
+                if (runToken != activeRunToken) {
+                    result.close()
+                    return@launch
                 }
                 tempZipFileState.publish(result.zipFile)
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
                     progressVal = 1f
                     stage = 4
                 }
+            } catch (e: CancellationException) {
+                result?.close()
+                throw e
             } catch (e: Exception) {
                 AppLogger.e("PdfToPngScreen", "PDF to Images conversion failed", e)
+                val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
+                    .any { it is BadPasswordException || it is SecurityException } ||
+                    e.message?.contains("password", ignoreCase = true) == true
                 withContext(Dispatchers.Main) {
-                    tempZipFile = null
-                    errorMessage = if (e is SecurityException || e.message?.contains("password", ignoreCase = true) == true) {
+                    if (runToken != activeRunToken) return@withContext
+                    tempZipFileState.clear()
+                    errorMessage = if (isPasswordProtected) {
                         "This PDF is password-protected. Unlock it first before converting."
                     } else {
                         "Conversion failed: ${e.message ?: "Invalid PDF file"}"
                     }
                     stage = 5
+                }
+            } finally {
+                // Release per-page scratch files immediately since we export the bundled ZIP
+                result?.pages?.forEach { page ->
+                    page.file.close()
+                    page.bitmap?.let { if (!it.isRecycled) it.recycle() }
                 }
             }
         }
@@ -365,7 +420,7 @@ fun PdfToPngScreen(
                         horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
                     ) {
                         pdfThumbnails.take(4).forEachIndexed { idx, bmp ->
-                            if (!bmp.isRecycled) {
+                            if (!bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
                                 Image(
                                     bitmap = bmp.asImageBitmap(),
                                     contentDescription = "Page ${idx + 1} preview",

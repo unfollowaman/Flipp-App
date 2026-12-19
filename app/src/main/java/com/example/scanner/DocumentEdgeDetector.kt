@@ -22,7 +22,7 @@ object DocumentEdgeDetector {
      * Returns null when no sufficiently clear rectangular/quadrilateral document is present.
      */
     fun detectDocumentQuad(bitmap: Bitmap): DocumentQuad? {
-        if (bitmap.width < 16 || bitmap.height < 16) return null
+        if (bitmap.isRecycled || bitmap.width < 16 || bitmap.height < 16) return null
         val scale = min(1f, ANALYSIS_MAX_DIM.toFloat() / max(bitmap.width, bitmap.height).toFloat())
         val w = max(16, (bitmap.width * scale).roundToInt())
         val h = max(16, (bitmap.height * scale).roundToInt())
@@ -31,12 +31,19 @@ object DocumentEdgeDetector {
         val scaled = if (w == bitmap.width && h == bitmap.height) {
             bitmap
         } else {
-            Bitmap.createScaledBitmap(bitmap, w, h, true)
+            val target = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(target)
+            val matrix = android.graphics.Matrix().apply {
+                postScale(w.toFloat() / bitmap.width.toFloat(), h.toFloat() / bitmap.height.toFloat())
+            }
+            val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(bitmap, matrix, paint)
+            target
         }
         try {
             scaled.getPixels(pixels, 0, w, 0, 0, w, h)
         } finally {
-            if (scaled !== bitmap) scaled.recycle()
+            if (scaled !== bitmap && !scaled.isRecycled) scaled.recycle()
         }
 
         val luma = ByteArray(w * h)

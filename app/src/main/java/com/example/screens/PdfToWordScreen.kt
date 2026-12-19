@@ -46,12 +46,16 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
+import com.itextpdf.text.exceptions.BadPasswordException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -73,22 +77,45 @@ fun PdfToWordScreen(
     val thumbnails = remember { mutableStateListOf<Bitmap>() }
 
     var progressVal by remember { mutableFloatStateOf(0f) }
-    var errorMessage by remember { mutableStateOf("") }
-    var savedNotice by remember { mutableStateOf<String?>(null) }
+    var errorMessage by rememberSaveable { mutableStateOf("") }
+    var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeRunToken by remember { mutableIntStateOf(0) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
 
-    val tempDocxFileState = rememberScratchArtifactState()
+    val tempDocxFileState = rememberToolScratchArtifactState("pdf_word")
     var tempDocxFile by tempDocxFileState
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && pdfFileName.isEmpty()) {
-            pdfFileName = FileUtils.getFileName(context, initialUri)
-            pdfFileSize = FileUtils.getFileSizeString(context, initialUri) ?: ""
-            totalPages = withContext(Dispatchers.IO) {
-                try {
+            val (resolvedName, resolvedSize, pages) = withContext(Dispatchers.IO) {
+                val name = FileUtils.getFileName(context, initialUri)
+                val size = FileUtils.getFileSizeString(context, initialUri) ?: ""
+                val count = try {
                     PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
                 } catch (_: Exception) {
                     1
                 }
+                Triple(name, size, count)
+            }
+            pdfFileName = resolvedName
+            pdfFileSize = resolvedSize
+            totalPages = pages
+        }
+    }
+
+    LaunchedEffect(stage, selectedPdfUri) {
+        val uri = selectedPdfUri
+        if (stage == 2 && uri != null && thumbnails.isEmpty()) {
+            try {
+                val thumbs = withContext(Dispatchers.IO) {
+                    loadPdfThumbnails(context, uri, maxPages = 4)
+                }
+                thumbnails.forEach { if (!it.isRecycled) it.recycle() }
+                thumbnails.clear()
+                thumbnails.addAll(thumbs)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
             }
         }
     }
@@ -107,9 +134,12 @@ fun PdfToWordScreen(
     }
 
     fun resetState() {
+        activeRunToken += 1
+        activeJob?.cancel()
+        activeJob = null
         thumbnails.forEach { if (!it.isRecycled) it.recycle() }
         thumbnails.clear()
-        tempDocxFile = null
+        tempDocxFileState.clear()
         selectedPdfUri = null
         pdfFileName = ""
         pdfFileSize = ""
@@ -124,26 +154,37 @@ fun PdfToWordScreen(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
+                val pickToken = ++activeRunToken
+                activeJob?.cancel()
                 selectedPdfUri = uri
-                pdfFileName = FileUtils.getFileName(context, uri)
-                pdfFileSize = FileUtils.getFileSizeString(context, uri) ?: ""
                 savedNotice = null
-                tempDocxFile = null
+                tempDocxFileState.clear()
 
-                coroutineScope.launch(Dispatchers.IO) {
+                activeJob = coroutineScope.launch(Dispatchers.IO) {
                     try {
+                        val resolvedName = FileUtils.getFileName(context, uri)
+                        val resolvedSize = FileUtils.getFileSizeString(context, uri) ?: ""
                         val count = PdfUtils.getPdfPageCount(context, uri)
                         val thumbs = loadPdfThumbnails(context, uri, maxPages = 4)
                         withContext(Dispatchers.Main) {
+                            if (pickToken != activeRunToken) {
+                                thumbs.forEach { if (!it.isRecycled) it.recycle() }
+                                return@withContext
+                            }
                             thumbnails.forEach { if (!it.isRecycled) it.recycle() }
                             thumbnails.clear()
                             thumbnails.addAll(thumbs)
+                            pdfFileName = resolvedName
+                            pdfFileSize = resolvedSize
                             totalPages = count
                             stage = 2
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         AppLogger.e("PdfToWordScreen", "Error opening PDF", e)
                         withContext(Dispatchers.Main) {
+                            if (pickToken != activeRunToken) return@withContext
                             errorMessage = "Could not open PDF: ${e.message ?: "Invalid or protected document"}"
                             stage = 5
                         }
@@ -158,47 +199,57 @@ fun PdfToWordScreen(
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         ),
         onResult = { uri ->
-            val scratchArtifact = tempDocxFile
-            if (uri != null && scratchArtifact != null && tempDocxFileState.isAvailable) {
-                coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        scratchArtifact.copyTo(context, uri)
-                        withContext(Dispatchers.Main) {
-                            savedNotice = "DOCX saved via Android Files. You can save again or share."
-                            Toast.makeText(context, "Word document saved!", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (e: Exception) {
-                        AppLogger.e("PdfToWordScreen", "Error saving DOCX", e)
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving: ${e.message}", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            }
+            saveScratchArtifactToUri(
+                context = context,
+                scope = coroutineScope,
+                artifactState = tempDocxFileState,
+                destinationUri = uri,
+                successToast = "Word document saved!",
+                failureToastPrefix = "Error saving",
+                onSuccess = { savedNotice = "DOCX saved via Android Files. You can save again or share." },
+                onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
+            )
         }
     )
 
     fun startConversion() {
+        if (stage == 3) return
         val uri = selectedPdfUri ?: return
+        val runToken = ++activeRunToken
+        activeJob?.cancel()
         stage = 3
         progressVal = 0.35f
         savedNotice = null
 
-        coroutineScope.launch(Dispatchers.IO) {
+        activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "converted_document_", ".docx") { fos ->
                     PdfUtils.convertPdfToWordDocx(context, uri, fos)
                 }
+                if (runToken != activeRunToken) {
+                    artifact.close()
+                    return@launch
+                }
                 tempDocxFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
                     progressVal = 1f
                     stage = 4
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLogger.e("PdfToWordScreen", "DOCX conversion failed", e)
+                val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
+                    .any { it is BadPasswordException || it is SecurityException }
                 withContext(Dispatchers.Main) {
-                    tempDocxFile = null
-                    errorMessage = "Conversion failed: ${e.message ?: "Unable to extract text into DOCX"}"
+                    if (runToken != activeRunToken) return@withContext
+                    tempDocxFileState.clear()
+                    errorMessage = if (isPasswordProtected) {
+                        "This PDF is password-protected. Unlock it first before converting."
+                    } else {
+                        "Conversion failed: ${e.message ?: "Unable to extract text into DOCX"}"
+                    }
                     stage = 5
                 }
             }
@@ -305,7 +356,7 @@ fun PdfToWordScreen(
                         horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
                     ) {
                         thumbnails.take(4).forEachIndexed { idx, bmp ->
-                            if (!bmp.isRecycled) {
+                            if (!bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
                                 Image(
                                     bitmap = bmp.asImageBitmap(),
                                     contentDescription = "Page ${idx + 1} preview",

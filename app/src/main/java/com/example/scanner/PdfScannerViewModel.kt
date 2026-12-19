@@ -81,6 +81,7 @@ class PdfScannerViewModel(
 
     private var sessionOperation: ScratchOperation? = null
     private var previewRenderJob: Job? = null
+    private val thumbnailJobs = mutableMapOf<String, Job>()
     private var exportJob: Job? = null
     private var lastRetryAction: (() -> Unit)? = null
     private var sequenceCounter: Int = 1
@@ -161,6 +162,10 @@ class PdfScannerViewModel(
                 )
             }
             try {
+                if (!photoFile.isFile || photoFile.length() <= 0L) {
+                    photoFile.delete()
+                    throw IOException("Captured photo file is empty or missing.")
+                }
                 val detected = withContext(computeDispatcher) {
                     val sample = DocumentImageProcessor.decodeBoundedImageFile(photoFile, 480)
                     try {
@@ -171,7 +176,7 @@ class PdfScannerViewModel(
                         }
                         found ?: initialQuadHint ?: DocumentQuad.DEFAULT_INSET
                     } finally {
-                        sample?.recycle()
+                        sample?.let { if (!it.isRecycled) it.recycle() }
                     }
                 }
                 val replacingId = _uiState.value.replacingPageId
@@ -281,6 +286,8 @@ class PdfScannerViewModel(
                                     )
                                 )
                             }
+                        } catch (ce: CancellationException) {
+                            throw ce
                         } catch (itemError: Exception) {
                             AppLogger.w(TAG, "Skipped unreadable imported file", itemError)
                             warnings.add(itemError.message ?: "Could not import '$displayName'.")
@@ -552,10 +559,13 @@ class PdfScannerViewModel(
     }
 
     fun deletePage(pageId: String) {
+        synchronized(lock) {
+            thumbnailJobs.remove(pageId)?.cancel()
+        }
         _uiState.update { state ->
             val updated = state.pages.filterNot { it.id == pageId }
             val evicted = state.thumbnails[pageId]
-            evicted?.recycle()
+            evicted?.let { if (!it.isRecycled) it.recycle() }
             val nextThumbnails = state.thumbnails - pageId
             val nextActive = when {
                 updated.isEmpty() -> null
@@ -668,6 +678,24 @@ class PdfScannerViewModel(
             _uiState.update { it.copy(errorMessage = "Add at least one scanned or imported page first.") }
             return
         }
+        val expectedExtension = when {
+            snapshot.exportFormat == ScannerExportFormat.PDF -> "pdf"
+            snapshot.pages.size > 1 -> "zip"
+            else -> snapshot.exportFormat.extension
+        }
+        val expectedName = ScannerPdfEngine.buildExportFileName(snapshot.documentName, expectedExtension)
+        val cached = snapshot.preparedExport
+        if (cached != null &&
+            cached.format == snapshot.exportFormat &&
+            cached.displayFileName == expectedName &&
+            cached.pageCount == snapshot.pages.size &&
+            cached.primaryFile.isFile &&
+            cached.primaryFile.length() > 0L
+        ) {
+            onReady?.invoke(cached)
+            return
+        }
+
         val retry = { prepareExport(cacheDir, onReady) }
         lastRetryAction = retry
         exportJob?.cancel()
@@ -698,6 +726,9 @@ class PdfScannerViewModel(
                                     }
                                 )
                             }
+                            if (!outFile.isFile || outFile.length() <= 0L) {
+                                throw IOException("Generated PDF file is empty.")
+                            }
                             PreparedExportResult(
                                 format = ScannerExportFormat.PDF,
                                 displayFileName = displayName,
@@ -720,6 +751,9 @@ class PdfScannerViewModel(
                             )
                             if (exportedImages.size == 1) {
                                 val single = exportedImages.first()
+                                if (!single.file.isFile || single.file.length() <= 0L) {
+                                    throw IOException("Generated image file is empty.")
+                                }
                                 PreparedExportResult(
                                     format = snapshot.exportFormat,
                                     displayFileName = single.fileName,
@@ -733,6 +767,9 @@ class PdfScannerViewModel(
                                 val zipFile = op.createTempFile("scan_images_", ".zip")
                                 op.openOutputStream(zipFile).use { out ->
                                     ScannerPdfEngine.packageImagesToZip(exportedImages, out)
+                                }
+                                if (!zipFile.isFile || zipFile.length() <= 0L) {
+                                    throw IOException("Generated image ZIP archive is empty.")
                                 }
                                 PreparedExportResult(
                                     format = snapshot.exportFormat,
@@ -803,10 +840,15 @@ class PdfScannerViewModel(
                     op.openOutputStream(file).use { out ->
                         ScannerPdfEngine.exportSinglePageImage(page, format, out)
                     }
+                    if (!file.isFile || file.length() <= 0L) {
+                        throw IOException("Generated page image is empty.")
+                    }
                     file
                 }
                 _uiState.update { it.copy(isBusy = false, busyMessage = "") }
                 onReady(outFile, format.mimeType)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLogger.e(TAG, "Single-page export failed", e)
                 _uiState.update {
@@ -828,12 +870,19 @@ class PdfScannerViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, busyMessage = "Saving to device...", errorMessage = null) }
             try {
+                if (!fileToCopy.isFile || fileToCopy.length() <= 0L) {
+                    throw IOException("Prepared export file is no longer available. Please tap Save again.")
+                }
                 withContext(ioDispatcher) {
                     val out = appContext.contentResolver.openOutputStream(destinationUri)
                         ?: throw IOException("Unable to open the selected save location.")
                     out.use { dst ->
-                        fileToCopy.inputStream().use { src ->
+                        val copied = fileToCopy.inputStream().use { src ->
                             src.copyTo(dst)
+                        }
+                        dst.flush()
+                        if (copied <= 0L) {
+                            throw IOException("No bytes were written to the selected save location.")
                         }
                     }
                 }
@@ -845,6 +894,8 @@ class PdfScannerViewModel(
                         statusMessage = "Saved successfully to your device."
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLogger.e(TAG, "Failed saving scanner export to SAF destination", e)
                 _uiState.update {
@@ -885,10 +936,14 @@ class PdfScannerViewModel(
     fun resetSession() {
         previewRenderJob?.cancel()
         exportJob?.cancel()
+        synchronized(lock) {
+            thumbnailJobs.values.forEach { it.cancel() }
+            thumbnailJobs.clear()
+        }
         val prev = _uiState.value
-        prev.editOriginalBitmap?.recycle()
-        prev.editPreviewBitmap?.recycle()
-        prev.thumbnails.values.forEach { it.recycle() }
+        prev.editOriginalBitmap?.let { if (!it.isRecycled) it.recycle() }
+        prev.editPreviewBitmap?.let { if (!it.isRecycled) it.recycle() }
+        prev.thumbnails.values.forEach { if (!it.isRecycled) it.recycle() }
         synchronized(lock) {
             sessionOperation?.close()
             sessionOperation = null
@@ -913,9 +968,9 @@ class PdfScannerViewModel(
                 }
                 _uiState.update { state ->
                     if (reloadOriginal) {
-                        state.editOriginalBitmap?.recycle()
+                        state.editOriginalBitmap?.let { if (!it.isRecycled) it.recycle() }
                     }
-                    state.editPreviewBitmap?.recycle()
+                    state.editPreviewBitmap?.let { if (!it.isRecycled) it.recycle() }
                     state.copy(
                         editOriginalBitmap = if (reloadOriginal) orig else state.editOriginalBitmap,
                         editPreviewBitmap = processed
@@ -930,18 +985,20 @@ class PdfScannerViewModel(
     }
 
     private fun generateThumbnailAsync(page: ScannedPage) {
-        viewModelScope.launch {
+        val job = viewModelScope.launch {
             try {
                 val thumb = withContext(computeDispatcher) {
                     DocumentImageProcessor.renderProcessedPage(page, DocumentImageProcessor.THUMBNAIL_MAX_DIMENSION)
                 } ?: return@launch
                 _uiState.update { state ->
                     if (state.pages.none { it.id == page.id }) {
-                        thumb.recycle()
+                        if (!thumb.isRecycled) thumb.recycle()
                         return@update state
                     }
                     val old = state.thumbnails[page.id]
-                    old?.recycle()
+                    if (old != null && old !== thumb && !old.isRecycled) {
+                        old.recycle()
+                    }
                     state.copy(thumbnails = state.thumbnails + (page.id to thumb))
                 }
             } catch (e: CancellationException) {
@@ -949,6 +1006,9 @@ class PdfScannerViewModel(
             } catch (e: Exception) {
                 AppLogger.w(TAG, "Thumbnail generation skipped", e)
             }
+        }
+        synchronized(lock) {
+            thumbnailJobs.put(page.id, job)?.cancel()
         }
     }
 

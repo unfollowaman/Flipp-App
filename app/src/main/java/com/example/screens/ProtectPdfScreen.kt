@@ -59,6 +59,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.CandyCoral
 import com.example.ui.theme.CandyLavender
@@ -69,7 +70,9 @@ import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
 import com.example.ui.theme.LightSurfaceContainer
 import com.example.ui.theme.LightSurfaceContainerLow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -128,21 +131,27 @@ fun ProtectPdfScreen(
     var validationError by remember { mutableStateOf<String?>(null) }
 
     var progressVal by remember { mutableFloatStateOf(0f) }
-    var errorMessage by remember { mutableStateOf("") }
-    val tempPdfFileState = rememberScratchArtifactState()
+    var errorMessage by rememberSaveable { mutableStateOf("") }
+    var activeRunToken by remember { mutableIntStateOf(0) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
+    val tempPdfFileState = rememberToolScratchArtifactState("protect_pdf")
     var tempPdfFile by tempPdfFileState
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && fileName.isEmpty()) {
-            fileName = FileUtils.getFileName(context, initialUri)
-            fileSizeStr = FileUtils.getFileSizeString(context, initialUri)
-            totalPages = withContext(Dispatchers.IO) {
-                try {
+            val (name, sizeStr, pages) = withContext(Dispatchers.IO) {
+                val resolvedName = FileUtils.getFileName(context, initialUri)
+                val resolvedSize = FileUtils.getFileSizeString(context, initialUri)
+                val resolvedPages = try {
                     PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
                 } catch (_: Exception) {
                     1
                 }
+                Triple(resolvedName, resolvedSize, resolvedPages)
             }
+            fileName = name
+            fileSizeStr = sizeStr
+            totalPages = pages
         }
     }
 
@@ -154,6 +163,9 @@ fun ProtectPdfScreen(
     }
 
     fun resetAll() {
+        activeRunToken += 1
+        activeJob?.cancel()
+        activeJob = null
         selectedPdfUriString = null
         fileName = ""
         fileSizeStr = null
@@ -172,25 +184,35 @@ fun ProtectPdfScreen(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
+                val pickToken = ++activeRunToken
+                activeJob?.cancel()
                 tempPdfFile = null
                 savedNotice = null
                 selectedPdfUriString = uri.toString()
-                fileName = FileUtils.getFileName(context, uri)
-                fileSizeStr = FileUtils.getFileSizeString(context, uri)
                 validationError = null
 
-                coroutineScope.launch(Dispatchers.IO) {
+                activeJob = coroutineScope.launch(Dispatchers.IO) {
                     try {
-                        val pages = PdfUtils.getPdfPageCount(context, uri)
-                        withContext(Dispatchers.Main) {
-                            totalPages = pages
-                            stage = 2
+                        val resolvedName = FileUtils.getFileName(context, uri)
+                        val resolvedSize = FileUtils.getFileSizeString(context, uri)
+                        val pages = try {
+                            PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
+                        } catch (e: Exception) {
+                            AppLogger.w("ProtectPdfScreen", "Could not read preview metadata for PDF: ${e.message}")
+                            1
                         }
+                        withContext(Dispatchers.Main) {
+                            if (pickToken == activeRunToken) {
+                                fileName = resolvedName
+                                fileSizeStr = resolvedSize
+                                totalPages = pages
+                                stage = 2
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
-                        AppLogger.w("ProtectPdfScreen", "Could not read preview metadata for PDF: ${e.message}")
-                        withContext(Dispatchers.Main) {
-                            stage = 2
-                        }
+                        AppLogger.w("ProtectPdfScreen", "Error reading selected PDF: ${e.message}")
                     }
                 }
             }
@@ -200,56 +222,64 @@ fun ProtectPdfScreen(
     val pdfSaver = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
         onResult = { uri ->
-            val scratchArtifact = tempPdfFile
-            if (uri != null && scratchArtifact != null && scratchArtifact.file.exists()) {
-                coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        scratchArtifact.copyTo(context, uri)
-                        withContext(Dispatchers.Main) {
-                            savedNotice = "Saved via Android Files. You can save another copy or share anytime."
-                            Toast.makeText(context, "Protected PDF saved!", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (e: Exception) {
-                        AppLogger.e("ProtectPdfScreen", "Failed saving protected PDF", e)
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving: ${e.message}", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            }
+            saveScratchArtifactToUri(
+                context = context,
+                scope = coroutineScope,
+                artifactState = tempPdfFileState,
+                destinationUri = uri,
+                successToast = "Protected PDF saved!",
+                failureToastPrefix = "Error saving",
+                onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share anytime." },
+                onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
+            )
         }
     )
 
     fun startProtect() {
+        if (stage == 3) return
         val uri = selectedPdfUri ?: return
-        val error = validateProtectPasswords(password, confirmPassword)
+        val currentPassword = password
+        val error = validateProtectPasswords(currentPassword, confirmPassword)
         if (error != null) {
             validationError = error
             return
         }
+        val runToken = ++activeRunToken
+        activeJob?.cancel()
         validationError = null
         savedNotice = null
         stage = 3
         progressVal = 0.5f
 
-        coroutineScope.launch(Dispatchers.IO) {
+        activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "protected_pdf_", ".pdf") { fos ->
                     PdfUtils.protectPdf(
                         context = context,
                         pdfUri = uri,
-                        password = password,
+                        password = currentPassword,
                         outputStream = fos
                     )
                 }
+                if (runToken != activeRunToken) {
+                    artifact.close()
+                    return@launch
+                }
                 tempPdfFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
+                    password = ""
+                    confirmPassword = ""
+                    isPasswordVisible = false
                     progressVal = 1f
                     stage = 4
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                AppLogger.e("ProtectPdfScreen", "PDF encryption failed", e)
+                AppLogger.e("ProtectPdfScreen", "PDF encryption failed: ${e.javaClass.simpleName}")
                 withContext(Dispatchers.Main) {
+                    if (runToken != activeRunToken) return@withContext
                     tempPdfFile = null
                     errorMessage = if (e is SecurityException || e.message?.contains("password", ignoreCase = true) == true) {
                         "This PDF is already encrypted. Unlock it first before setting a new password."

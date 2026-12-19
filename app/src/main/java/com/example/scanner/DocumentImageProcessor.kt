@@ -43,12 +43,31 @@ object DocumentImageProcessor {
         }
         val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return null
 
-        val exifRotation = readExifRotationDegrees(file)
-        if (exifRotation == 0) return decoded
+        val orientation = readExifOrientation(file)
+        if (orientation == ExifInterface.ORIENTATION_NORMAL || orientation == ExifInterface.ORIENTATION_UNDEFINED) {
+            return decoded
+        }
 
-        val rotated = PerspectiveTransformer.rotateBitmap(decoded, exifRotation)
-        if (rotated !== decoded) decoded.recycle()
-        return rotated
+        val swap = orientationSwapsAxes(orientation)
+        val outW = if (swap) decoded.height else decoded.width
+        val outH = if (swap) decoded.width else decoded.height
+        val transformed = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = android.graphics.Canvas(transformed)
+            val matrix = android.graphics.Matrix().apply {
+                postTranslate(-decoded.width / 2f, -decoded.height / 2f)
+                postConcat(com.example.ImageUtils.exifMatrix(orientation))
+                postTranslate(outW / 2f, outH / 2f)
+            }
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(decoded, matrix, paint)
+            return transformed
+        } catch (t: Throwable) {
+            if (!transformed.isRecycled) transformed.recycle()
+            throw t
+        } finally {
+            if (!decoded.isRecycled) decoded.recycle()
+        }
     }
 
     /**
@@ -128,6 +147,7 @@ object DocumentImageProcessor {
      * processed Bitmap otherwise.
      */
     fun applyEnhancements(source: Bitmap, adjustments: ImageAdjustments): Bitmap {
+        if (source.isRecycled || source.width <= 0 || source.height <= 0) return source
         val adj = adjustments.normalized()
         if (adj.isDefault) return source
 
@@ -245,19 +265,19 @@ object DocumentImageProcessor {
         return inSampleSize.coerceAtLeast(1)
     }
 
-    private fun readExifRotationDegrees(file: File): Int {
+    private fun readExifOrientation(file: File): Int {
         return try {
-            val exif = ExifInterface(file.absolutePath)
-            when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> 90
-                ExifInterface.ORIENTATION_ROTATE_180 -> 180
-                ExifInterface.ORIENTATION_ROTATE_270 -> 270
-                else -> 0
-            }
+            ExifInterface(file.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
         } catch (_: Exception) {
-            0
+            ExifInterface.ORIENTATION_NORMAL
         }
     }
+
+    private fun orientationSwapsAxes(orientation: Int): Boolean =
+        com.example.ImageUtils.orientationSwapsAxes(orientation)
 
     private fun percentileFromHistogram(hist: IntArray, total: Int, fraction: Float): Int {
         val target = (total * fraction).roundToInt().coerceIn(1, total)

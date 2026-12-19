@@ -288,8 +288,10 @@ private fun PagePreviewCanvasPane(
         shape = RoundedCornerShape(FlippRadius.Lg)
     ) {
         if (activeTab == PageEditTab.CROP) {
+            val cropBitmap = originalBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+                ?: previewBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
             InteractiveCropQuadCanvas(
-                bitmap = originalBitmap ?: previewBitmap,
+                bitmap = cropBitmap,
                 quad = page.cropQuad,
                 onCornerChanged = onCornerChanged
             )
@@ -300,7 +302,8 @@ private fun PagePreviewCanvasPane(
                     .padding(FlippSpacing.GutterSm),
                 contentAlignment = Alignment.Center
             ) {
-                val bmp = previewBitmap ?: originalBitmap
+                val bmp = previewBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+                    ?: originalBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
                 if (bmp != null) {
                     Image(
                         bitmap = bmp.asImageBitmap(),
@@ -338,7 +341,7 @@ private fun InteractiveCropQuadCanvas(
             .testTag("crop_quad_canvas"),
         contentAlignment = Alignment.Center
     ) {
-        if (bitmap == null) {
+        if (bitmap == null || bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
             Text(
                 text = "Loading original page...",
                 style = FlippTheme.typography.bodyMd,
