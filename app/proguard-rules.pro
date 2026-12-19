@@ -15,3 +15,18 @@
 # Preserve line numbers and source file attributes for actionable crash reporting/stack traces
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# iTextG 5.5.10 reflection audit (Phase 4A):
+# com.itextpdf.text.Version calls Class.forName("com.itextpdf.license.LicenseKey") inside a
+# try/catch block to detect optional commercial licenses. This class is intentionally absent
+# in AGPL-3.0 builds.
+-dontwarn com.itextpdf.license.LicenseKey
+
+# Intentionally NO blanket -keep rules for com.itextpdf.** or org.spongycastle.**:
+# - Password AES-256 (PdfWriter.ENCRYPTION_AES_256) uses direct static calls into
+#   org.spongycastle.crypto.* rather than registering BouncyCastleProvider via JCE reflection.
+# - Core iTextG font/cmap/l10n Java resources (.afm, glyphlist.txt, *.lng) are packaged by AGP
+#   and verified intact in mergeReleaseJavaResource/base.jar.
+# - CameraX, ExifInterface, Lifecycle, Core, and graphics-path supply their own consumer rules.
+# - Do NOT add PdfBox-Android or QPDF rules until those engines are added to :app (Phase 4B/5).
+

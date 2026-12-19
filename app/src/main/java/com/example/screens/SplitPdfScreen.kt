@@ -63,7 +63,8 @@ import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
-import com.itextpdf.text.exceptions.BadPasswordException
+import com.example.PdfErrorMapper
+import com.example.toUserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -249,16 +250,14 @@ fun SplitPdfScreen(
                     throw e
                 } catch (e: Exception) {
                     AppLogger.e("SplitPdfScreen", "Split range failed", e)
-                    val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
-                        .any { it is BadPasswordException || it is SecurityException }
+                    val pdfError = PdfErrorMapper.fromThrowable(e)
                     withContext(Dispatchers.Main) {
                         if (runToken != activeRunToken) return@withContext
                         tempPdfFileState.clear()
-                        errorMessage = if (isPasswordProtected) {
-                            "This PDF is password-protected. Unlock it first before splitting."
-                        } else {
-                            "Could not extract pages $start–$end."
-                        }
+                        errorMessage = pdfError.toUserMessage(
+                            passwordLockedMessage = "This PDF is password-protected. Unlock it first before splitting.",
+                            fallbackMessage = "Could not extract pages $start–$end."
+                        )
                         stage = 5
                     }
                 }
@@ -299,16 +298,14 @@ fun SplitPdfScreen(
                     throw e
                 } catch (e: Exception) {
                     AppLogger.e("SplitPdfScreen", "Extract individual pages failed", e)
-                    val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
-                        .any { it is BadPasswordException || it is SecurityException }
+                    val pdfError = PdfErrorMapper.fromThrowable(e)
                     withContext(Dispatchers.Main) {
                         if (runToken != activeRunToken) return@withContext
                         tempPdfFileState.clear()
-                        errorMessage = if (isPasswordProtected) {
-                            "This PDF is password-protected. Unlock it first before splitting."
-                        } else {
-                            "Could not extract selected pages."
-                        }
+                        errorMessage = pdfError.toUserMessage(
+                            passwordLockedMessage = "This PDF is password-protected. Unlock it first before splitting.",
+                            fallbackMessage = "Could not extract selected pages."
+                        )
                         stage = 5
                     }
                 }

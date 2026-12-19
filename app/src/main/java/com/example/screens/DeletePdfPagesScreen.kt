@@ -70,7 +70,8 @@ import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
-import com.itextpdf.text.exceptions.BadPasswordException
+import com.example.PdfErrorMapper
+import com.example.toUserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -269,16 +270,14 @@ fun DeletePdfPagesScreen(
                 throw e
             } catch (e: Exception) {
                 AppLogger.e("DeletePdfPagesScreen", "Deletion failed", e)
-                val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
-                    .any { it is BadPasswordException || it is SecurityException }
+                val pdfError = PdfErrorMapper.fromThrowable(e)
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
                     tempPrunedFileState.clear()
-                    errorMessage = if (isPasswordProtected) {
-                        "This PDF is password-protected. Unlock it first before removing pages."
-                    } else {
-                        "Deletion failed: ${e.message ?: "Unable to modify PDF"}"
-                    }
+                    errorMessage = pdfError.toUserMessage(
+                        passwordLockedMessage = "This PDF is password-protected. Unlock it first before removing pages.",
+                        fallbackMessage = "Deletion failed. Unable to modify this PDF."
+                    )
                     stage = 5
                 }
             }

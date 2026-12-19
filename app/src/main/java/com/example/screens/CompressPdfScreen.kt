@@ -61,7 +61,8 @@ import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
-import com.itextpdf.text.exceptions.BadPasswordException
+import com.example.PdfErrorMapper
+import com.example.toUserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -209,15 +210,13 @@ fun CompressPdfScreen(
                         throw e
                     } catch (e: Exception) {
                         AppLogger.e("CompressPdfScreen", "Error opening PDF", e)
-                        val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
-                            .any { it is BadPasswordException || it is SecurityException }
+                        val pdfError = PdfErrorMapper.fromThrowable(e)
                         withContext(Dispatchers.Main) {
                             if (pickToken != activeRunToken) return@withContext
-                            errorMessage = if (isPasswordProtected) {
-                                "This PDF is password-protected. Unlock it first before compressing."
-                            } else {
-                                "Could not open PDF: ${e.message ?: "Invalid or protected document"}"
-                            }
+                            errorMessage = pdfError.toUserMessage(
+                                passwordLockedMessage = "This PDF is password-protected. Unlock it first before compressing.",
+                                fallbackMessage = "Could not open this PDF. Check that it is valid and not password-protected."
+                            )
                             stage = 5
                         }
                     }
@@ -276,16 +275,14 @@ fun CompressPdfScreen(
                 throw e
             } catch (e: Exception) {
                 AppLogger.e("CompressPdfScreen", "Compression failed", e)
-                val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
-                    .any { it is BadPasswordException || it is SecurityException }
+                val pdfError = PdfErrorMapper.fromThrowable(e)
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
                     tempCompressedFileState.clear()
-                    errorMessage = if (isPasswordProtected) {
-                        "This PDF is password-protected. Unlock it first before compressing."
-                    } else {
-                        "Compression failed: ${e.message ?: "Unable to optimize PDF"}"
-                    }
+                    errorMessage = pdfError.toUserMessage(
+                        passwordLockedMessage = "This PDF is password-protected. Unlock it first before compressing.",
+                        fallbackMessage = "Compression failed. Unable to optimize this PDF."
+                    )
                     stage = 5
                 }
             }

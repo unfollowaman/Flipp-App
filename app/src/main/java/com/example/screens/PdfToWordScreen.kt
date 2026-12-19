@@ -52,7 +52,8 @@ import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
-import com.itextpdf.text.exceptions.BadPasswordException
+import com.example.PdfErrorMapper
+import com.example.toUserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -240,16 +241,14 @@ fun PdfToWordScreen(
                 throw e
             } catch (e: Exception) {
                 AppLogger.e("PdfToWordScreen", "DOCX conversion failed", e)
-                val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
-                    .any { it is BadPasswordException || it is SecurityException }
+                val pdfError = PdfErrorMapper.fromThrowable(e)
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
                     tempDocxFileState.clear()
-                    errorMessage = if (isPasswordProtected) {
-                        "This PDF is password-protected. Unlock it first before converting."
-                    } else {
-                        "Conversion failed: ${e.message ?: "Unable to extract text into DOCX"}"
-                    }
+                    errorMessage = pdfError.toUserMessage(
+                        passwordLockedMessage = "This PDF is password-protected. Unlock it first before converting.",
+                        fallbackMessage = "Conversion failed. Unable to extract text into DOCX."
+                    )
                     stage = 5
                 }
             }

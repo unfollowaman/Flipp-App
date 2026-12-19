@@ -56,7 +56,8 @@ import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
-import com.itextpdf.text.exceptions.BadPasswordException
+import com.example.PdfErrorMapper
+import com.example.PdfOperationError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -77,24 +78,30 @@ internal data class UnlockFailureClassification(
 internal fun classifyUnlockFailure(
     throwable: Throwable,
     passwordWasBlank: Boolean
-): UnlockFailureClassification {
-    val isBadPassword = generateSequence(throwable) { it.cause }
-        .any { it is BadPasswordException || it is SecurityException }
-    return if (isBadPassword) {
-        UnlockFailureClassification(
-            isPasswordError = true,
-            message = if (passwordWasBlank) {
-                "This PDF requires an open password. Enter the password to unlock it."
-            } else {
-                "Incorrect password. Check the password and try again."
-            }
-        )
-    } else {
-        UnlockFailureClassification(
-            isPasswordError = false,
-            message = "Could not read this PDF. Check that the file is a valid PDF document."
-        )
-    }
+): UnlockFailureClassification = when (
+    PdfErrorMapper.fromThrowable(throwable, passwordWasProvided = !passwordWasBlank)
+) {
+    PdfOperationError.MissingPassword -> UnlockFailureClassification(
+        isPasswordError = true,
+        message = "This PDF requires an open password. Enter the password to unlock it."
+    )
+    PdfOperationError.InvalidPassword -> UnlockFailureClassification(
+        isPasswordError = true,
+        message = "Incorrect password. Check the password and try again."
+    )
+    PdfOperationError.UnsupportedEncryption -> UnlockFailureClassification(
+        isPasswordError = false,
+        message = "This PDF uses a newer encryption format (such as AES-256 R=6) that Flipp does not support yet."
+    )
+    PdfOperationError.PermissionDenied -> UnlockFailureClassification(
+        isPasswordError = false,
+        message = "Access to this PDF was denied. Please select the file again."
+    )
+    PdfOperationError.CorruptedDocument,
+    is PdfOperationError.ProcessingFailure -> UnlockFailureClassification(
+        isPasswordError = false,
+        message = "Could not read this PDF. Check that the file is a valid PDF document."
+    )
 }
 
 @Composable

@@ -61,7 +61,8 @@ import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
-import com.itextpdf.text.exceptions.BadPasswordException
+import com.example.PdfErrorMapper
+import com.example.toUserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -216,16 +217,14 @@ fun MergePdfScreen(
                 throw e
             } catch (e: Exception) {
                 AppLogger.e("MergePdfScreen", "Merge failed", e)
-                val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
-                    .any { it is BadPasswordException || it is SecurityException }
+                val pdfError = PdfErrorMapper.fromThrowable(e)
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
                     tempPdfFileState.clear()
-                    errorMessage = if (isPasswordProtected) {
-                        "One or more selected PDFs are password-protected. Unlock them first before merging."
-                    } else {
-                        "Merge failed: ${e.message ?: "Invalid or password-protected PDF"}"
-                    }
+                    errorMessage = pdfError.toUserMessage(
+                        passwordLockedMessage = "One or more selected PDFs are password-protected. Unlock them first before merging.",
+                        fallbackMessage = "Merge failed. Check that all selected files are valid and not password-protected."
+                    )
                     stage = 5
                 }
             }

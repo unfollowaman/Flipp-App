@@ -53,7 +53,8 @@ import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
-import com.itextpdf.text.exceptions.BadPasswordException
+import com.example.PdfErrorMapper
+import com.example.toUserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -258,17 +259,14 @@ fun PdfToPngScreen(
                 throw e
             } catch (e: Exception) {
                 AppLogger.e("PdfToPngScreen", "PDF to Images conversion failed", e)
-                val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
-                    .any { it is BadPasswordException || it is SecurityException } ||
-                    e.message?.contains("password", ignoreCase = true) == true
+                val pdfError = PdfErrorMapper.fromThrowable(e)
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
                     tempZipFileState.clear()
-                    errorMessage = if (isPasswordProtected) {
-                        "This PDF is password-protected. Unlock it first before converting."
-                    } else {
-                        "Conversion failed: ${e.message ?: "Invalid PDF file"}"
-                    }
+                    errorMessage = pdfError.toUserMessage(
+                        passwordLockedMessage = "This PDF is password-protected. Unlock it first before converting.",
+                        fallbackMessage = "Conversion failed. Check that the file is a valid PDF and try again."
+                    )
                     stage = 5
                 }
             } finally {

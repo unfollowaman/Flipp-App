@@ -60,7 +60,8 @@ import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
-import com.itextpdf.text.exceptions.BadPasswordException
+import com.example.PdfErrorMapper
+import com.example.toUserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -207,16 +208,14 @@ fun AddPageNumScreen(onBack: () -> Unit) {
                 throw e
             } catch (e: Exception) {
                 AppLogger.e(ADD_PAGE_NUM_TAG, "Page numbering failed", e)
-                val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
-                    .any { it is BadPasswordException || it is SecurityException }
+                val pdfError = PdfErrorMapper.fromThrowable(e)
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
                     tempPdfFileState.clear()
-                    errorMessage = if (isPasswordProtected) {
-                        "This PDF is password-protected. Unlock it first before adding page numbers."
-                    } else {
-                        "Could not stamp page numbers. Check that the PDF is valid and not password-protected."
-                    }
+                    errorMessage = pdfError.toUserMessage(
+                        passwordLockedMessage = "This PDF is password-protected. Unlock it first before adding page numbers.",
+                        fallbackMessage = "Could not stamp page numbers. Check that the PDF is valid and not password-protected."
+                    )
                     stage = 5
                 }
             }

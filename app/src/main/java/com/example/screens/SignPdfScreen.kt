@@ -102,7 +102,8 @@ import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
 import com.example.ui.theme.LightOutlineVariant
 import com.example.ui.theme.LightSurfaceContainerLow
-import com.itextpdf.text.exceptions.BadPasswordException
+import com.example.PdfErrorMapper
+import com.example.toUserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -286,16 +287,13 @@ fun SignPdfScreen(
                         throw e
                     } catch (e: Exception) {
                         AppLogger.e("SignPdfScreen", "Failed opening PDF", e)
-                        val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
-                            .any { it is BadPasswordException || it is SecurityException } ||
-                            e.message?.contains("password", ignoreCase = true) == true
+                        val pdfError = PdfErrorMapper.fromThrowable(e)
                         withContext(Dispatchers.Main) {
                             if (pickToken != activeRunToken) return@withContext
-                            errorMessage = if (isPasswordProtected) {
-                                "This PDF is password-protected. Unlock it first before signing."
-                            } else {
-                                "Could not open this PDF file."
-                            }
+                            errorMessage = pdfError.toUserMessage(
+                                passwordLockedMessage = "This PDF is password-protected. Unlock it first before signing.",
+                                fallbackMessage = "Could not open this PDF file."
+                            )
                             stage = 5
                         }
                     }
@@ -485,16 +483,14 @@ fun SignPdfScreen(
                 throw e
             } catch (e: Exception) {
                 AppLogger.e("SignPdfScreen", "Signing PDF failed", e)
-                val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
-                    .any { it is BadPasswordException || it is SecurityException }
+                val pdfError = PdfErrorMapper.fromThrowable(e)
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
                     tempSignedFileState.clear()
-                    errorMessage = if (isPasswordProtected) {
-                        "This PDF is password-protected. Unlock it first before signing."
-                    } else {
-                        "Signing failed: ${e.message ?: "Unable to stamp signature"}"
-                    }
+                    errorMessage = pdfError.toUserMessage(
+                        passwordLockedMessage = "This PDF is password-protected. Unlock it first before signing.",
+                        fallbackMessage = "Signing failed. Unable to stamp signature."
+                    )
                     stage = 5
                 }
             } finally {

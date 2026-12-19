@@ -106,7 +106,8 @@ import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
 import com.example.ui.theme.LightSurfaceContainerLow
-import com.itextpdf.text.exceptions.BadPasswordException
+import com.example.PdfErrorMapper
+import com.example.toUserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -302,16 +303,13 @@ fun EditPdfScreen(
                         throw e
                     } catch (e: Exception) {
                         AppLogger.e("EditPdfScreen", "Error opening PDF", e)
-                        val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
-                            .any { it is BadPasswordException || it is SecurityException } ||
-                            e.message?.contains("password", ignoreCase = true) == true
+                        val pdfError = PdfErrorMapper.fromThrowable(e)
                         withContext(Dispatchers.Main) {
                             if (pickToken != activeRunToken) return@withContext
-                            errorMessage = if (isPasswordProtected) {
-                                "This PDF is password-protected. Unlock it first before editing."
-                            } else {
-                                "Could not open this PDF file: ${e.message ?: "Invalid PDF"}"
-                            }
+                            errorMessage = pdfError.toUserMessage(
+                                passwordLockedMessage = "This PDF is password-protected. Unlock it first before editing.",
+                                fallbackMessage = "Could not open this PDF file. Check that it is a valid PDF document."
+                            )
                             stage = 5
                         }
                     }
@@ -370,16 +368,14 @@ fun EditPdfScreen(
                 throw e
             } catch (e: Exception) {
                 AppLogger.e("EditPdfScreen", "Failed exporting edited PDF", e)
-                val isPasswordProtected = generateSequence<Throwable>(e) { it.cause }
-                    .any { it is BadPasswordException || it is SecurityException }
+                val pdfError = PdfErrorMapper.fromThrowable(e)
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
                     tempEditedFileState.clear()
-                    errorMessage = if (isPasswordProtected) {
-                        "This PDF is password-protected. Unlock it first before exporting edits."
-                    } else {
-                        "Failed to export edited PDF: ${e.message ?: "Unknown error"}"
-                    }
+                    errorMessage = pdfError.toUserMessage(
+                        passwordLockedMessage = "This PDF is password-protected. Unlock it first before exporting edits.",
+                        fallbackMessage = "Failed to export edited PDF. Please try again."
+                    )
                     stage = 5
                 }
             }

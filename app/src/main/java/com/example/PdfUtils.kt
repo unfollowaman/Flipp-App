@@ -60,7 +60,6 @@ object PdfUtils {
 
     private const val MAX_RENDER_EDGE = 4096
     private const val MAX_IMAGE_EMBED_EDGE = 2400
-    private val unethicalReadingLock = Any()
 
     private fun computeBoundedSize(pageWidth: Int, pageHeight: Int, scale: Int, maxEdge: Int = MAX_RENDER_EDGE): Pair<Int, Int> {
         val rawW = (pageWidth * scale).coerceAtLeast(1)
