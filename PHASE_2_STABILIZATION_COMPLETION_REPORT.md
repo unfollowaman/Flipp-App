@@ -2,22 +2,24 @@
 
 **Project:** Flipp (Offline PDF & Document Utility — `com.aistudio.flipp.zkxqpv`)  
 **Phase:** Phase 2 — Existing Application Stabilization  
-**Report Date:** 2026-12-18  
-**Current Snapshot Status:** **Code Implemented on Disk — Current-Snapshot Verification Blocked by Post-Edit Regression in `MainActivity.kt`**
+**Report Date:** 2026-12-19  
+**Current Snapshot Status:** **Phase 2 Repairs Applied & Verified — Unit Tests (244/244), Debug APK, Lint (0 Errors / 60 Warnings), and Offline Manifest Checks Passing**
 
 ---
 
 ## 1. Executive Summary & Phase 2 Completion Status
 
-Phase 2 stabilization work across security/sensitive state handling, Compose/ViewModel session persistence, coroutine offloading, Storage Access Framework (SAF) export and scratch-file lifecycle safety, bounded bitmap/PDF decoding, CameraX scanner lifecycle management, and regression testing across all 17 application tools is present across the repository on disk.
+Phase 2 stabilization work across security/sensitive state handling, Compose/ViewModel session persistence, coroutine offloading, Storage Access Framework (SAF) export and scratch-file lifecycle safety, bounded bitmap/PDF decoding, CameraX scanner lifecycle management, and regression testing across all 17 application tools is implemented and **verified on the current on-disk snapshot**:
 
-However, **on the current on-disk snapshot, Phase 2 cannot be marked cleanly verified or release-ready**:
-- External modifications to `app/src/main/java/com/example/MainActivity.kt` and `app/src/main/java/com/example/scanner/PdfScannerViewModel.kt` left duplicate conflicting imports in `MainActivity.kt` (lines 47–57) and a redundant `CancellationException` catch clause in `PdfScannerViewModel.kt` (lines 289–292).
-- Executing `./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon` against the current snapshot fails at `:app:compileDebugKotlin` on `MainActivity.kt:54:27` and `MainActivity.kt:56:27` (`Conflicting import: imported name 'Dispatchers' is ambiguous.`).
-- Consequently, `app/build/outputs/apk/debug/app-debug.apk`, `app/build/reports/lint-results-debug.xml`, and `app/build/test-results/testDebugUnitTest/*.xml` do not exist on disk for the current snapshot.
-- In an earlier pre-external-edit build prior to the `MainActivity.kt` / `PdfScannerViewModel.kt` conflict, `./gradlew :app:testDebugUnitTest --no-daemon` (`38` test suites, `244` tests, `0` failures, `0` errors, `0` skipped) and `./gradlew :app:assembleDebug :app:lintDebug --no-daemon` (`0` fatal/error issues, `60` warnings) succeeded; because the workspace has since changed and those build artifacts are absent, that historical run is **not** current-snapshot verification.
+- **Build Repair (`P2-10` — Resolved):** Removed duplicate conflicting imports (`androidx.lifecycle.lifecycleScope`, `androidx.lifecycle.viewmodel.compose.viewModel`, `kotlinx.coroutines.Dispatchers`, `kotlinx.coroutines.launch`) from `app/src/main/java/com/example/MainActivity.kt` (lines 47–53 now contain exactly one copy of each import; zero short-name conflicts across 51 total imports).
+- **Redundant Catch Repair (`P2-09` — Resolved):** Removed the duplicate consecutive `catch (ce: CancellationException) { throw ce }` block in `app/src/main/java/com/example/scanner/PdfScannerViewModel.kt` (lines 289–290 retain the single cancellation-propagating catch clause; zero duplicate consecutive `CancellationException` catch blocks remain).
+- **Fresh Verification Against Repaired Snapshot (2026-12-19):**
+  - `./gradlew :app:testDebugUnitTest --no-daemon` → **BUILD SUCCESSFUL** (`38` test suites, `244` tests, `0` failures, `0` errors, `0` skipped, `0` `@Ignore`).
+  - `./gradlew :app:assembleDebug --no-daemon` → **BUILD SUCCESSFUL** (`app/build/outputs/apk/debug/app-debug.apk`, `15,494,299` bytes).
+  - `./gradlew :app:lintDebug --no-daemon` → **BUILD SUCCESSFUL** (`0` Fatal, `0` Error, `60` Warning).
+  - Merged manifest offline check → zero `INTERNET`, `ACCESS_NETWORK_STATE`, or broad storage permissions.
 
-**Documentation-only constraint:** Per project instructions for this report, zero source, Gradle, manifest, or test files were modified while authoring this document.
+Historical note: An intermediate 2026-12-18 snapshot had failed `:app:compileDebugKotlin` due to the post-edit duplicate imports before they were repaired; that record is preserved separately in Section 11.
 
 ---
 
@@ -25,16 +27,16 @@ However, **on the current on-disk snapshot, Phase 2 cannot be marked cleanly ver
 
 | ID | Area | Defect & Root Cause | Resolution Implemented on Disk | Status on Current Snapshot |
 |---|---|---|---|---|
-| **P2-01** | Password & Sensitive State | Plaintext passwords (`password`, `confirmPassword`, `isPasswordVisible`, `validationError`) could survive process death/instance state bundles via `rememberSaveable`, and `PdfReader.unethicalreading = true` posed a static global security bypass risk across tools. | Switched `UnlockPdfScreen.kt` and `ProtectPdfScreen.kt` password/visibility fields to transient `remember`, cleared state on file pick/completion, validated blank confirmation in `validateProtectPasswords`, classified unlock failures via `classifyUnlockFailure`, logged only `e.javaClass.simpleName`, and removed all `PdfReader.unethicalreading = true` usage in `PdfUtils.kt`. | Implemented on disk; uncompiled on current snapshot due to `P2-10`. |
-| **P2-02** | Session State & Configuration Changes | Large text buffers (`TextToPdfScreen`, `PdfToTextScreen`), drawn strokes/uploaded signatures (`SignPdfScreen`), and scratch artifact metadata risked loss or `TransactionTooLargeException` during configuration changes or tab remounts. | Added Activity-scoped `ToolSessionViewModel` (`artifactStates`, `textStates`, `bitmapStates`, `strokeStates`, `clearTool`, `onCleared`) with helpers (`rememberToolScratchArtifactState`, `rememberToolTextState`, `rememberToolBitmapState`, `rememberToolStrokesState`); wired `toolSessionViewModel.clearTool(current)` in `MainActivity.kt:129`; moved large text/signature/annotation state out of `SavedInstanceState` bundles. | Implemented on disk; `MainActivity.kt` currently blocked by `P2-10`. |
-| **P2-03** | SAF Export & Scratch Lifecycle | Repeated Save/Share actions, SAF picker cancellation (`null` URI), or expired scratch files could fail silently, truncate outputs, or lose artifacts prematurely; external share/view intents lacked non-Activity task flags and `ClipData` permissions. | Isolated scratch artifacts under UUID-scoped `cacheDir/flipp_scratch_v1/operation-<uuid>/` (`ScratchFileManager.kt`, `ScratchArtifactState.kt`); hardened `ScratchArtifact.copyTo` (non-empty validation, null `OutputStream` check, flush, `copied > 0L`); centralized `saveScratchArtifactToUri` & `shareScratchArtifact` in `ToolChrome.kt` with `Dispatchers.IO`, `ClipData.newUri`, and `FLAG_ACTIVITY_NEW_TASK` when `context !is Activity`; cleared stale scratch dirs on startup via `MainActivity.kt:90–92`. | Implemented on disk; uncompiled on current snapshot due to `P2-10`. |
-| **P2-04** | Bitmap & PDF Memory Bounds | Unbounded bitmap decoding, intermediate `Bitmap.createScaledBitmap` copies, unnormalized EXIF orientation, compressed PNG-in-ZIP overhead, unclosed streams/readers, and XML control characters in DOCX export risked OOMs and corrupt files. | Bounded decoding (`MAX_RENDER_EDGE = 4096`, `MAX_IMAGE_EMBED_EDGE = 2400`, `MAX_WATERMARK_OUTPUT_EDGE = 2400`, thumbnails `480px`/`256px`/`1600px`); normalized EXIF orientation via `ImageUtils.decodeNormalizedBitmap`; switched scaling to `Canvas` + `Matrix`; used `Deflater.NO_COMPRESSION` for PNG ZIP entries; enforced `.use {}` / `try-finally` + `copy.freeReader(reader)` + `.recycle()`; sanitized XML control chars in `PdfUtils.escapeAndSanitizeXml`; guarded `SessionFileCard` against recycled bitmaps (`!isRecycled && width > 0 && height > 0`). | Implemented on disk; uncompiled on current snapshot due to `P2-10`. |
-| **P2-05** | Sign PDF & Watermark Reliability | Premature `DisposableEffect` bitmap recycling caused recycled-bitmap crashes; passing a recycled bitmap to `signPdf`/`stampOverlayOnPdfPage` or unscaled image watermarks corrupted output. | Stored uploaded signature bitmap in `ToolSessionViewModel`, removed premature `DisposableEffect` recycling, checked `!bitmap.isRecycled` in `PdfUtils.signPdf` and `stampOverlayOnPdfPage`, and normalized image watermark scaling in `AddWatermarkScreen.kt` with explicit `Bitmap.CompressFormat.JPEG`. | Implemented on disk; uncompiled on current snapshot due to `P2-10`. |
-| **P2-06** | Edit PDF State & Gestures | Annotation state and transient drawing gestures needed scoped preservation across configuration changes and cleanup upon leaving the tool. | Bound `EditPdfAnnotationViewModel` and `rememberToolScratchArtifactState("edit_pdf")` in `EditPdfScreen.kt`, clearing `annotationState.clearAll()` and `clearTransientGesture()` in `onBack`. | Implemented on disk; uncompiled on current snapshot due to `P2-10`. |
-| **P2-07** | CameraX Scanner Lifecycle & Capture Safety | Permission revocation while backgrounded, leaked `ProcessCameraProvider`/executors, zero-byte camera captures, racing thumbnail jobs, and unpreserved save path across SAF `CreateDocument` undermined scanner stability. | Refreshed `CAMERA` permission on `Lifecycle.Event.ON_RESUME` and disposed `ProcessCameraProvider` + `analysisExecutor` in `ScannerCameraView.kt`; deleted 0-byte capture files with user-readable errors in `PdfScannerViewModel.kt`; cancelled racing `thumbnailJobs`; recycled deleted/reset page bitmaps; preserved `pendingSaveFilePath` with `rememberSaveable` in `PdfScannerScreen.kt`. | Implemented on disk; uncompiled on current snapshot due to `P2-10`. |
-| **P2-08** | Main-Thread Disk I/O | Scratch directory size inspection, stale cleanup, and file copies risked blocking the UI thread. | Offloaded scratch size measurement, stale cleanup, SAF writes, and PDF/image operations onto `Dispatchers.IO` / `Dispatchers.Default` (`MainActivity.kt`, `ToolChrome.kt`, `ToolsFilesSettingsScreens.kt`, `PdfScannerViewModel.kt`). | Implemented on disk; uncompiled on current snapshot due to `P2-10`. |
-| **P2-09** | Redundant Catch Clause (Post-Edit Defect) | External edit to `app/src/main/java/com/example/scanner/PdfScannerViewModel.kt` (lines 289–292) left two identical consecutive `catch (ce: CancellationException) { throw ce }` blocks. | **Unresolved on disk** (documentation-only pass; minor compiler warning / dead code). | **Open (Minor)** |
-| **P2-10** | Duplicate Imports Compile Blocker (Post-Edit Defect) | External edit to `app/src/main/java/com/example/MainActivity.kt` (lines 47–57) duplicated `androidx.lifecycle.lifecycleScope`, `androidx.lifecycle.viewmodel.compose.viewModel`, `kotlinx.coroutines.Dispatchers`, and `kotlinx.coroutines.launch` imports. | **Unresolved on disk** (documentation-only pass; breaks `:app:compileDebugKotlin`). | **Open (Build Blocker)** |
+| **P2-01** | Password & Sensitive State | Plaintext passwords (`password`, `confirmPassword`, `isPasswordVisible`, `validationError`) could survive process death/instance state bundles via `rememberSaveable`, and `PdfReader.unethicalreading = true` posed a static global security bypass risk across tools. | Switched `UnlockPdfScreen.kt` and `ProtectPdfScreen.kt` password/visibility fields to transient `remember`, cleared state on file pick/completion, validated blank confirmation in `validateProtectPasswords`, classified unlock failures via `classifyUnlockFailure`, logged only `e.javaClass.simpleName`, and removed all `PdfReader.unethicalreading = true` usage in `PdfUtils.kt`. | **Verified (passing tests & build)** |
+| **P2-02** | Session State & Configuration Changes | Large text buffers (`TextToPdfScreen`, `PdfToTextScreen`), drawn strokes/uploaded signatures (`SignPdfScreen`), and scratch artifact metadata risked loss or `TransactionTooLargeException` during configuration changes or tab remounts. | Added Activity-scoped `ToolSessionViewModel` (`artifactStates`, `textStates`, `bitmapStates`, `strokeStates`, `clearTool`, `onCleared`) with helpers (`rememberToolScratchArtifactState`, `rememberToolTextState`, `rememberToolBitmapState`, `rememberToolStrokesState`); wired `toolSessionViewModel.clearTool(current)` in `MainActivity.kt`; moved large text/signature/annotation state out of `SavedInstanceState` bundles. | **Verified (passing tests & build)** |
+| **P2-03** | SAF Export & Scratch Lifecycle | Repeated Save/Share actions, SAF picker cancellation (`null` URI), or expired scratch files could fail silently, truncate outputs, or lose artifacts prematurely; external share/view intents lacked non-Activity task flags and `ClipData` permissions. | Isolated scratch artifacts under UUID-scoped `cacheDir/flipp_scratch_v1/operation-<uuid>/` (`ScratchFileManager.kt`, `ScratchArtifactState.kt`); hardened `ScratchArtifact.copyTo` (non-empty validation, null `OutputStream` check, flush, `copied > 0L`); centralized `saveScratchArtifactToUri` & `shareScratchArtifact` in `ToolChrome.kt` with `Dispatchers.IO`, `ClipData.newUri`, and `FLAG_ACTIVITY_NEW_TASK` when `context !is Activity`; cleared stale scratch dirs on startup via `MainActivity.kt`. | **Verified (passing tests & build)** |
+| **P2-04** | Bitmap & PDF Memory Bounds | Unbounded bitmap decoding, intermediate `Bitmap.createScaledBitmap` copies, unnormalized EXIF orientation, compressed PNG-in-ZIP overhead, unclosed streams/readers, and XML control characters in DOCX export risked OOMs and corrupt files. | Bounded decoding (`MAX_RENDER_EDGE = 4096`, `MAX_IMAGE_EMBED_EDGE = 2400`, `MAX_WATERMARK_OUTPUT_EDGE = 2400`, thumbnails `480px`/`256px`/`1600px`); normalized EXIF orientation via `ImageUtils.decodeNormalizedBitmap`; switched scaling to `Canvas` + `Matrix`; used `Deflater.NO_COMPRESSION` for PNG ZIP entries; enforced `.use {}` / `try-finally` + `copy.freeReader(reader)` + `.recycle()`; sanitized XML control chars in `PdfUtils.escapeAndSanitizeXml`; guarded `SessionFileCard` against recycled bitmaps (`!isRecycled && width > 0 && height > 0`). | **Verified (passing tests & build)** |
+| **P2-05** | Sign PDF & Watermark Reliability | Premature `DisposableEffect` bitmap recycling caused recycled-bitmap crashes; passing a recycled bitmap to `signPdf`/`stampOverlayOnPdfPage` or unscaled image watermarks corrupted output. | Stored uploaded signature bitmap in `ToolSessionViewModel`, removed premature `DisposableEffect` recycling, checked `!bitmap.isRecycled` in `PdfUtils.signPdf` and `stampOverlayOnPdfPage`, and normalized image watermark scaling in `AddWatermarkScreen.kt` with explicit `Bitmap.CompressFormat.JPEG`. | **Verified (passing tests & build)** |
+| **P2-06** | Edit PDF State & Gestures | Annotation state and transient drawing gestures needed scoped preservation across configuration changes and cleanup upon leaving the tool. | Bound `EditPdfAnnotationViewModel` and `rememberToolScratchArtifactState("edit_pdf")` in `EditPdfScreen.kt`, clearing `annotationState.clearAll()` and `clearTransientGesture()` in `onBack`. | **Verified (passing tests & build)** |
+| **P2-07** | CameraX Scanner Lifecycle & Capture Safety | Permission revocation while backgrounded, leaked `ProcessCameraProvider`/executors, zero-byte camera captures, racing thumbnail jobs, and unpreserved save path across SAF `CreateDocument` undermined scanner stability. | Refreshed `CAMERA` permission on `Lifecycle.Event.ON_RESUME` and disposed `ProcessCameraProvider` + `analysisExecutor` in `ScannerCameraView.kt`; deleted 0-byte capture files with user-readable errors in `PdfScannerViewModel.kt`; cancelled racing `thumbnailJobs`; recycled deleted/reset page bitmaps; preserved `pendingSaveFilePath` with `rememberSaveable` in `PdfScannerScreen.kt`. | **Verified (passing tests & build)** |
+| **P2-08** | Main-Thread Disk I/O | Scratch directory size inspection, stale cleanup, and file copies risked blocking the UI thread. | Offloaded scratch size measurement, stale cleanup, SAF writes, and PDF/image operations onto `Dispatchers.IO` / `Dispatchers.Default` (`MainActivity.kt`, `ToolChrome.kt`, `ToolsFilesSettingsScreens.kt`, `PdfScannerViewModel.kt`). | **Verified (passing tests & build)** |
+| **P2-09** | Redundant Catch Clause (Post-Edit Defect) | External edit to `app/src/main/java/com/example/scanner/PdfScannerViewModel.kt` left two identical consecutive `catch (ce: CancellationException) { throw ce }` blocks. | Removed the redundant duplicate block; retained single `catch (ce: CancellationException) { throw ce }` at lines 289–290 to preserve coroutine cancellation propagation. | **Resolved & Verified** |
+| **P2-10** | Duplicate Imports Compile Blocker (Post-Edit Defect) | External edit to `app/src/main/java/com/example/MainActivity.kt` duplicated `androidx.lifecycle.lifecycleScope`, `androidx.lifecycle.viewmodel.compose.viewModel`, `kotlinx.coroutines.Dispatchers`, and `kotlinx.coroutines.launch` imports. | Removed the 4 duplicate import lines; lines 47–53 retain exactly one copy of each import with zero duplicate or conflicting short-name imports across all 51 imports. | **Resolved & Verified** |
 
 ---
 
@@ -48,7 +50,7 @@ However, **on the current on-disk snapshot, Phase 2 cannot be marked cleanly ver
 - `app/src/test/java/com/example/scanner/ScannerPhase2StabilizationTest.kt` — 2 Robolectric tests verifying empty camera capture cleanup/error reporting and ViewModel scratch disposal across repeated saves.
 
 ### Core Utilities, Shell, and Scanner Files (Phase 2 Hardening Observed on Disk)
-- `app/src/main/java/com/example/MainActivity.kt` *(contains external post-edit duplicate imports at lines 47–57)*
+- `app/src/main/java/com/example/MainActivity.kt` *(repaired: removed 4 duplicate imports at lines 47–53)*
 - `app/src/main/java/com/example/PdfUtils.kt`
 - `app/src/main/java/com/example/ImageUtils.kt`
 - `app/src/main/java/com/example/UiComponents.kt`
@@ -59,7 +61,7 @@ However, **on the current on-disk snapshot, Phase 2 cannot be marked cleanly ver
 - `app/src/main/java/com/example/screens/ToolsFilesSettingsScreens.kt`
 - `app/src/main/java/com/example/screens/HomeShellScreens.kt`
 - `app/src/main/java/com/example/screens/FlippToolCatalog.kt`
-- `app/src/main/java/com/example/scanner/PdfScannerViewModel.kt` *(contains redundant duplicate `CancellationException` catch block at lines 289–292)*
+- `app/src/main/java/com/example/scanner/PdfScannerViewModel.kt` *(repaired: removed redundant duplicate `CancellationException` catch block at lines 289–290)*
 - `app/src/main/java/com/example/scanner/ScannerModels.kt`
 - `app/src/main/java/com/example/scanner/ScannerPdfEngine.kt`
 - `app/src/main/java/com/example/scanner/DocumentImageProcessor.kt`
@@ -218,48 +220,71 @@ Total test files on disk: **38** (`244` `@Test` methods across `app/src/test/jav
 
 ## 11. Exact Verification Commands & Results
 
-### Current On-Disk Snapshot Verification
-- **Command:**
-  ```bash
-  ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon
-  ```
-- **Result:** **FAILED** at `:app:compileDebugKotlin`.
-- **Exact Compiler Errors:**
-  - `e: file:///app/applet/app/src/main/java/com/example/MainActivity.kt:54:27 Conflicting import: imported name 'Dispatchers' is ambiguous.`
-  - `e: file:///app/applet/app/src/main/java/com/example/MainActivity.kt:56:27 Conflicting import: imported name 'Dispatchers' is ambiguous.`
-- **Cause:** External post-edit merge left duplicated imports at `MainActivity.kt:47–57` (`androidx.lifecycle.lifecycleScope`, `androidx.lifecycle.viewmodel.compose.viewModel`, `kotlinx.coroutines.Dispatchers`, `kotlinx.coroutines.launch`).
+### Current Repaired Snapshot Verification (2026-12-19)
 
-### Manifest & Offline Verification Commands (Current Snapshot)
-- **Command:**
-  ```bash
-  grep -rn "INTERNET\|ACCESS_NETWORK_STATE" app/src/main/AndroidManifest.xml app/build/intermediates/merged_manifest/debug/processDebugMainManifest/AndroidManifest.xml
-  ```
-- **Result:** Exit code `1` (zero matches).
+1. **Unit & Robolectric Tests:**
+   ```bash
+   ./gradlew :app:testDebugUnitTest --no-daemon
+   ```
+   - **Result:** `BUILD SUCCESSFUL in 4m 5s` (`30 actionable tasks: 8 executed, 1 from cache, 21 up-to-date`).
+   - **Totals (`app/build/test-results/testDebugUnitTest/TEST-*.xml`):** `38` test suites, `244` tests, `0` failures, `0` errors, `0` skipped.
+   - `TEST-com.example.Phase2StabilizationTest.xml`: `tests=8 failures=0 errors=0 skipped=0`.
+   - `TEST-com.example.scanner.ScannerPhase2StabilizationTest.xml`: `tests=2 failures=0 errors=0 skipped=0`.
 
-### Historical Pre-External-Edit Run (Superseded — Not Current Snapshot)
-- Prior to the external edits to `MainActivity.kt` and `PdfScannerViewModel.kt`, `./gradlew :app:testDebugUnitTest --no-daemon` (`38` test suites, `244` tests, `0` failures, `0` errors, `0` skipped) and `./gradlew :app:assembleDebug :app:lintDebug --no-daemon` (`BUILD SUCCESSFUL`; `lint-results-debug.xml`: `60` warnings, `0` Fatal, `0` Error) passed. Those outputs are no longer present on disk and must be re-executed after fixing `MainActivity.kt`.
+2. **Debug APK Build:**
+   ```bash
+   ./gradlew :app:assembleDebug --no-daemon
+   ```
+   - **Result:** `BUILD SUCCESSFUL in 32s` (`37 actionable tasks: 37 up-to-date`).
+   - **Artifact:** `app/build/outputs/apk/debug/app-debug.apk` exists (`15,494,299` bytes).
+
+3. **Android Lint:**
+   ```bash
+   ./gradlew :app:lintDebug --no-daemon
+   ```
+   - **Result:** `BUILD SUCCESSFUL in 2m 9s` (`29 actionable tasks: 9 executed, 20 up-to-date`).
+   - **Report (`app/build/reports/lint-results-debug.xml`):** `0` Fatal, `0` Error, `60` Warning (`UseKtx`: 21, `GradleDependency`: 13, `NewerVersionAvailable`: 11, `UnusedResources`: 7, `AndroidGradlePluginVersion`: 2, `MonochromeLauncherIcon`: 2, `DefaultLocale`: 1, `OldTargetApi`: 1, `RedundantLabel`: 1, `ObsoleteSdkInt`: 1).
+
+4. **Manifest & Offline Verification:**
+   ```bash
+   grep -rn "INTERNET\|ACCESS_NETWORK_STATE\|uses-permission\|READ_EXTERNAL_STORAGE\|WRITE_EXTERNAL_STORAGE\|READ_MEDIA_" app/src/main/AndroidManifest.xml app/build/intermediates/merged_manifest/debug/processDebugMainManifest/AndroidManifest.xml
+   ```
+   - **Result:** Only `android.permission.CAMERA` (source & merged) and `com.aistudio.flipp.zkxqpv.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` (merged AndroidX signature permission). Zero network or broad storage permissions.
+
+5. **Test Suppression Check:**
+   ```bash
+   grep -rn "@Ignore" app/src/test/
+   ```
+   - **Result:** `0` matches (`ZERO_IGNORED_TESTS`).
+
+### Historical Verification Log (Superseded)
+- **2026-12-18 Intermediate Broken Snapshot (Before Repairs):** `./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon` failed at `:app:compileDebugKotlin` due to duplicate `Dispatchers` imports in `MainActivity.kt` (lines 54 and 56) caused by an external post-edit merge; `PdfScannerViewModel.kt` also had a duplicate consecutive `catch (ce: CancellationException)` block (lines 289–292). Both defects were repaired prior to the 2026-12-19 run above.
+- **Earlier Pre-External-Edit Run (Before 2026-12-18 Breakage):** `38` suites, `244` tests, `0` failures, `0` errors, `0` skipped; lint `0` Fatal, `0` Error, `60` warnings. Matches the freshly reproduced 2026-12-19 results.
 
 ---
 
 ## 12. Unit/Robolectric Test Count, Failures, Skipped Tests & Exclusions
 
-- **Test Methods Indexed on Disk:** `244` `@Test` methods across `38` test files (`Phase2StabilizationTest` = `8`, `ScannerPhase2StabilizationTest` = `2`, plus `36` existing suites including `14` Roborazzi visual tests in `VisualRoborazziScreenshotTest.kt`).
-- **Current Snapshot Execution Status:** **Not executed to completion** (`:app:compileDebugKotlin` failed before test execution; `app/build/test-results/testDebugUnitTest/TEST-com.example.Phase2StabilizationTest.xml` does not exist on disk).
-- **Exclusions / Suppressions:** None. `app/build.gradle.kts` (`lines 143–149`) configures JVM worker stability (`maxHeapSize = "1536m"`, `forkEvery = 6`, `maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)`) without excluding any test class or method.
+- **Test Suites Executed:** `38` (`TEST-*.xml` files in `app/build/test-results/testDebugUnitTest/`).
+- **Total Tests Executed:** `244` (`Phase2StabilizationTest` = `8`, `ScannerPhase2StabilizationTest` = `2`, plus `36` existing suites including `14` Roborazzi visual tests in `VisualRoborazziScreenshotTest.kt`).
+- **Failures / Errors / Skipped:** `0` failures, `0` errors, `0` skipped.
+- **Exclusions / Suppressions:** None (`0` `@Ignore` annotations under `app/src/test/`). `app/build.gradle.kts` (`lines 143–149`) configures JVM worker stability (`maxHeapSize = "1536m"`, `forkEvery = 6`, `maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)`) without excluding any test class or method.
 
 ---
 
 ## 13. Debug Build & Android Lint Results
 
-- **Debug APK (`:app:assembleDebug`):** **FAILED** on the current snapshot at `:app:compileDebugKotlin` (`app/build/outputs/apk/debug/app-debug.apk` is `MISSING` on disk).
-- **Android Lint (`:app:lintDebug`):** **Not run** on the current snapshot because compilation failed (`app/build/reports/lint-results-debug.xml` is `MISSING` on disk).
-- **Historical Context (Pre-External-Edit):** Earlier run prior to the `MainActivity.kt` conflict completed with `0` Fatal, `0` Error, and `60` warnings; cannot be claimed for the current snapshot until re-run.
+- **Debug APK (`:app:assembleDebug`):** **PASSED** (`app/build/outputs/apk/debug/app-debug.apk`, `15,494,299` bytes).
+- **Android Lint (`:app:lintDebug`):** **PASSED** (`app/build/reports/lint-results-debug.xml` and `lint-results-debug.html` generated).
+  - **Fatal:** `0`
+  - **Error:** `0`
+  - **Warning:** `60` (`UseKtx`: 21, `GradleDependency`: 13, `NewerVersionAvailable`: 11, `UnusedResources`: 7, `AndroidGradlePluginVersion`: 2, `MonochromeLauncherIcon`: 2, `DefaultLocale`: 1, `OldTargetApi`: 1, `RedundantLabel`: 1, `ObsoleteSdkInt`: 1).
 
 ---
 
 ## 14. Offline Architecture & Merged Manifest Permissions Confirmation
 
-Verified directly in `app/src/main/AndroidManifest.xml` (43 lines) and the existing `app/build/intermediates/merged_manifest/debug/processDebugMainManifest/AndroidManifest.xml` (106 lines):
+Verified directly in `app/src/main/AndroidManifest.xml` (43 lines) and `app/build/intermediates/merged_manifest/debug/processDebugMainManifest/AndroidManifest.xml` (106 lines):
 - **Package / SDK Metadata:** `com.aistudio.flipp.zkxqpv`, `minSdkVersion="26"`, `targetSdkVersion="36"`, `versionCode="1"`, `versionName="1.0.0-dev"`.
 - **Network Permissions:** **Zero** (`android.permission.INTERNET` and `android.permission.ACCESS_NETWORK_STATE` are completely absent from both source and merged manifests; zero network libraries in `gradle/libs.versions.toml` / `app/build.gradle.kts`).
 - **Declared Permissions in Merged Manifest:**
@@ -274,18 +299,17 @@ Verified directly in `app/src/main/AndroidManifest.xml` (43 lines) and the exist
 
 ## 15. Remaining Limitations, Unresolved Defects & Risks
 
-1. **Unresolved Compile Blocker (`MainActivity.kt:47–57`):** Duplicate `Dispatchers`, `launch`, `lifecycleScope`, and `viewModel` imports currently break Kotlin compilation and prevent generating debug APKs, running unit/Robolectric tests, or running Android Lint.
-2. **Redundant Catch Clause (`PdfScannerViewModel.kt:289–292`):** Duplicate identical `catch (ce: CancellationException) { throw ce }` block remains in `importFromUris`.
-3. **No Physical Hardware / Emulator Verification:** All tests are JVM/Robolectric (`@Config(sdk = [34])`); live CameraX hardware capture, system SAF picker IPC, and OEM file-manager `FileProvider` handoffs have not been exercised on a physical Android device or emulator in this environment.
-4. **In-Memory Session Tradeoff:** Switching password fields to `remember` and moving large text/bitmap/stroke buffers into `ToolSessionViewModel` intentionally ensures secrets are never serialized to disk and avoids `TransactionTooLargeException`, at the cost that Android OS process kill clears active unsaved tool inputs and in-memory scratch references.
-5. **Absent `.git` Metadata:** Without Git history in the workspace, exact line-by-line pre-Phase-2 vs Phase-2 diffs cannot be machine-audited here.
+1. **No Physical Hardware / Emulator Verification:** All tests are JVM/Robolectric (`@Config(sdk = [34])`); live CameraX hardware capture, system SAF picker IPC, and OEM file-manager `FileProvider` handoffs have not been exercised on a physical Android device or emulator in this environment.
+2. **In-Memory Session Tradeoff:** Switching password fields to `remember` and moving large text/bitmap/stroke buffers into `ToolSessionViewModel` intentionally ensures secrets are never serialized to disk and avoids `TransactionTooLargeException`, at the cost that Android OS process kill clears active unsaved tool inputs and in-memory scratch references.
+3. **Non-Blocking Lint Warnings (`60`):** Primarily KTX idiom hints (`UseKtx`: 21), dependency update notices (`GradleDependency`: 13, `NewerVersionAvailable`: 11, `AndroidGradlePluginVersion`: 2), unused resources (`7`), monochrome launcher icon (`2`), and 4 single-occurrence style/SDK notices.
+4. **Absent `.git` Metadata:** Without Git history in the workspace, exact line-by-line pre-Phase-2 vs Phase-2 diffs cannot be machine-audited here.
 
 ## Deferred to Phase 3 or Later
 
 - **PDF Engine Licensing Migration (AGPLv3 → Permissive Hybrid Architecture):** Evaluating/migrating away from `com.itextpdf:itextg:5.5.10` and SpongyCastle `1.47.0.2` toward `PdfRenderer` + `PdfBox-Android` + Bouncy Castle + QPDF (or maintaining AGPL-3.0 open-source compliance per Phase 1).
 - **Large-Scale Streaming / Native Raster Optimization:** Streaming multi-hundred-page PDF merge/split/OCR pipelines beyond Phase 2's bounded bitmap/canvas caps.
 - **Physical Device & Instrumented Matrix Testing:** Running live CameraX, SAF provider, and low-RAM OEM device QA outside the Robolectric JVM container.
-- **Lint Warning Cleanup (`60` historical non-fatal warnings):** Triage and resolution of non-blocking dependency version/icon/UI lint warnings outside Phase 2's stabilization scope.
+- **Lint Warning Cleanup (`60` non-fatal warnings):** Triage and resolution of non-blocking dependency version/icon/UI lint warnings outside Phase 2's stabilization scope.
 
 ---
 
@@ -300,5 +324,5 @@ Verified directly in `app/src/main/AndroidManifest.xml` (43 lines) and the exist
 - [x] Bounded bitmap/PDF decoding (`4096px` / `2400px` / thumbnails), EXIF normalization, `Canvas` + `Matrix` scaling, XML DOCX sanitization, and `.use {}` / `.recycle()` resource cleanup implemented
 - [x] CameraX `ON_RESUME` permission refresh, provider/executor disposal, 0-byte capture deletion, and ViewModel cleanup implemented
 - [x] Offline architecture and zero-network manifest permissions verified (`INTERNET` and `ACCESS_NETWORK_STATE` absent)
-- [x] Phase 2 Robolectric tests (`Phase2StabilizationTest` — 8 tests; `ScannerPhase2StabilizationTest` — 2 tests) present on disk covering all core invariants
-- [ ] **BLOCKED:** Remove duplicate imports in `MainActivity.kt:47–57` (and redundant catch block in `PdfScannerViewModel.kt:289–292`) and re-run `./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon` cleanly on the current snapshot
+- [x] Phase 2 Robolectric tests (`Phase2StabilizationTest` — 8 tests; `ScannerPhase2StabilizationTest` — 2 tests) passing alongside all 244 tests (`0` failures, `0` errors, `0` skipped, `0` `@Ignore`)
+- [x] Duplicate imports in `MainActivity.kt` and redundant `CancellationException` catch block in `PdfScannerViewModel.kt` removed; `./gradlew :app:testDebugUnitTest --no-daemon`, `./gradlew :app:assembleDebug --no-daemon`, and `./gradlew :app:lintDebug --no-daemon` all passed on the current snapshot
