@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 rootProject.name = "My Application"
 
 include(":app")
+include(":pdf-engine-prototype")
