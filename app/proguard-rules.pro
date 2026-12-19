@@ -28,5 +28,8 @@
 # - Core iTextG font/cmap/l10n Java resources (.afm, glyphlist.txt, *.lng) are packaged by AGP
 #   and verified intact in mergeReleaseJavaResource/base.jar.
 # - CameraX, ExifInterface, Lifecycle, Core, and graphics-path supply their own consumer rules.
-# - Do NOT add PdfBox-Android or QPDF rules until those engines are added to :app (Phase 4B/5).
+# - PdfBox-Android 2.0.27.0 supplies its own consumer proguard.txt covering reflective
+#   SecurityHandler subclasses and documentinterchange.**; verify via :app:minifyReleaseWithR8.
+# - Do NOT add blanket com.tom_roush.pdfbox.** or org.bouncycastle.** keeps, and do NOT add
+#   QPDF rules until native QPDF enters :app (Phase 5).
 

@@ -133,6 +133,13 @@ fun OpenSourceLicensesScreen(
                 accentColor = colors.candyPink
             ),
             LibraryAttributionSummary(
+                name = "PdfBox-Android & Bouncy Castle (Pilot)",
+                coordinates = "com.tom-roush:pdfbox-android:2.0.27.0, org.bouncycastle:bcprov/bcpkix/bcutil-jdk15to18:1.87",
+                license = "Apache License 2.0 / MIT (Bouncy Castle)",
+                details = "Included behind a disabled-by-default Phase 4B.1 pilot flag for metadata inspection and text extraction. Separate org.bouncycastle.* namespace from SpongyCastle.",
+                accentColor = colors.candyMint
+            ),
+            LibraryAttributionSummary(
                 name = "AndroidX, Compose, Material 3 & CameraX",
                 coordinates = "Compose BOM 2024.09.00, CameraX 1.4.2, ExifInterface 1.3.7, Graphics-Path 1.0.1",
                 license = "Apache License 2.0",

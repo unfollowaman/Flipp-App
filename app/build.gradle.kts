@@ -100,6 +100,16 @@ android {
 }
 
 
+configurations.all {
+  resolutionStrategy.eachDependency {
+    // Override PdfBox-Android 2.0.27.0's stale transitive Bouncy Castle 1.72 with patched 1.87.
+    if (requested.group == "org.bouncycastle" && requested.name.endsWith("-jdk15to18")) {
+      useVersion(libs.versions.bouncycastle.get())
+      because("Phase 4B.1 pilot requires patched Bouncy Castle 1.87 without touching SpongyCastle (org.spongycastle.*)")
+    }
+  }
+}
+
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.activity.compose)
@@ -117,6 +127,11 @@ dependencies {
   implementation(libs.itextg)
   implementation(libs.spongycastle.prov)
   implementation(libs.spongycastle.pkix)
+  // Phase 4B.1 pilot dependencies (gated behind disabled-by-default PdfEnginePilotFlags)
+  implementation(libs.pdfbox.android)
+  implementation(libs.bcprov.jdk15to18)
+  implementation(libs.bcpkix.jdk15to18)
+  implementation(libs.bcutil.jdk15to18)
   implementation(libs.androidx.camera.core)
   implementation(libs.androidx.camera.camera2)
   implementation(libs.androidx.camera.lifecycle)

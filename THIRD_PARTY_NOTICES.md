@@ -13,6 +13,8 @@ Flipp itself is licensed under the **GNU Affero General Public License, Version 
 | **Flipp Application Source** | GNU AGPL-3.0 | Project license. Distribution of binaries/APKs/AABs requires providing complete corresponding source code under AGPL-3.0, preserving copyright & Appropriate Legal Notices in UI (§5(d)), and honoring §13 if ever modified for network interaction (Flipp is 100% offline with zero `INTERNET` permission). |
 | **iTextG (`com.itextpdf:itextg:5.5.10`)** | GNU AGPL-3.0 + §7(a)/(b) | Aligns with Flipp's AGPL-3.0 project license. Must preserve `com/itextpdf/text/LICENSE.txt` and `NOTICE.txt` attributions, retain Appropriate Legal Notices in interactive UIs (§5(d)), and retain the iText producer line in generated/manipulated PDFs (§7(b)). Note: `itextg:5.5.10` is legacy/unmaintained upstream. |
 | **SpongyCastle (`scprov-jdk15on`, `scpkix-jdk15on`, `sc-light-jdk15on` `1.47.0.2`)** | MIT / Bouncy Castle License | Permissive, AGPL-3.0 compatible. Must retain copyright and permission notice in distributions and documentation. Note: `1.47.0.2` is legacy/unmaintained upstream. |
+| **PdfBox-Android (`com.tom-roush:pdfbox-android:2.0.27.0`)** *(Phase 4B.1 pilot, disabled by default)* | Apache License, Version 2.0 | Permissive, one-way AGPL-3.0 compatible per FSF. Must retain Apache-2.0 license text, copyright, and attribution notices. Based on Apache PDFBox `2.0.27`. |
+| **Bouncy Castle (`bcprov-jdk15to18`, `bcpkix-jdk15to18`, `bcutil-jdk15to18` `1.87`)** *(Phase 4B.1 pilot, pinned override)* | MIT / Bouncy Castle License | Permissive, AGPL-3.0 compatible. Separate `org.bouncycastle.*` namespace from SpongyCastle (`org.spongycastle.*`); zero class collisions. Must retain copyright and permission notice. |
 | **AndroidX, Jetpack Compose, Material 3, CameraX, ExifInterface, Graphics-Path, Kotlin Stdlib, Kotlinx Coroutines, JetBrains Annotations, JSpecify, AutoValue, Guava ListenableFuture** | Apache License, Version 2.0 | Permissive, AGPL-3.0 compatible per FSF. Must retain copyright notices, `LICENSE`, and `NOTICE` files (where provided) and mark modified files if redistributed. |
 | **Native JNI Libraries (`libimage_processing_util_jni.so`, `libsurface_util_jni.so`, `libandroidx.graphics.path.so`)** | Apache License, Version 2.0 | Compiled from AndroidX CameraX (`1.4.2`) and AndroidX Graphics-Path (`1.0.1`) across `arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64` ABIs. |
 | **Bricolage Grotesque & Red Hat Mono Fonts (`app/src/main/res/font/*.ttf`)** | SIL Open Font License 1.1 (SIL OFL-1.1) | Free font license applying to the bundled `.ttf` font files. Fonts may be bundled and redistributed with software provided they are not sold by themselves and their copyright/OFL-1.1 license text is retained. |
@@ -24,13 +26,17 @@ Flipp itself is licensed under the **GNU Affero General Public License, Version 
 
 ## 2. Complete Dependency Inventory
 
-### 2.1 Direct & Transitive Release Runtime Dependencies (`releaseRuntimeClasspath` — 108 Artifacts)
+### 2.1 Direct & Transitive Release Runtime Dependencies (`releaseRuntimeClasspath` — 111 Artifacts)
 
 #### PDF & Cryptography Engines
 - `com.itextpdf:itextg:5.5.10` — **GNU AGPL-3.0** (with Section 7(a) & 7(b) additions)
 - `com.madgag:scprov-jdk15on:1.47.0.2` — **MIT / Bouncy Castle License**
 - `com.madgag:scpkix-jdk15on:1.47.0.2` — **MIT / Bouncy Castle License**
 - `com.madgag:sc-light-jdk15on:1.47.0.2` *(transitive)* — **MIT / Bouncy Castle License**
+- `com.tom-roush:pdfbox-android:2.0.27.0` *(Phase 4B.1 pilot, disabled by default)* — **Apache License, Version 2.0**
+- `org.bouncycastle:bcprov-jdk15to18:1.87` *(pinned override from transitive 1.72)* — **MIT / Bouncy Castle License**
+- `org.bouncycastle:bcpkix-jdk15to18:1.87` *(pinned override from transitive 1.72)* — **MIT / Bouncy Castle License**
+- `org.bouncycastle:bcutil-jdk15to18:1.87` *(pinned override from transitive 1.72)* — **MIT / Bouncy Castle License**
 
 #### Kotlin & JetBrains Runtime (`Apache-2.0`)
 - `org.jetbrains.kotlin:kotlin-stdlib:2.4.21`, `kotlin-stdlib-common:2.4.21`
@@ -358,9 +364,33 @@ DEALINGS IN THE SOFTWARE.
 
 ---
 
+### 3.2b Bouncy Castle (`org.bouncycastle:bcprov-jdk15to18`, `bcpkix-jdk15to18`, `bcutil-jdk15to18` `1.87`)
+
+```text
+Copyright (c) 2000 - 2026 The Legion of the Bouncy Castle Inc. (https://www.bouncycastle.org)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+and associated documentation files (the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial
+portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+---
+
 ### 3.3 Apache License, Version 2.0
 
-Applies to AndroidX, Jetpack Compose, Material 3, CameraX, ExifInterface, Graphics-Path, Kotlin stdlib, Kotlinx Coroutines, JetBrains Annotations, JSpecify, AutoValue Annotations, Guava ListenableFuture, and Apache-2.0 test/build dependencies.
+Applies to PdfBox-Android (`com.tom-roush:pdfbox-android:2.0.27.0`, Copyright Tom Roush and The Apache Software Foundation / Apache PDFBox contributors), AndroidX, Jetpack Compose, Material 3, CameraX, ExifInterface, Graphics-Path, Kotlin stdlib, Kotlinx Coroutines, JetBrains Annotations, JSpecify, AutoValue Annotations, Guava ListenableFuture, and Apache-2.0 test/build dependencies.
 
 ```text
 Apache License
