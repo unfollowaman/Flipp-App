@@ -72,8 +72,16 @@ class ItextGProductionAdapter : PilotPdfEngineAdapter {
                 ?: if (reader.isEncrypted && reader.cryptoMode == PdfWriter.ENCRYPTION_AES_256) 5 else null
             val encRevision = encryptDict?.getAsNumber(PdfName.R)?.intValue()
                 ?: if (reader.isEncrypted && reader.cryptoMode == PdfWriter.ENCRYPTION_AES_256) 5 else null
-            val info = reader.info
-            val hasSignatures = reader.acroFields?.signatureNames?.isNotEmpty() == true
+            val info: Map<String, String> = try {
+                reader.info ?: emptyMap()
+            } catch (_: Exception) {
+                emptyMap()
+            }
+            val hasSignatures = try {
+                reader.acroFields?.signatureNames?.isNotEmpty() == true
+            } catch (_: Exception) {
+                false
+            }
             val pages = (1..reader.numberOfPages).map { p ->
                 val media = reader.getPageSize(p)
                 val crop = reader.getCropBox(p) ?: media
@@ -94,8 +102,11 @@ class ItextGProductionAdapter : PilotPdfEngineAdapter {
                     isEncrypted = reader.isEncrypted,
                     encryptionVersion = encVersion,
                     encryptionRevision = encRevision,
-                    title = info["Title"],
-                    producer = info["Producer"],
+                    title = info["Title"]?.trim()?.takeIf { it.isNotEmpty() },
+                    author = info["Author"]?.trim()?.takeIf { it.isNotEmpty() },
+                    subject = info["Subject"]?.trim()?.takeIf { it.isNotEmpty() },
+                    creator = info["Creator"]?.trim()?.takeIf { it.isNotEmpty() },
+                    producer = info["Producer"]?.trim()?.takeIf { it.isNotEmpty() },
                     hasDigitalSignatures = hasSignatures,
                     pages = pages
                 ),

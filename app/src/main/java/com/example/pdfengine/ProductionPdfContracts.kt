@@ -112,6 +112,9 @@ data class PdfInspectionMetadata(
     val encryptionVersion: Int?,
     val encryptionRevision: Int?,
     val title: String?,
+    val author: String? = null,
+    val subject: String? = null,
+    val creator: String? = null,
     val producer: String?,
     val hasDigitalSignatures: Boolean,
     val pages: List<PdfPageMetadata>
