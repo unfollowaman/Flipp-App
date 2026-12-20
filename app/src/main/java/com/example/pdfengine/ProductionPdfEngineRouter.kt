@@ -19,8 +19,17 @@ class ProductionPdfEngineRouter(
     fun resolveBackend(operation: PilotPdfOperation): ProductionPdfBackend =
         PdfEnginePilotSelector.selectBackend(operation, flags)
 
+    fun resolveUnlockBackend(): ProductionPdfBackend =
+        PdfEnginePilotSelector.selectUnlockBackend(flags)
+
     private fun adapterFor(operation: PilotPdfOperation): PilotPdfEngineAdapter =
         when (resolveBackend(operation)) {
+            ProductionPdfBackend.ITEXTG -> itextAdapter
+            ProductionPdfBackend.PDFBOX_ANDROID -> pdfBoxAdapter
+        }
+
+    private fun unlockAdapter(): PilotPdfEngineAdapter =
+        when (resolveUnlockBackend()) {
             ProductionPdfBackend.ITEXTG -> itextAdapter
             ProductionPdfBackend.PDFBOX_ANDROID -> pdfBoxAdapter
         }
@@ -39,9 +48,28 @@ class ProductionPdfEngineRouter(
     ): ProductionPdfResult<String> =
         adapterFor(PilotPdfOperation.EXTRACT_TEXT).extractText(context, pdfUri, password)
 
+    fun inspectEncryption(
+        context: Context,
+        pdfUri: Uri,
+        password: PilotPasswordCredential? = null
+    ): ProductionPdfResult<PdfEncryptionInfo> =
+        adapterFor(PilotPdfOperation.INSPECT_METADATA).inspectEncryption(context, pdfUri, password)
+
     /**
-     * Explicitly rejects non-pilot operations (production unlocking, compression, merge, split,
-     * delete, reorder, protect, signing, stamping, authoring) without silent backend fallback.
+     * Routes unlocking exclusively via [PdfEnginePilotFlags.pdfBoxR6UnlockPilotEnabled]
+     * (completely independent of metadata/text pilot flags), with zero silent fallback.
+     */
+    fun unlockPdf(
+        context: Context,
+        pdfUri: Uri,
+        password: PilotPasswordCredential?,
+        outputStream: java.io.OutputStream
+    ): ProductionPdfResult<PdfUnlockReport> =
+        unlockAdapter().unlockPdf(context, pdfUri, password, outputStream)
+
+    /**
+     * Explicitly rejects non-pilot operations (compression, merge, split, delete, reorder,
+     * protect, signing, stamping, authoring) without silent backend fallback.
      */
     fun rejectUnsupportedOperation(operationName: String): ProductionPdfResult.UnsupportedOperation {
         val activeBackend = if (flags.pdfBoxPilotEnabled) {

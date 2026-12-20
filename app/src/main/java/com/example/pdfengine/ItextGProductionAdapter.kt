@@ -7,9 +7,13 @@ import com.example.PdfOperationError
 import com.itextpdf.text.pdf.PdfDictionary
 import com.itextpdf.text.pdf.PdfName
 import com.itextpdf.text.pdf.PdfReader
+import com.itextpdf.text.pdf.PdfStamper
 import com.itextpdf.text.pdf.PdfWriter
 import com.itextpdf.text.pdf.parser.PdfTextExtractor
 import kotlinx.coroutines.CancellationException
+import java.io.ByteArrayOutputStream
+import java.io.FileNotFoundException
+import java.io.OutputStream
 
 /**
  * Thin read-only iTextG 5.5.10 adapter implementing [PilotPdfEngineAdapter] for
@@ -26,10 +30,17 @@ class ItextGProductionAdapter : PilotPdfEngineAdapter {
         pdfUri: Uri,
         password: PilotPasswordCredential?
     ): ProductionPdfResult<PdfReader> {
+        if (Thread.currentThread().isInterrupted) {
+            throw CancellationException("PDF read interrupted before opening input stream")
+        }
         val stream = try {
             context.contentResolver.openInputStream(pdfUri)
         } catch (e: CancellationException) {
             throw e
+        } catch (_: SecurityException) {
+            return ProductionPdfResult.Failure(PdfOperationError.PermissionDenied, backend)
+        } catch (e: FileNotFoundException) {
+            return ProductionPdfResult.Failure(PdfOperationError.ProcessingFailure(cause = e), backend)
         } catch (e: Exception) {
             return ProductionPdfResult.Failure(
                 error = PdfErrorMapper.fromThrowable(e, passwordWasProvided = password != null && !password.isEmpty),
@@ -39,6 +50,9 @@ class ItextGProductionAdapter : PilotPdfEngineAdapter {
 
         return try {
             val reader = stream.use { input ->
+                if (Thread.currentThread().isInterrupted) {
+                    throw CancellationException("PDF read interrupted before parsing")
+                }
                 if (password != null && !password.isEmpty) {
                     password.useUtf8Bytes { pwBytes -> PdfReader(input, pwBytes) }
                 } else {
@@ -149,6 +163,191 @@ class ItextGProductionAdapter : PilotPdfEngineAdapter {
         } catch (e: Exception) {
             ProductionPdfResult.Failure(
                 error = PdfErrorMapper.fromThrowable(e, passwordWasProvided = password != null && !password.isEmpty),
+                backend = backend
+            )
+        } finally {
+            reader.close()
+        }
+    }
+
+    private fun resolveCryptFilterMethod(encryptDict: PdfDictionary?, filterRefName: PdfName?): String? {
+        if (encryptDict == null || filterRefName == null) return null
+        val cfDict = PdfReader.getPdfObject(encryptDict.get(PdfName.CF)) as? PdfDictionary ?: return null
+        val entry = PdfReader.getPdfObject(cfDict.get(filterRefName)) as? PdfDictionary ?: return null
+        val cfm = entry.getAsName(PdfName.CFM) ?: return null
+        return PdfName.decodeName(cfm.toString())
+    }
+
+    private fun readEncryptionInfo(reader: PdfReader): PdfEncryptionInfo {
+        val isEncrypted = reader.isEncrypted
+        val encryptDict = if (isEncrypted) {
+            PdfReader.getPdfObject(reader.trailer.get(PdfName.ENCRYPT)) as? PdfDictionary
+        } else {
+            null
+        }
+        val filter = encryptDict?.getAsName(PdfName.FILTER)?.let { PdfName.decodeName(it.toString()) }
+            ?: if (isEncrypted && reader.cryptoMode >= 0) "Standard" else null
+        // iTextG 5.5.10 removes /Encrypt from trailer after decrypting; fall back to cryptoMode
+        // only when the dictionary is absent. iTextG 5.5.10 rejects R=6 during PdfReader init,
+        // so cryptoMode == ENCRYPTION_AES_256 on an opened reader corresponds strictly to V=5/R=5.
+        val encVersion = encryptDict?.getAsNumber(PdfName.V)?.intValue() ?: if (isEncrypted) {
+            when (reader.cryptoMode) {
+                PdfWriter.STANDARD_ENCRYPTION_40 -> 1
+                PdfWriter.STANDARD_ENCRYPTION_128 -> 2
+                PdfWriter.ENCRYPTION_AES_128 -> 4
+                PdfWriter.ENCRYPTION_AES_256 -> 5
+                else -> null
+            }
+        } else null
+        val encRevision = encryptDict?.getAsNumber(PdfName.R)?.intValue() ?: if (isEncrypted) {
+            when (reader.cryptoMode) {
+                PdfWriter.STANDARD_ENCRYPTION_40 -> 2
+                PdfWriter.STANDARD_ENCRYPTION_128 -> 3
+                PdfWriter.ENCRYPTION_AES_128 -> 4
+                PdfWriter.ENCRYPTION_AES_256 -> 5
+                else -> null
+            }
+        } else null
+        val keyLengthBits = encryptDict?.getAsNumber(PdfName.LENGTH)?.intValue() ?: when (encVersion) {
+            1 -> 40
+            2, 4 -> 128
+            5 -> 256
+            else -> null
+        }
+        val fallbackCfm = if (encryptDict == null && isEncrypted) {
+            when (reader.cryptoMode) {
+                PdfWriter.ENCRYPTION_AES_128 -> "AESV2"
+                PdfWriter.ENCRYPTION_AES_256 -> "AESV3"
+                else -> null
+            }
+        } else null
+        val streamCryptoFilter = resolveCryptFilterMethod(encryptDict, encryptDict?.getAsName(PdfName.STMF)) ?: fallbackCfm
+        val stringCryptoFilter = resolveCryptFilterMethod(encryptDict, encryptDict?.getAsName(PdfName.STRF)) ?: fallbackCfm
+
+        val scheme = classifyEncryptionScheme(
+            isEncrypted = isEncrypted,
+            filter = filter,
+            version = encVersion,
+            revision = encRevision,
+            keyLengthBits = keyLengthBits,
+            streamCryptoFilter = streamCryptoFilter,
+            stringCryptoFilter = stringCryptoFilter
+        )
+        val permissions = if (isEncrypted) {
+            val isOwner = reader.isOpenedWithFullPermissions
+            val perms = reader.permissions
+            PdfPermissionSnapshot(
+                isOwnerAuthenticated = isOwner,
+                canPrint = isOwner || (perms and PdfWriter.ALLOW_PRINTING.toLong()) != 0L,
+                canExtractContent = isOwner || (perms and PdfWriter.ALLOW_COPY.toLong()) != 0L,
+                canExtractForAccessibility = isOwner || (perms and PdfWriter.ALLOW_SCREENREADERS.toLong()) != 0L,
+                canModify = isOwner || (perms and PdfWriter.ALLOW_MODIFY_CONTENTS.toLong()) != 0L,
+                canModifyAnnotations = isOwner || (perms and PdfWriter.ALLOW_MODIFY_ANNOTATIONS.toLong()) != 0L
+            )
+        } else {
+            null
+        }
+        return PdfEncryptionInfo(
+            backend = backend,
+            isEncrypted = isEncrypted,
+            scheme = scheme,
+            filter = filter,
+            version = encVersion,
+            revision = encRevision,
+            keyLengthBits = keyLengthBits,
+            streamCryptoFilter = streamCryptoFilter,
+            stringCryptoFilter = stringCryptoFilter,
+            permissions = permissions
+        )
+    }
+
+    override fun inspectEncryption(
+        context: Context,
+        pdfUri: Uri,
+        password: PilotPasswordCredential?
+    ): ProductionPdfResult<PdfEncryptionInfo> {
+        val readerResult = openReader(context, pdfUri, password)
+        if (readerResult is ProductionPdfResult.Failure) return readerResult
+        if (readerResult is ProductionPdfResult.UnsupportedOperation) return readerResult
+
+        val reader = (readerResult as ProductionPdfResult.Success).value
+        return try {
+            ProductionPdfResult.Success(readEncryptionInfo(reader), backend)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ProductionPdfResult.Failure(
+                error = PdfErrorMapper.fromThrowable(e, passwordWasProvided = password != null && !password.isEmpty),
+                backend = backend
+            )
+        } finally {
+            reader.close()
+        }
+    }
+
+    override fun unlockPdf(
+        context: Context,
+        pdfUri: Uri,
+        password: PilotPasswordCredential?,
+        outputStream: OutputStream
+    ): ProductionPdfResult<PdfUnlockReport> {
+        val passwordProvided = password != null && !password.isEmpty
+        if (Thread.currentThread().isInterrupted) {
+            throw CancellationException("PDF unlock interrupted before opening source")
+        }
+        val readerResult = openReader(context, pdfUri, password)
+        if (readerResult is ProductionPdfResult.Failure) return readerResult
+        if (readerResult is ProductionPdfResult.UnsupportedOperation) return readerResult
+
+        val reader = (readerResult as ProductionPdfResult.Success).value
+        return try {
+            if (Thread.currentThread().isInterrupted) {
+                throw CancellationException("PDF unlock interrupted before decryption")
+            }
+            val encryptionInfo = readEncryptionInfo(reader)
+            // Stage output in memory first so failed/empty writes never corrupt caller OutputStream.
+            val staged = ByteArrayOutputStream()
+            val stamper = PdfStamper(reader, staged)
+            stamper.close()
+            if (Thread.currentThread().isInterrupted) {
+                throw CancellationException("PDF unlock interrupted before writing output")
+            }
+            val bytes = staged.toByteArray()
+            if (bytes.isEmpty()) {
+                return ProductionPdfResult.Failure(
+                    error = PdfOperationError.ProcessingFailure(
+                        cause = IllegalStateException("Unlocked PDF output buffer is empty")
+                    ),
+                    backend = backend
+                )
+            }
+            try {
+                val buffered = outputStream.buffered()
+                buffered.write(bytes)
+                buffered.flush()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return ProductionPdfResult.Failure(
+                    error = PdfOperationError.ProcessingFailure(cause = e),
+                    backend = backend
+                )
+            }
+            ProductionPdfResult.Success(
+                value = PdfUnlockReport(
+                    backend = backend,
+                    bytesWritten = bytes.size.toLong(),
+                    sourceScheme = encryptionInfo.scheme,
+                    authenticatedAsOwner = encryptionInfo.permissions?.isOwnerAuthenticated,
+                    sourcePermissions = encryptionInfo.permissions
+                ),
+                backend = backend
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ProductionPdfResult.Failure(
+                error = PdfErrorMapper.fromThrowable(e, passwordWasProvided = passwordProvided),
                 backend = backend
             )
         } finally {

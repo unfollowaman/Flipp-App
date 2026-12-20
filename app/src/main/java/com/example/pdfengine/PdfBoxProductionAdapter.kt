@@ -5,32 +5,47 @@ import android.net.Uri
 import com.example.PdfErrorMapper
 import com.example.PdfOperationError
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
+import com.tom_roush.pdfbox.pdmodel.encryption.PDEncryption
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.CancellationException
 import java.io.EOFException
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.util.UUID
 
 /**
- * Phase 4B.1 production pilot adapter for `com.tom-roush:pdfbox-android:2.0.27.0` (Apache-2.0).
+ * Phase 4B.1–4B.3 production pilot adapter for `com.tom-roush:pdfbox-android:2.0.27.0` (Apache-2.0).
  *
- * Scope is strictly limited to read-only [PilotPdfOperation.INSPECT_METADATA] and
- * [PilotPdfOperation.EXTRACT_TEXT]. Production unlocking (Phase 4B.3), compression,
- * structural edits, stamping, and authoring explicitly return [ProductionPdfResult.UnsupportedOperation].
+ * Scope is strictly limited to:
+ * - Read-only [PilotPdfOperation.INSPECT_METADATA] and [PilotPdfOperation.EXTRACT_TEXT]
+ *   (gated by `PdfEnginePilotFlags.pdfBoxPilotEnabled`, default `false`).
+ * - Dictionary-driven encryption inspection (`inspectEncryption`, gated by the read-only flag).
+ * - Controlled AES-256 R=5/R=6 PDF unlocking (`unlockPdf`, gated independently by
+ *   `PdfEnginePilotFlags.pdfBoxR6UnlockPilotEnabled`, default `false`).
  *
- * Safety guarantees:
+ * Compression, structural edits, signing, stamping, and authoring remain excluded.
+ *
+ * Safety & known-limitation notes:
  * - Lazy initialization: `PDFBoxResourceLoader.init()` is never called unless invoked.
- * - Temp-file-backed scratch paging (`MemoryUsageSetting.setupTempFileOnly`) in UUID-isolated
- *   cache directories cleaned unconditionally in `finally`.
+ * - Temp-file-backed scratch paging (`MemoryUsageSetting.setupTempFileOnly`) and staged output
+ *   in UUID-isolated cache directories cleaned unconditionally in `finally`.
  * - Zero global `Security.removeProvider("BC")` mutation.
  * - Never logs document contents, filenames, URIs, or passwords.
  * - Always rethrows [CancellationException].
+ * - Password limitation: `PDDocument.load` accepts only immutable `java.lang.String`; while
+ *   [PilotPasswordCredential] zeros its own buffers, complete JVM memory zeroisation of the
+ *   temporary `String` cannot be guaranteed.
+ * - Encrypted inspection limitation: `PDDocument.load` rejects encrypted PDFs without a valid
+ *   password (`InvalidPasswordException`), so unauthenticated `inspectEncryption` returns
+ *   [PdfOperationError.MissingPassword].
  */
 class PdfBoxProductionAdapter(
     private val scratchSubdirName: String = DEFAULT_SCRATCH_SUBDIR
@@ -123,7 +138,11 @@ class PdfBoxProductionAdapter(
             val msg = ioEx.message?.lowercase() ?: ""
             if (msg.contains("unknown encryption") ||
                 msg.contains("unsupported encryption") ||
-                msg.contains("unsupported security")
+                msg.contains("unsupported security") ||
+                msg.contains("while creating security handler for decryption") ||
+                msg.contains("decryption material is not compatible") ||
+                msg.contains("unknown revision") ||
+                msg.contains("unsupported revision")
             ) {
                 return PdfOperationError.UnsupportedEncryption
             }
@@ -271,6 +290,204 @@ class PdfBoxProductionAdapter(
         withLoadedDocument(context, pdfUri, password) { doc ->
             PDFTextStripper().getText(doc).trim()
         }
+
+    private fun resolveCryptFilterMethod(enc: PDEncryption, filterName: COSName?): String? {
+        if (filterName == null) return null
+        return try {
+            enc.getCryptFilterDictionary(filterName)?.cryptFilterMethod?.name
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun readEncryptionInfo(doc: PDDocument): PdfEncryptionInfo {
+        val isEncrypted = doc.isEncrypted
+        val enc = if (isEncrypted) {
+            try {
+                doc.encryption
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+        val filter = enc?.filter
+        val version = enc?.version
+        val revision = enc?.revision
+        val keyLengthBits = enc?.length?.takeIf { it > 0 } ?: when (version) {
+            1 -> 40
+            2 -> 128
+            5 -> 256
+            else -> null
+        }
+        val streamCryptoFilter = enc?.let { resolveCryptFilterMethod(it, it.streamFilterName) }
+        val stringCryptoFilter = enc?.let { resolveCryptFilterMethod(it, it.stringFilterName) }
+        val scheme = classifyEncryptionScheme(
+            isEncrypted = isEncrypted,
+            filter = filter,
+            version = version,
+            revision = revision,
+            keyLengthBits = keyLengthBits,
+            streamCryptoFilter = streamCryptoFilter,
+            stringCryptoFilter = stringCryptoFilter
+        )
+        val permissions = if (isEncrypted) {
+            val access = doc.currentAccessPermission
+            if (access != null) {
+                PdfPermissionSnapshot(
+                    isOwnerAuthenticated = access.isOwnerPermission,
+                    canPrint = access.canPrint(),
+                    canExtractContent = access.canExtractContent(),
+                    canExtractForAccessibility = access.canExtractForAccessibility(),
+                    canModify = access.canModify(),
+                    canModifyAnnotations = access.canModifyAnnotations()
+                )
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+        return PdfEncryptionInfo(
+            backend = backend,
+            isEncrypted = isEncrypted,
+            scheme = scheme,
+            filter = filter,
+            version = version,
+            revision = revision,
+            keyLengthBits = keyLengthBits,
+            streamCryptoFilter = streamCryptoFilter,
+            stringCryptoFilter = stringCryptoFilter,
+            permissions = permissions
+        )
+    }
+
+    override fun inspectEncryption(
+        context: Context,
+        pdfUri: Uri,
+        password: PilotPasswordCredential?
+    ): ProductionPdfResult<PdfEncryptionInfo> =
+        withLoadedDocument(context, pdfUri, password) { doc ->
+            readEncryptionInfo(doc)
+        }
+
+    override fun unlockPdf(
+        context: Context,
+        pdfUri: Uri,
+        password: PilotPasswordCredential?,
+        outputStream: OutputStream
+    ): ProductionPdfResult<PdfUnlockReport> {
+        val passwordProvided = password != null && !password.isEmpty
+        var opDir: File? = null
+        return try {
+            if (Thread.currentThread().isInterrupted) {
+                throw CancellationException("PDF unlock interrupted before staging input")
+            }
+            opDir = createOperationDir(context)
+            val inputFile = try {
+                copyUriToTempFile(context, pdfUri, opDir)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: SecurityException) {
+                return ProductionPdfResult.Failure(PdfOperationError.PermissionDenied, backend)
+            } catch (e: FileNotFoundException) {
+                return ProductionPdfResult.Failure(PdfOperationError.ProcessingFailure(cause = e), backend)
+            }
+
+            if (Thread.currentThread().isInterrupted) {
+                throw CancellationException("PDF unlock interrupted before loading PDF")
+            }
+            ensureInitialized(context)
+            val scratchDir = File(opDir, "pages").apply { mkdirs() }
+            val usage = MemoryUsageSetting.setupTempFileOnly().setTempDir(scratchDir)
+
+            val doc = if (password != null && !password.isEmpty) {
+                password.useChars { pwChars ->
+                    // PdfBox 2.0.27 requires immutable java.lang.String; lifetime is minimized here.
+                    PDDocument.load(inputFile, String(pwChars), usage)
+                }
+            } else {
+                PDDocument.load(inputFile, usage)
+            }
+
+            val outFile = File(opDir, "unlocked.pdf")
+            val encryptionInfo = doc.use { loaded ->
+                if (Thread.currentThread().isInterrupted) {
+                    throw CancellationException("PDF unlock interrupted before saving")
+                }
+                val info = readEncryptionInfo(loaded)
+                loaded.isAllSecurityToBeRemoved = true
+                loaded.save(outFile)
+                info
+            }
+
+            if (Thread.currentThread().isInterrupted) {
+                throw CancellationException("PDF unlock interrupted before writing output")
+            }
+            if (!outFile.isFile || outFile.length() <= 0L) {
+                return ProductionPdfResult.Failure(
+                    error = PdfOperationError.ProcessingFailure(
+                        cause = IllegalStateException("Unlocked PDF staging file is missing or empty")
+                    ),
+                    backend = backend
+                )
+            }
+
+            var bytesWritten = 0L
+            try {
+                FileInputStream(outFile).buffered().use { input ->
+                    val bufferedOut = outputStream.buffered()
+                    val buffer = ByteArray(COPY_BUFFER_BYTES)
+                    while (true) {
+                        if (Thread.currentThread().isInterrupted) {
+                            throw CancellationException("PDF unlock interrupted during output write")
+                        }
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        bufferedOut.write(buffer, 0, read)
+                        bytesWritten += read
+                    }
+                    bufferedOut.flush()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return ProductionPdfResult.Failure(
+                    error = PdfOperationError.ProcessingFailure(cause = e),
+                    backend = backend
+                )
+            }
+
+            if (bytesWritten <= 0L) {
+                return ProductionPdfResult.Failure(
+                    error = PdfOperationError.ProcessingFailure(
+                        cause = IllegalStateException("Zero bytes written for unlocked PDF")
+                    ),
+                    backend = backend
+                )
+            }
+
+            ProductionPdfResult.Success(
+                value = PdfUnlockReport(
+                    backend = backend,
+                    bytesWritten = bytesWritten,
+                    sourceScheme = encryptionInfo.scheme,
+                    authenticatedAsOwner = encryptionInfo.permissions?.isOwnerAuthenticated,
+                    sourcePermissions = encryptionInfo.permissions
+                ),
+                backend = backend
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ProductionPdfResult.Failure(
+                error = translatePdfBoxThrowable(e, passwordWasProvided = passwordProvided),
+                backend = backend
+            )
+        } finally {
+            opDir?.deleteRecursively()
+        }
+    }
 
     companion object {
         const val DEFAULT_SCRATCH_SUBDIR = "pdfbox_pilot"
