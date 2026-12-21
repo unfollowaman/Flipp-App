@@ -30,6 +30,11 @@
 # - CameraX, ExifInterface, Lifecycle, Core, and graphics-path supply their own consumer rules.
 # - PdfBox-Android 2.0.27.0 supplies its own consumer proguard.txt covering reflective
 #   SecurityHandler subclasses and documentinterchange.**; verify via :app:minifyReleaseWithR8.
+# - PdfBox-Android JPXFilter optionally references unbundled gemalto jp2-android classes
+#   (excluded to avoid native OpenJPEG JNI/.so dependencies). These -dontwarn rules only allow
+#   R8 compilation when PdfBox is reachable; they do NOT provide JPEG 2000 runtime support.
+-dontwarn com.gemalto.jp2.JP2Decoder
+-dontwarn com.gemalto.jp2.JP2Encoder
 # - Do NOT add blanket com.tom_roush.pdfbox.** or org.bouncycastle.** keeps, and do NOT add
 #   QPDF rules until native QPDF enters :app (Phase 5).
 

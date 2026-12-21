@@ -6,6 +6,7 @@ import com.example.PdfErrorMapper
 import com.example.PdfOperationError
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.filter.MissingImageReaderException
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
@@ -133,6 +134,10 @@ class PdfBoxProductionAdapter(
         if (chain.any { it is FileNotFoundException }) {
             return PdfOperationError.ProcessingFailure(cause = throwable)
         }
+        // Check missing image/JPX codec before CorruptedDocument keyword heuristics (e.g. "missing").
+        if (chain.any { it is MissingImageReaderException }) {
+            return PdfOperationError.ProcessingFailure(cause = throwable)
+        }
         val ioEx = chain.firstOrNull { it is IOException && it !is EOFException }
         if (ioEx != null) {
             val msg = ioEx.message?.lowercase() ?: ""
@@ -209,15 +214,18 @@ class PdfBoxProductionAdapter(
             val scratchDir = File(opDir, "pages").apply { mkdirs() }
             val usage = MemoryUsageSetting.setupTempFileOnly().setTempDir(scratchDir)
 
-            val doc = if (password != null && !password.isEmpty) {
-                password.useChars { pwChars ->
-                    PDDocument.load(inputFile, String(pwChars), usage)
+            val doc = runWithJpxCodecGuard {
+                if (password != null && !password.isEmpty) {
+                    password.useChars { pwChars ->
+                        PDDocument.load(inputFile, String(pwChars), usage)
+                    }
+                } else {
+                    PDDocument.load(inputFile, usage)
                 }
-            } else {
-                PDDocument.load(inputFile, usage)
             }
             doc.use { loaded ->
-                ProductionPdfResult.Success(block(loaded), backend)
+                val result = runWithJpxCodecGuard { block(loaded) }
+                ProductionPdfResult.Success(result, backend)
             }
         } catch (e: CancellationException) {
             throw e
@@ -229,6 +237,35 @@ class PdfBoxProductionAdapter(
         } finally {
             opDir?.deleteRecursively()
         }
+    }
+
+    private fun isJpxMissingClassError(error: NoClassDefFoundError): Boolean {
+        val msg = error.message.orEmpty()
+        if (msg.contains("com/gemalto/jp2/JP2Decoder") ||
+            msg.contains("com.gemalto.jp2.JP2Decoder") ||
+            msg.contains("com/gemalto/jp2/JP2Encoder") ||
+            msg.contains("com.gemalto.jp2.JP2Encoder") ||
+            msg.contains("com/tom_roush/pdfbox/filter/JPXFilter") ||
+            msg.contains("com.tom_roush.pdfbox.filter.JPXFilter")
+        ) {
+            return true
+        }
+        return error.stackTrace.any { frame ->
+            frame.className == "com.tom_roush.pdfbox.filter.JPXFilter"
+        }
+    }
+
+    internal fun <T> runWithJpxCodecGuard(block: () -> T): T = try {
+        block()
+    } catch (e: NoClassDefFoundError) {
+        if (isJpxMissingClassError(e)) {
+            val translated = MissingImageReaderException(
+                "JPEG 2000 (JPXDecode) codec is unavailable in this build."
+            )
+            translated.initCause(e)
+            throw translated
+        }
+        throw e
     }
 
     override fun inspectMetadata(
@@ -401,13 +438,15 @@ class PdfBoxProductionAdapter(
             val scratchDir = File(opDir, "pages").apply { mkdirs() }
             val usage = MemoryUsageSetting.setupTempFileOnly().setTempDir(scratchDir)
 
-            val doc = if (password != null && !password.isEmpty) {
-                password.useChars { pwChars ->
-                    // PdfBox 2.0.27 requires immutable java.lang.String; lifetime is minimized here.
-                    PDDocument.load(inputFile, String(pwChars), usage)
+            val doc = runWithJpxCodecGuard {
+                if (password != null && !password.isEmpty) {
+                    password.useChars { pwChars ->
+                        // PdfBox 2.0.27 requires immutable java.lang.String; lifetime is minimized here.
+                        PDDocument.load(inputFile, String(pwChars), usage)
+                    }
+                } else {
+                    PDDocument.load(inputFile, usage)
                 }
-            } else {
-                PDDocument.load(inputFile, usage)
             }
 
             val outFile = File(opDir, "unlocked.pdf")
@@ -416,8 +455,22 @@ class PdfBoxProductionAdapter(
                     throw CancellationException("PDF unlock interrupted before saving")
                 }
                 val info = readEncryptionInfo(loaded)
-                loaded.isAllSecurityToBeRemoved = true
-                loaded.save(outFile)
+                // Match iTextG (unethicalreading == false): reject unlocking when authenticated
+                // only with a user or empty-user password while an owner lock is present.
+                if (loaded.isEncrypted && info.permissions?.isOwnerAuthenticated != true) {
+                    return ProductionPdfResult.Failure(
+                        error = if (passwordProvided) {
+                            PdfOperationError.InvalidPassword
+                        } else {
+                            PdfOperationError.MissingPassword
+                        },
+                        backend = backend
+                    )
+                }
+                runWithJpxCodecGuard {
+                    loaded.isAllSecurityToBeRemoved = true
+                    loaded.save(outFile)
+                }
                 info
             }
 

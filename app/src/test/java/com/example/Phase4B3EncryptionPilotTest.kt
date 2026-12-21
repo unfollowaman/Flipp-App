@@ -453,7 +453,7 @@ class Phase4B3EncryptionPilotTest {
             assertEquals(true, bInfo.permissions?.isOwnerAuthenticated)
         }
 
-        // 3. R=6 inspection & unlock (iTextG unsupported; PdfBox succeeds for BOTH user & owner)
+        // 3. R=6 inspection & unlock (iTextG unsupported; PdfBox enforces owner-auth parity for unlock)
         PilotPasswordCredential.fromTempString("UserR6#1").use { userPw ->
             val iFail = itext.unlockPdf(context, Uri.fromFile(r6Split), userPw, ByteArrayOutputStream())
             assertTrue("iTextG must reject R=6 with UnsupportedEncryption, got $iFail", iFail is ProductionPdfResult.Failure && iFail.error == PdfOperationError.UnsupportedEncryption)
@@ -471,20 +471,22 @@ class Phase4B3EncryptionPilotTest {
 
             val out = ByteArrayOutputStream()
             val unlockRes = pdfBox.unlockPdf(context, Uri.fromFile(r6Split), userPw, out)
-            assertTrue(unlockRes is ProductionPdfResult.Success)
-            val unlocked = (unlockRes as ProductionPdfResult.Success).value
-            assertEquals(PdfEncryptionScheme.AES_256_R6, unlocked.sourceScheme)
-            assertEquals(false, unlocked.authenticatedAsOwner)
-            val unlockedFile = File(workDir, "r6_user_unlocked.pdf").apply { writeBytes(out.toByteArray()) }
-            assertFalse((itext.inspectMetadata(context, Uri.fromFile(unlockedFile)) as ProductionPdfResult.Success).value.isEncrypted)
-            assertFalse((pdfBox.inspectMetadata(context, Uri.fromFile(unlockedFile)) as ProductionPdfResult.Success).value.isEncrypted)
+            assertTrue(
+                "PdfBox must reject user-only R=6 unlock to preserve owner restrictions, got $unlockRes",
+                unlockRes is ProductionPdfResult.Failure && unlockRes.error == PdfOperationError.InvalidPassword
+            )
+            assertEquals("Rejected user-only unlock must write 0 bytes", 0, out.size())
         }
         PilotPasswordCredential.fromTempString("OwnerR6#9").use { ownerPw ->
             val out = ByteArrayOutputStream()
             val unlockRes = pdfBox.unlockPdf(context, Uri.fromFile(r6Split), ownerPw, out)
             assertTrue(unlockRes is ProductionPdfResult.Success)
             val unlocked = (unlockRes as ProductionPdfResult.Success).value
+            assertEquals(PdfEncryptionScheme.AES_256_R6, unlocked.sourceScheme)
             assertEquals(true, unlocked.authenticatedAsOwner)
+            val unlockedFile = File(workDir, "r6_owner_unlocked.pdf").apply { writeBytes(out.toByteArray()) }
+            assertFalse((itext.inspectMetadata(context, Uri.fromFile(unlockedFile)) as ProductionPdfResult.Success).value.isEncrypted)
+            assertFalse((pdfBox.inspectMetadata(context, Uri.fromFile(unlockedFile)) as ProductionPdfResult.Success).value.isEncrypted)
             println("[4B3_PERM] r6_owner: perms=${unlocked.sourcePermissions}")
         }
 
@@ -520,8 +522,8 @@ class Phase4B3EncryptionPilotTest {
             override fun write(b: Int) = throw IOException("Simulated SAF write failure")
             override fun write(b: ByteArray, off: Int, len: Int) = throw IOException("Simulated SAF write failure")
         }
-        PilotPasswordCredential.fromTempString("UserR6#1").use { userPw ->
-            val writeFailRes = pdfBox.unlockPdf(context, Uri.fromFile(r6Split), userPw, failingOut)
+        PilotPasswordCredential.fromTempString("OwnerR6#9").use { ownerPw ->
+            val writeFailRes = pdfBox.unlockPdf(context, Uri.fromFile(r6Split), ownerPw, failingOut)
             assertTrue("Expected ProcessingFailure on failing OutputStream, got $writeFailRes", writeFailRes is ProductionPdfResult.Failure && writeFailRes.error is PdfOperationError.ProcessingFailure)
         }
 

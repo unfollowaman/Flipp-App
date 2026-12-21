@@ -188,26 +188,18 @@ class Phase4B4GapValidationTest {
             println("[4B4_PERM_DIFF] r5_user_itext=$iRes")
             println("[4B4_PERM_DIFF] r5_user_pdfbox=$bRes")
 
-            // CRITICAL BEHAVIORAL DIFFERENCE:
-            // iTextG (with unethicalreading == false) REFUSES to strip encryption using a user-only password.
+            // PHASE 4B.5 RESOLUTION:
+            // Both iTextG (unethicalreading == false) and PdfBox (isOwnerAuthenticated parity check)
+            // reject unlocking using a restricted user-only password and write 0 bytes.
             assertTrue(
                 "Expected iTextG to reject user-only password unlock (unethicalreading=false), got $iRes",
                 iRes is ProductionPdfResult.Failure && iRes.error == PdfOperationError.InvalidPassword
             )
-            // PdfBox allows stripping encryption using the authenticated user password;
-            // output PDF becomes unencrypted and all source restrictions are removed.
-            assertTrue("Expected PdfBox to unlock R=5 with user password, got $bRes", bRes is ProductionPdfResult.Success)
-            val unlocked = (bRes as ProductionPdfResult.Success).value
-            assertEquals(false, unlocked.authenticatedAsOwner)
-            assertEquals(false, unlocked.sourcePermissions?.canPrint)
-            assertEquals(false, unlocked.sourcePermissions?.canExtractContent)
-            assertEquals(false, unlocked.sourcePermissions?.canModify)
-            assertEquals(true, unlocked.sourcePermissions?.canExtractForAccessibility)
-
-            val outFile = File(workDir, "r5_user_unlocked_pb.pdf").apply { writeBytes(bOut.toByteArray()) }
-            val iReopen = (itext.inspectEncryption(context, Uri.fromFile(outFile)) as ProductionPdfResult.Success).value
-            assertFalse("Unlocked output must be unencrypted", iReopen.isEncrypted)
-            assertEquals(null, iReopen.permissions)
+            assertTrue(
+                "Expected PdfBox to reject user-only password unlock to match iTextG parity, got $bRes",
+                bRes is ProductionPdfResult.Failure && bRes.error == PdfOperationError.InvalidPassword
+            )
+            assertEquals("Rejected user-only unlock must write 0 bytes", 0, bOut.size())
         }
         assertFalse(PdfReader.unethicalreading)
         assertZeroScratchLeftovers()
@@ -228,19 +220,27 @@ class Phase4B4GapValidationTest {
         val r6EmptyUser = encryptR6(base, "r6_empty_user.pdf", "", "OwnerEmpty#6", restricted)
 
         val iEmptyR5 = itext.unlockPdf(context, Uri.fromFile(r5EmptyUser), null, ByteArrayOutputStream())
-        val bEmptyR5 = pdfBox.unlockPdf(context, Uri.fromFile(r5EmptyUser), null, ByteArrayOutputStream())
-        val bEmptyR6 = pdfBox.unlockPdf(context, Uri.fromFile(r6EmptyUser), null, ByteArrayOutputStream())
+        val bEmptyR5Out = ByteArrayOutputStream()
+        val bEmptyR5 = pdfBox.unlockPdf(context, Uri.fromFile(r5EmptyUser), null, bEmptyR5Out)
+        val bEmptyR6Out = ByteArrayOutputStream()
+        val bEmptyR6 = pdfBox.unlockPdf(context, Uri.fromFile(r6EmptyUser), null, bEmptyR6Out)
         println("[4B4_EMPTY_PW] iTextR5=$iEmptyR5 pbR5=$bEmptyR5 pbR6=$bEmptyR6")
-        assertTrue("iTextG rejects user-only (empty) password unlock on R=5", iEmptyR5 is ProductionPdfResult.Failure)
-        assertTrue("PdfBox unlocks empty-user R=5", bEmptyR5 is ProductionPdfResult.Success && (bEmptyR5.value.authenticatedAsOwner == false))
-        assertTrue("PdfBox unlocks empty-user R=6", bEmptyR6 is ProductionPdfResult.Success && (bEmptyR6.value.authenticatedAsOwner == false))
+        assertTrue("iTextG rejects empty-user unlock on R=5", iEmptyR5 is ProductionPdfResult.Failure && iEmptyR5.error == PdfOperationError.MissingPassword)
+        assertTrue("PdfBox rejects empty-user unlock on R=5 with MissingPassword", bEmptyR5 is ProductionPdfResult.Failure && bEmptyR5.error == PdfOperationError.MissingPassword)
+        assertTrue("PdfBox rejects empty-user unlock on R=6 with MissingPassword", bEmptyR6 is ProductionPdfResult.Failure && bEmptyR6.error == PdfOperationError.MissingPassword)
+        assertEquals(0, bEmptyR5Out.size())
+        assertEquals(0, bEmptyR6Out.size())
 
-        // Owner password on empty-user R=5 succeeds on BOTH engines
+        // Owner password on empty-user R=5 & R=6 succeeds on BOTH engines (R=5) and PdfBox (R=6)
         PilotPasswordCredential.fromTempString("OwnerEmpty#5").use { ownerPw ->
             val iOwner = itext.unlockPdf(context, Uri.fromFile(r5EmptyUser), ownerPw, ByteArrayOutputStream())
             val bOwner = pdfBox.unlockPdf(context, Uri.fromFile(r5EmptyUser), ownerPw, ByteArrayOutputStream())
             assertTrue(iOwner is ProductionPdfResult.Success && iOwner.value.authenticatedAsOwner == true)
             assertTrue(bOwner is ProductionPdfResult.Success && bOwner.value.authenticatedAsOwner == true)
+        }
+        PilotPasswordCredential.fromTempString("OwnerEmpty#6").use { ownerPw6 ->
+            val bOwner6 = pdfBox.unlockPdf(context, Uri.fromFile(r6EmptyUser), ownerPw6, ByteArrayOutputStream())
+            assertTrue(bOwner6 is ProductionPdfResult.Success && bOwner6.value.authenticatedAsOwner == true)
         }
 
         // 2. Non-ASCII / Unicode UTF-8 password
