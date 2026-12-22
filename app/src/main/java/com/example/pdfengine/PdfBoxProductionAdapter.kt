@@ -172,7 +172,10 @@ class PdfBoxProductionAdapter(
                 msg.contains("stream") ||
                 msg.contains("pdf") ||
                 msg.contains("parse") ||
-                msg.contains("flate")
+                msg.contains("flate") ||
+                msg.contains("page tree") ||
+                msg.contains("dictionary") ||
+                msg.contains("catalog")
             ) {
                 return PdfOperationError.CorruptedDocument
             }
@@ -199,8 +202,8 @@ class PdfBoxProductionAdapter(
         var opDir: File? = null
         return try {
             opDir = createOperationDir(context)
-            // Separate SAF URI access failures from PDF parsing/encryption failures so a
-            // ContentResolver SecurityException never gets misclassified as MissingPassword.
+            // Separate SAF URI / source stream failures from PDF parsing failures so ContentResolver
+            // SecurityException maps to PermissionDenied and provider IOExceptions map to ProcessingFailure.
             val inputFile = try {
                 copyUriToTempFile(context, pdfUri, opDir)
             } catch (e: CancellationException) {
@@ -208,6 +211,10 @@ class PdfBoxProductionAdapter(
             } catch (e: SecurityException) {
                 return ProductionPdfResult.Failure(PdfOperationError.PermissionDenied, backend)
             } catch (e: FileNotFoundException) {
+                return ProductionPdfResult.Failure(PdfOperationError.ProcessingFailure(cause = e), backend)
+            } catch (e: EOFException) {
+                return ProductionPdfResult.Failure(PdfOperationError.CorruptedDocument, backend)
+            } catch (e: IOException) {
                 return ProductionPdfResult.Failure(PdfOperationError.ProcessingFailure(cause = e), backend)
             }
             ensureInitialized(context)
@@ -428,6 +435,10 @@ class PdfBoxProductionAdapter(
             } catch (_: SecurityException) {
                 return ProductionPdfResult.Failure(PdfOperationError.PermissionDenied, backend)
             } catch (e: FileNotFoundException) {
+                return ProductionPdfResult.Failure(PdfOperationError.ProcessingFailure(cause = e), backend)
+            } catch (_: EOFException) {
+                return ProductionPdfResult.Failure(PdfOperationError.CorruptedDocument, backend)
+            } catch (e: IOException) {
                 return ProductionPdfResult.Failure(PdfOperationError.ProcessingFailure(cause = e), backend)
             }
 
