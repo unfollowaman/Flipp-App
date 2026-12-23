@@ -35,7 +35,8 @@ class InProcessSafDocumentsProvider : ContentProvider() {
         var persistable: Boolean = true,
         var simulateIoErrorOnRead: Boolean = false,
         var simulateSlowPipeForCancel: Boolean = false,
-        var deleted: Boolean = false
+        var deleted: Boolean = false,
+        val onFirstBytesFlushed: Runnable? = null
     )
 
     override fun onCreate(): Boolean = true
@@ -102,8 +103,8 @@ class InProcessSafDocumentsProvider : ContentProvider() {
         if (!wantsWrite && entry.simulateIoErrorOnRead) {
             val pipe = ParcelFileDescriptor.createPipe()
             val writeEnd = pipe[1]
-            // Write partial PDF header then close writer asynchronously/immediately to trigger pipe EOF/IO failure or force broken pipe
-            Thread {
+            // Write partial PDF header then close writer immediately to trigger broken-pipe EOF
+            val writerThread = Thread({
                 try {
                     ParcelFileDescriptor.AutoCloseOutputStream(writeEnd).use { out ->
                         out.write("%PDF-1.7\n%BROKEN_PIPE".toByteArray())
@@ -111,7 +112,31 @@ class InProcessSafDocumentsProvider : ContentProvider() {
                     }
                 } catch (_: IOException) {
                 }
-            }.start()
+            }, "saf-broken-pipe-$docId")
+            activePipeThreads.add(writerThread)
+            writerThread.start()
+            return pipe[0]
+        }
+
+        if (!wantsWrite && entry.simulateSlowPipeForCancel) {
+            val pipe = ParcelFileDescriptor.createPipe()
+            val writeEnd = pipe[1]
+            val writerThread = Thread({
+                try {
+                    ParcelFileDescriptor.AutoCloseOutputStream(writeEnd).use { out ->
+                        out.write("%PDF-1.7\n".toByteArray())
+                        out.flush()
+                        entry.onFirstBytesFlushed?.run()
+                        try {
+                            Thread.sleep(5_000L)
+                        } catch (_: InterruptedException) {
+                        }
+                    }
+                } catch (_: IOException) {
+                }
+            }, "saf-cancel-pipe-$docId")
+            activePipeThreads.add(writerThread)
+            writerThread.start()
             return pipe[0]
         }
 
@@ -132,21 +157,39 @@ class InProcessSafDocumentsProvider : ContentProvider() {
         const val AUTHORITY = "com.aistudio.flipp.zkxqpv.test.safprovider"
 
         val entries = ConcurrentHashMap<String, Entry>()
+        val persistedDocumentIds = ConcurrentHashMap.newKeySet<String>()
+        val activePipeThreads = java.util.concurrent.CopyOnWriteArrayList<Thread>()
         val openCount = AtomicInteger(0)
 
         fun buildUri(documentId: String): Uri = DocumentsContract.buildDocumentUri(AUTHORITY, documentId)
 
         fun register(entry: Entry): Uri {
             entries[entry.documentId] = entry
+            if (entry.persistable && entry.readGranted) {
+                persistedDocumentIds.add(entry.documentId)
+            }
             return buildUri(entry.documentId)
         }
 
         fun revokeRead(documentId: String) {
             entries[documentId]?.readGranted = false
+            persistedDocumentIds.remove(documentId)
         }
 
+        fun isPersisted(documentId: String): Boolean = persistedDocumentIds.contains(documentId)
+
         fun clearAll() {
+            for (t in activePipeThreads) {
+                t.interrupt()
+                try {
+                    t.join(1_000L)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+            }
+            activePipeThreads.clear()
             entries.clear()
+            persistedDocumentIds.clear()
             openCount.set(0)
         }
 

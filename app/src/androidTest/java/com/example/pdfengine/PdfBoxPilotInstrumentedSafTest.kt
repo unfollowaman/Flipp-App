@@ -236,9 +236,12 @@ class PdfBoxPilotInstrumentedSafTest {
             defaultRouter.unlockPdf(context, uriR6, pw6, ByteArrayOutputStream())
         }
         assertTrue(itextRes is ProductionPdfResult.Failure && itextRes.backend == ProductionPdfBackend.ITEXTG && itextRes.error == PdfOperationError.UnsupportedEncryption)
-        assertEquals(ProductionPdfBackend.ITEXTG, itext.inspectMetadata(context, uriR5, PilotPasswordCredential.fromTempString("ArtSingle#5")).let {
-            if (it is ProductionPdfResult.Success) it.backend else ProductionPdfBackend.ITEXTG
-        })
+        val itextMetaRes = PilotPasswordCredential.fromTempString("ArtSingle#5").use { pw5 ->
+            itext.inspectMetadata(context, uriR5, pw5)
+        }
+        assertTrue("Expected iTextG metadata Success on R=5, got $itextMetaRes", itextMetaRes is ProductionPdfResult.Success && itextMetaRes.backend == ProductionPdfBackend.ITEXTG)
+        assertTrue(InProcessSafDocumentsProvider.isPersisted("doc_r5"))
+        assertTrue(InProcessSafDocumentsProvider.isPersisted("doc_r6"))
         assertZeroScratchLeftovers()
     }
 
@@ -265,8 +268,10 @@ class PdfBoxPilotInstrumentedSafTest {
         assertTrue(textA is ProductionPdfResult.Success && textA.value.contains("UNIQUE_CONTENT_ALPHA"))
         assertTrue(textB is ProductionPdfResult.Success && textB.value.contains("UNIQUE_CONTENT_BETA"))
 
-        // Revoked permission -> PermissionDenied
+        // Persisted grant verification before and after revocation -> PermissionDenied
+        assertTrue(InProcessSafDocumentsProvider.isPersisted("doc_dup_a"))
         InProcessSafDocumentsProvider.revokeRead("doc_dup_a")
+        assertFalse(InProcessSafDocumentsProvider.isPersisted("doc_dup_a"))
         val revokedRes = pdfBox.inspectMetadata(context, uriDupA)
         assertTrue(revokedRes is ProductionPdfResult.Failure && revokedRes.error == PdfOperationError.PermissionDenied)
 
@@ -277,12 +282,16 @@ class PdfBoxPilotInstrumentedSafTest {
         val missingRes = pdfBox.inspectMetadata(context, missingUri)
         assertTrue(missingRes is ProductionPdfResult.Failure && missingRes.error is PdfOperationError.ProcessingFailure)
 
-        // Provider pipe / broken read stream -> CorruptedDocument or ProcessingFailure (never crash)
+        // Provider broken pipe read stream -> exact CorruptedDocument or ProcessingFailure (never crash)
         val pipeUri = InProcessSafDocumentsProvider.register(
             InProcessSafDocumentsProvider.Entry("doc_pipe_err", "broken.pdf", "application/pdf", null, simulateIoErrorOnRead = true)
         )
         val pipeRes = pdfBox.inspectMetadata(context, pipeUri)
-        assertTrue(pipeRes is ProductionPdfResult.Failure)
+        assertTrue(
+            "Broken pipe expected CorruptedDocument or ProcessingFailure, got $pipeRes",
+            pipeRes is ProductionPdfResult.Failure &&
+                (pipeRes.error == PdfOperationError.CorruptedDocument || pipeRes.error is PdfOperationError.ProcessingFailure)
+        )
 
         // Read-only destination SecurityException on SAF output open
         val roFile = File(workDir, "ro_dest.pdf")
@@ -316,16 +325,28 @@ class PdfBoxPilotInstrumentedSafTest {
                 jpxDecodeRes.error.cause is MissingImageReaderException
         )
 
-        // Cooperative interruption throws CancellationException & cleans scratch
-        Thread.currentThread().interrupt()
+        // Deterministic mid-pipe SAF cooperative interruption throws CancellationException & cleans scratch
+        val readerThread = Thread.currentThread()
+        val slowPipeUri = InProcessSafDocumentsProvider.register(
+            InProcessSafDocumentsProvider.Entry(
+                documentId = "doc_slow_cancel",
+                displayName = "slow.pdf",
+                mimeType = "application/pdf",
+                file = null,
+                simulateSlowPipeForCancel = true,
+                onFirstBytesFlushed = Runnable { readerThread.interrupt() }
+            )
+        )
+        val cancelOut = ByteArrayOutputStream()
         try {
-            pdfBox.unlockPdf(context, uriDupB, null, ByteArrayOutputStream())
-            fail("Interrupted unlock must throw CancellationException")
+            pdfBox.unlockPdf(context, slowPipeUri, null, cancelOut)
+            fail("Interrupted mid-pipe unlock must throw CancellationException")
         } catch (_: CancellationException) {
-            // Expected
+            // Expected cooperative cancellation during SAF stream copy
         } finally {
             Thread.interrupted()
         }
+        assertEquals(0, cancelOut.size())
         assertZeroScratchLeftovers()
     }
 }
