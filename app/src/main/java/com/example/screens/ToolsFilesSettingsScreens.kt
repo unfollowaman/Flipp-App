@@ -68,6 +68,7 @@ import com.example.ScratchFileManager
 import com.example.loadImageThumbnail
 import com.example.loadPdfPageBitmap
 import com.example.ui.components.CandyComicSpark
+import com.example.search.ToolSearchEngine
 import com.example.ui.components.CandyFilterChip
 import com.example.ui.components.CandyIconButton
 import com.example.ui.components.CandyIcons
@@ -114,17 +115,14 @@ fun ToolsDirectoryScreen(
     var searchQuery by rememberSaveable { mutableStateOf(initialQuery) }
     var selectedCategory by rememberSaveable { mutableStateOf(ToolCategory.ALL) }
 
-    val filteredTools = remember(searchQuery, selectedCategory) {
-        val q = searchQuery.trim().lowercase()
-        FlippToolCatalog.allTools.filter { tool ->
-            val matchesCategory = selectedCategory == ToolCategory.ALL || tool.category == selectedCategory
-            val matchesQuery = q.isEmpty() ||
-                tool.title.lowercase().contains(q) ||
-                tool.description.lowercase().contains(q) ||
-                tool.badge.lowercase().contains(q)
-            matchesCategory && matchesQuery
-        }
+    val searchResponse = remember(searchQuery, selectedCategory) {
+        ToolSearchEngine.search(
+            query = searchQuery,
+            selectedCategory = selectedCategory,
+            catalog = FlippToolCatalog.allTools
+        )
     }
+    val filteredTools = searchResponse.tools
 
     Box(
         modifier = Modifier
@@ -201,6 +199,7 @@ fun ToolsDirectoryScreen(
             }
 
             if (filteredTools.isEmpty()) {
+                val crossMatches = searchResponse.crossCategoryMatches
                 CandyShadowSurface(
                     modifier = Modifier.fillMaxWidth(),
                     containerColor = colors.surfaceContainerLow,
@@ -216,27 +215,68 @@ fun ToolsDirectoryScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
                     ) {
-                        Text(
-                            text = "No matching tools",
-                            style = FlippTheme.typography.titleLg,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Try a different keyword or reset the category filter.",
-                            style = FlippTheme.typography.bodyMd,
-                            color = colors.onSurfaceVariant
-                        )
-                        CandyPillButton(
-                            text = "Reset Filters",
-                            onClick = {
-                                searchQuery = ""
-                                selectedCategory = ToolCategory.ALL
-                            },
-                            testTag = "reset_tool_filters_button"
-                        )
+                        if (crossMatches.isNotEmpty()) {
+                            Text(
+                                text = "None in ${selectedCategory.label}",
+                                style = FlippTheme.typography.titleLg,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Found ${crossMatches.size} matching ${if (crossMatches.size == 1) "tool" else "tools"} in other categories (${crossMatches.first().tool.title}).",
+                                style = FlippTheme.typography.bodyMd,
+                                color = colors.onSurfaceVariant
+                            )
+                            CandyPillButton(
+                                text = "Show in All Tools",
+                                onClick = { selectedCategory = ToolCategory.ALL },
+                                containerColor = colors.candyYellow,
+                                contentColor = InkColor,
+                                testTag = "tools_cross_category_rescue_button"
+                            )
+                        } else {
+                            Text(
+                                text = "No matching tools",
+                                style = FlippTheme.typography.titleLg,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Try a task like \"shrink\", \"join\", \"lock\", or clear the filter.",
+                                style = FlippTheme.typography.bodyMd,
+                                color = colors.onSurfaceVariant
+                            )
+                            CandyPillButton(
+                                text = "Reset Filters",
+                                onClick = {
+                                    searchQuery = ""
+                                    selectedCategory = ToolCategory.ALL
+                                },
+                                testTag = "reset_tool_filters_button"
+                            )
+                        }
                     }
                 }
             } else {
+                val topReason = searchResponse.results.firstOrNull()?.matchReason
+                if (searchQuery.isNotBlank() && topReason != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(FlippRadius.Default))
+                            .background(colors.candyYellow)
+                            .border(FlippBorders.Compact, InkColor, RoundedCornerShape(FlippRadius.Default))
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("tools_search_suggestion_banner"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Best match: ${filteredTools.first().title} • $topReason",
+                            style = FlippTheme.typography.labelSm,
+                            color = InkColor
+                        )
+                    }
+                }
+
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)

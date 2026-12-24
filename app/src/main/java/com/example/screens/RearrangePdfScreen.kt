@@ -2,27 +2,19 @@ package com.example
 
 import android.graphics.Bitmap
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -37,15 +29,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.CandyPillButton
-import com.example.ui.components.CandyShadowSurface
+import com.example.ui.components.RearrangeLayoutMode
+import com.example.ui.components.RearrangeLayoutToggle
+import com.example.ui.components.RearrangePageGridView
+import com.example.ui.components.RearrangePageListView
 import com.example.ui.components.StitchCompletionCard
 import com.example.ui.components.StitchErrorCard
 import com.example.ui.components.StitchInlineProgressCard
@@ -61,18 +55,13 @@ import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
-import com.example.ui.theme.FlippShadow
-import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
-import com.example.PdfErrorMapper
-import com.example.toUserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
 
 @Composable
 fun RearrangePdfScreen(
@@ -82,6 +71,7 @@ fun RearrangePdfScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
+    val haptic = LocalHapticFeedback.current
 
     // 1: Idle, 2: Reorder, 3: Processing, 4: Completed, 5: Error
     var stage by rememberSaveable { mutableIntStateOf(if (initialUri != null) 2 else 1) }
@@ -91,6 +81,8 @@ fun RearrangePdfScreen(
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
     val thumbnails = remember { mutableStateListOf<Bitmap>() }
     var pageOrderList by rememberSaveable { mutableStateOf<List<Int>>(emptyList()) }
+    var layoutMode by rememberSaveable { mutableStateOf(RearrangeLayoutMode.LIST) }
+    var liftedPositionIndex by rememberSaveable { mutableStateOf<Int?>(null) }
 
     val progressController = rememberToolProgressController()
     var errorMessage by rememberSaveable { mutableStateOf("") }
@@ -150,6 +142,41 @@ fun RearrangePdfScreen(
         }
     }
 
+    fun triggerMoveHaptic() {
+        try {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun movePage(fromIndex: Int, toIndex: Int) {
+        if (fromIndex == toIndex || fromIndex !in pageOrderList.indices || toIndex !in pageOrderList.indices) return
+        val updated = pageOrderList.toMutableList()
+        val item = updated.removeAt(fromIndex)
+        updated.add(toIndex, item)
+        pageOrderList = updated
+        liftedPositionIndex = null
+        triggerMoveHaptic()
+    }
+
+    fun handleCardTap(positionIndex: Int) {
+        if (pageOrderList.size <= 1) return
+        val lifted = liftedPositionIndex?.takeIf { it in pageOrderList.indices }
+        when {
+            lifted == null -> {
+                liftedPositionIndex = positionIndex
+                triggerMoveHaptic()
+            }
+            lifted == positionIndex -> {
+                liftedPositionIndex = null
+                triggerMoveHaptic()
+            }
+            else -> {
+                movePage(lifted, positionIndex)
+            }
+        }
+    }
+
     fun resetState() {
         activeRunToken += 1
         activeJob?.cancel()
@@ -157,6 +184,7 @@ fun RearrangePdfScreen(
         thumbnails.forEach { if (!it.isRecycled) it.recycle() }
         thumbnails.clear()
         pageOrderList = emptyList()
+        liftedPositionIndex = null
         tempReorderedFileState.clear()
         selectedPdfUri = null
         pdfFileName = ""
@@ -175,6 +203,7 @@ fun RearrangePdfScreen(
                 val pickToken = ++activeRunToken
                 activeJob?.cancel()
                 selectedPdfUri = uri
+                liftedPositionIndex = null
                 savedNotice = null
                 tempReorderedFileState.clear()
 
@@ -196,6 +225,7 @@ fun RearrangePdfScreen(
                             pdfFileSize = resolvedSize
                             totalPages = count
                             pageOrderList = (1..count).toList()
+                            liftedPositionIndex = null
                             stage = 2
                         }
                     } catch (e: CancellationException) {
@@ -233,6 +263,7 @@ fun RearrangePdfScreen(
         if (stage == 3) return
         val uri = selectedPdfUri ?: return
         if (pageOrderList.isEmpty()) return
+        liftedPositionIndex = null
         val runToken = ++activeRunToken
         activeJob?.cancel()
         val orderSnapshot = pageOrderList.toList()
@@ -329,7 +360,7 @@ fun RearrangePdfScreen(
                             icon = CandyIcons.SwapVert,
                             badgeColor = colors.candyYellow,
                             title = "Move pages freely",
-                            description = "Shift pages up or down in one tap."
+                            description = "Shift pages in list or grid view in one tap."
                         ),
                         ToolFeatureHighlight(
                             icon = Icons.Rounded.Refresh,
@@ -348,9 +379,12 @@ fun RearrangePdfScreen(
             }
 
             2 -> {
+                val activeLiftedIndex = liftedPositionIndex?.takeIf { it in pageOrderList.indices }
+                val canReorder = pageOrderList.size > 1
+
                 StitchSelectedDocumentCard(
                     fileName = pdfFileName.ifEmpty { "document.pdf" },
-                    metadata = "$totalPages pages • Tap arrows to reorder",
+                    metadata = "$totalPages pages • Switch List or Grid to reorder",
                     badgeIcon = CandyIcons.Description,
                     badgeColor = colors.candyMint,
                     containerColor = colors.candyLavender,
@@ -363,13 +397,16 @@ fun RearrangePdfScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
                             text = "Page order",
                             style = FlippTheme.typography.titleLg,
-                            color = InkColor
+                            color = InkColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Box(
                             modifier = Modifier
@@ -380,15 +417,59 @@ fun RearrangePdfScreen(
                             Text(
                                 text = "$totalPages PAGES",
                                 style = FlippTheme.typography.labelSm,
-                                color = InkColor
+                                color = InkColor,
+                                maxLines = 1
                             )
                         }
+                    }
+
+                    RearrangeLayoutToggle(
+                        selectedMode = layoutMode,
+                        onModeSelected = { layoutMode = it }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val hintText = when {
+                        activeLiftedIndex != null -> {
+                            val liftedPage = pageOrderList[activeLiftedIndex]
+                            "Moving p.$liftedPage — tap a slot"
+                        }
+                        canReorder -> "Tap card or arrows to move"
+                        else -> "Single page document"
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                            .background(
+                                if (activeLiftedIndex != null) colors.candyYellow else colors.surfaceContainerLow,
+                                RoundedCornerShape(FlippRadius.Default)
+                            )
+                            .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default))
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = hintText,
+                            style = FlippTheme.typography.labelSm,
+                            color = InkColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         CandyPillButton(
                             text = "Reverse",
-                            onClick = { pageOrderList = pageOrderList.reversed() },
+                            onClick = {
+                                liftedPositionIndex = null
+                                pageOrderList = pageOrderList.reversed()
+                                triggerMoveHaptic()
+                            },
                             containerColor = colors.surfaceContainerLow,
                             contentColor = InkColor,
                             visualHeight = 36.dp,
@@ -396,7 +477,11 @@ fun RearrangePdfScreen(
                         )
                         CandyPillButton(
                             text = "Reset",
-                            onClick = { pageOrderList = (1..totalPages).toList() },
+                            onClick = {
+                                liftedPositionIndex = null
+                                pageOrderList = (1..totalPages).toList()
+                                triggerMoveHaptic()
+                            },
                             containerColor = colors.surfaceContainerLowest,
                             contentColor = InkColor,
                             visualHeight = 36.dp,
@@ -405,139 +490,28 @@ fun RearrangePdfScreen(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)) {
-                    pageOrderList.forEachIndexed { positionIndex, originalPageNum ->
-                        val bitmap = thumbnails.getOrNull(originalPageNum - 1)
-                        val posLabel = String.format(Locale.US, "%02d", positionIndex + 1)
-
-                        CandyShadowSurface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("rearrange_page_row_$positionIndex"),
-                            containerColor = colors.surfaceContainerLowest,
-                            shadowOffset = FlippShadow.Sm,
-                            shape = RoundedCornerShape(FlippRadius.Xl)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .background(badgePalette[positionIndex % badgePalette.size], CircleShape)
-                                            .border(FlippBorders.Ui, InkColor, CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = posLabel,
-                                            style = FlippTheme.typography.monoSm,
-                                            color = InkColor
-                                        )
-                                    }
-
-                                    if (bitmap != null && !bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0) {
-                                        Image(
-                                            bitmap = bitmap.asImageBitmap(),
-                                            contentDescription = "Preview of original page $originalPageNum",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(width = 34.dp, height = 44.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .border(1.5.dp, InkColor, RoundedCornerShape(8.dp))
-                                        )
-                                    }
-
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Page $originalPageNum",
-                                            style = FlippTheme.typography.titleMd,
-                                            color = InkColor
-                                        )
-                                        Text(
-                                            text = if (positionIndex + 1 == originalPageNum) {
-                                                "Position ${positionIndex + 1} of $totalPages"
-                                            } else {
-                                                "Moved from p.$originalPageNum → #${positionIndex + 1}"
-                                            },
-                                            style = FlippTheme.typography.bodyMd,
-                                            color = colors.onSurfaceVariant
-                                        )
-                                    }
-                                }
-
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    IconButton(
-                                        onClick = {
-                                            if (positionIndex > 0) {
-                                                val updated = pageOrderList.toMutableList()
-                                                val item = updated.removeAt(positionIndex)
-                                                updated.add(positionIndex - 1, item)
-                                                pageOrderList = updated
-                                            }
-                                        },
-                                        enabled = positionIndex > 0,
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(36.dp)
-                                                .background(
-                                                    if (positionIndex > 0) colors.candyMint else colors.surfaceContainerLow,
-                                                    CircleShape
-                                                )
-                                                .border(FlippBorders.Ui, InkColor, CircleShape),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.KeyboardArrowUp,
-                                                contentDescription = "Move page $originalPageNum up",
-                                                tint = if (positionIndex > 0) InkColor else colors.outlineVariant
-                                            )
-                                        }
-                                    }
-
-                                    IconButton(
-                                        onClick = {
-                                            if (positionIndex < pageOrderList.lastIndex) {
-                                                val updated = pageOrderList.toMutableList()
-                                                val item = updated.removeAt(positionIndex)
-                                                updated.add(positionIndex + 1, item)
-                                                pageOrderList = updated
-                                            }
-                                        },
-                                        enabled = positionIndex < pageOrderList.lastIndex,
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(36.dp)
-                                                .background(
-                                                    if (positionIndex < pageOrderList.lastIndex) colors.candyMint else colors.surfaceContainerLow,
-                                                    CircleShape
-                                                )
-                                                .border(FlippBorders.Ui, InkColor, CircleShape),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                                contentDescription = "Move page $originalPageNum down",
-                                                tint = if (positionIndex < pageOrderList.lastIndex) InkColor else colors.outlineVariant
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                if (layoutMode == RearrangeLayoutMode.LIST) {
+                    RearrangePageListView(
+                        pageOrderList = pageOrderList,
+                        thumbnails = thumbnails,
+                        totalPages = totalPages,
+                        activeLiftedIndex = activeLiftedIndex,
+                        canReorder = canReorder,
+                        badgePalette = badgePalette,
+                        onCardTap = ::handleCardTap,
+                        onMovePage = ::movePage
+                    )
+                } else {
+                    RearrangePageGridView(
+                        pageOrderList = pageOrderList,
+                        thumbnails = thumbnails,
+                        totalPages = totalPages,
+                        activeLiftedIndex = activeLiftedIndex,
+                        canReorder = canReorder,
+                        badgePalette = badgePalette,
+                        onCardTap = ::handleCardTap,
+                        onMovePage = ::movePage
+                    )
                 }
             }
 

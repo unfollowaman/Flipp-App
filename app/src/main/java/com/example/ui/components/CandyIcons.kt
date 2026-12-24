@@ -227,6 +227,19 @@ object CandyIcons {
         }
     }
 
+    val ViewList: ImageVector by lazy {
+        buildIcon("ViewList") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(3f, 5f); verticalLineTo(9f); horizontalLineTo(7f); verticalLineTo(5f); close()
+                moveTo(9f, 5f); verticalLineTo(9f); horizontalLineTo(21f); verticalLineTo(5f); close()
+                moveTo(3f, 10.5f); verticalLineTo(14.5f); horizontalLineTo(7f); verticalLineTo(10.5f); close()
+                moveTo(9f, 10.5f); verticalLineTo(14.5f); horizontalLineTo(21f); verticalLineTo(10.5f); close()
+                moveTo(3f, 16f); verticalLineTo(20f); horizontalLineTo(7f); verticalLineTo(16f); close()
+                moveTo(9f, 16f); verticalLineTo(20f); horizontalLineTo(21f); verticalLineTo(16f); close()
+            }
+        }
+    }
+
     val Folder: ImageVector by lazy {
         buildIcon("Folder") {
             path(fill = SolidColor(Color.Black)) {
