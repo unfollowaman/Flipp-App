@@ -59,6 +59,7 @@ import com.example.ui.components.StitchToolEmptyState
 import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
+import com.example.ui.components.WatermarkLivePreviewCard
 import com.example.ui.components.formatByteSize
 import com.example.ui.components.rememberToolProgressController
 import com.example.ui.components.saveScratchArtifactToUri
@@ -104,6 +105,7 @@ fun AddWatermarkScreen(
     var fileName by rememberSaveable { mutableStateOf("") }
     var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
+    var previewPageIndex by rememberSaveable { mutableIntStateOf(0) }
     var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Shared & PDF watermark settings
@@ -171,6 +173,7 @@ fun AddWatermarkScreen(
         fileName = ""
         fileSizeStr = null
         totalPages = 1
+        previewPageIndex = 0
         savedNotice = null
         watermarkImageUriString = null
         tempResultFileState.clear()
@@ -209,6 +212,7 @@ fun AddWatermarkScreen(
                         fileName = resolvedName
                         fileSizeStr = resolvedSize
                         totalPages = pages
+                        previewPageIndex = 0
                         stage = 2
                     }
                 }
@@ -443,6 +447,25 @@ fun AddWatermarkScreen(
                     badgeIcon = if (isPdfTarget) CandyIcons.Description else CandyIcons.Image,
                     badgeColor = CandyPink,
                     containerColor = CandyLavender
+                )
+
+                WatermarkLivePreviewCard(
+                    fileUri = selectedFileUri,
+                    isPdfTarget = isPdfTarget,
+                    totalPages = totalPages,
+                    previewPageIndex = previewPageIndex,
+                    onPreviewPageChange = { previewPageIndex = it },
+                    watermarkText = watermarkText,
+                    pdfPlacementLabel = pdfPlacement.label,
+                    pdfRotation = pdfPlacement.rotation,
+                    pdfTiled = pdfPlacement.tiled,
+                    fontSize = fontSize,
+                    opacity = opacity,
+                    imageWatermarkType = imageWatermarkType,
+                    watermarkImageUri = watermarkImageUri,
+                    textColorHex = textColorHex,
+                    imageRotation = imageRotation,
+                    imagePosition = imagePosition
                 )
 
                 StitchConfigCard {

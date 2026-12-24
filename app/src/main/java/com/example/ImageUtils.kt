@@ -179,9 +179,10 @@ object ImageUtils {
     ): Bitmap? {
         val orientation = readExifOrientation(context, uri)
         val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
+        val boundsStream = context.contentResolver.openInputStream(uri) ?: return null
+        boundsStream.use { stream ->
             BitmapFactory.decodeStream(stream, null, boundsOptions)
-        } ?: return null
+        }
 
         val origWidth = boundsOptions.outWidth
         val origHeight = boundsOptions.outHeight
