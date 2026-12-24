@@ -915,34 +915,37 @@ object PdfUtils {
     }
 
     /**
-     * Compresses a PDF file using full object stream compression.
+     * Compresses a PDF file using image XObject optimization (downscaling/JPEG re-encoding for
+     * RECOMMENDED/MAXIMUM) plus full object stream compression (or strict pixel-identical LOSSLESS).
      * Note: Rejects password-protected PDFs rather than bypassing owner permissions with global static flags.
      */
     fun compressPdf(
         context: Context,
         pdfUri: Uri,
-        level: String = "RECOMMENDED", // "RECOMMENDED", "MAXIMUM"
+        level: String = "RECOMMENDED", // "LOSSLESS", "RECOMMENDED", "MAXIMUM"
         outputStream: OutputStream
     ) {
-        val stream = context.contentResolver.openInputStream(pdfUri)
-            ?: throw Exception("Failed to open input stream")
-        stream.use { s ->
-            val reader = PdfReader(s)
-            try {
-                val bufferedOut = outputStream.buffered()
-                val stamper = PdfStamper(reader, bufferedOut)
-                try {
-                    stamper.setFullCompression()
-                    stamper.writer.compressionLevel = if (level.uppercase() == "MAXIMUM") 9 else 6
-                } finally {
-                    stamper.close()
-                }
-                bufferedOut.flush()
-            } finally {
-                reader.close()
-            }
-        }
+        PdfCompressionEngine.compress(
+            context = context,
+            pdfUri = pdfUri,
+            level = level,
+            outputStream = outputStream
+        )
     }
+
+    fun compressPdfWithMetrics(
+        context: Context,
+        pdfUri: Uri,
+        level: String = "RECOMMENDED",
+        outputStream: OutputStream,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): PdfCompressionMetrics = PdfCompressionEngine.compress(
+        context = context,
+        pdfUri = pdfUri,
+        level = level,
+        outputStream = outputStream,
+        onProgress = onProgress
+    )
 
     /**
      * Converts a PDF to an offline-compatible Word .docx document.

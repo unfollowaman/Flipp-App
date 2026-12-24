@@ -2317,6 +2317,67 @@ fun loadPdfThumbnails(context: Context, pdfUri: Uri, maxPages: Int = 4): List<Bi
     }
 }
 
+/**
+ * Renders a contiguous range `[startPage, startPage + count)` of zero-based PDF pages
+ * into compact thumbnails without capping a document to its first 4 pages.
+ */
+fun loadPdfThumbnailRange(
+    context: Context,
+    pdfUri: Uri,
+    startPage: Int,
+    count: Int,
+    maxThumbEdge: Int = 360
+): Map<Int, Bitmap> {
+    if (startPage < 0 || count <= 0) return emptyMap()
+    val rendered = LinkedHashMap<Int, Bitmap>(count)
+    try {
+        context.contentResolver.openFileDescriptor(pdfUri, "r")?.use { pfd ->
+            val renderer = try {
+                PdfRenderer(pfd)
+            } catch (_: SecurityException) {
+                return emptyMap()
+            }
+            try {
+                val endExclusive = minOf(renderer.pageCount, startPage + count)
+                for (pageIndex in startPage until endExclusive) {
+                    if (Thread.currentThread().isInterrupted) break
+                    val page = renderer.openPage(pageIndex)
+                    try {
+                        val rawW = (page.width / 2).coerceAtLeast(1)
+                        val rawH = (page.height / 2).coerceAtLeast(1)
+                        val longest = maxOf(rawW, rawH)
+                        val scale = if (longest > maxThumbEdge) maxThumbEdge.toFloat() / longest.toFloat() else 1f
+                        val width = (rawW * scale).toInt().coerceAtLeast(1)
+                        val height = (rawH * scale).toInt().coerceAtLeast(1)
+                        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                        try {
+                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            rendered[pageIndex] = bitmap
+                        } catch (t: Throwable) {
+                            if (!bitmap.isRecycled) bitmap.recycle()
+                            throw t
+                        }
+                    } finally {
+                        page.close()
+                    }
+                }
+            } finally {
+                renderer.close()
+            }
+        }
+        return rendered
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        rendered.values.forEach { if (!it.isRecycled) it.recycle() }
+        rendered.clear()
+        throw e
+    } catch (t: Throwable) {
+        rendered.values.forEach { if (!it.isRecycled) it.recycle() }
+        rendered.clear()
+        AppLogger.e("UiComponents", "Error loading PDF thumbnail range", t)
+        return emptyMap()
+    }
+}
+
 fun loadPdfPageBitmap(context: Context, pdfUri: Uri, pageIndex: Int): Bitmap? {
     val maxPageEdge = 1600
     return try {

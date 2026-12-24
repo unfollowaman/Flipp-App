@@ -1,9 +1,7 @@
 package com.example
 
-import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -12,13 +10,19 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -29,18 +33,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.StitchCompletionCard
@@ -58,16 +69,21 @@ import com.example.ui.components.formatByteSize
 import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
+import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
-import com.example.PdfErrorMapper
-import com.example.toUserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
+
+private const val MAX_CACHED_PREVIEW_PAGES = 28
+private const val PREVIEW_BATCH_SIZE = 8
 
 @Composable
 fun CompressPdfScreen(
@@ -85,9 +101,15 @@ fun CompressPdfScreen(
     var originalSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
     var compressedSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
-    val thumbnails = remember { mutableStateListOf<Bitmap>() }
+    var selectedPresetName by rememberSaveable { mutableStateOf(PdfCompressionPreset.RECOMMENDED.apiLevel) }
+    var optimizedImageCount by rememberSaveable { mutableIntStateOf(0) }
+
+    // Bounded lazy page thumbnail cache keyed by 0-based page index (never capped to 4 pages)
+    val pageThumbnails = remember { mutableStateMapOf<Int, ImageBitmap>() }
+    val previewListState = rememberLazyListState()
 
     var progressVal by remember { mutableFloatStateOf(0f) }
+    var progressDetail by remember { mutableStateOf("Preparing document optimization...") }
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
     var activeRunToken by remember { mutableIntStateOf(0) }
@@ -95,6 +117,10 @@ fun CompressPdfScreen(
 
     val tempCompressedFileState = rememberToolScratchArtifactState("compress_pdf")
     var tempCompressedFile by tempCompressedFileState
+
+    val selectedPreset = remember(selectedPresetName) {
+        PdfCompressionPreset.fromLevelString(selectedPresetName)
+    }
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && pdfFileName.isEmpty()) {
@@ -118,27 +144,57 @@ fun CompressPdfScreen(
         }
     }
 
-    LaunchedEffect(stage, selectedPdfUri) {
+    // Stream thumbnails on demand as the user scrolls through all pages in the PDF.
+    LaunchedEffect(stage, selectedPdfUri, totalPages) {
         val uri = selectedPdfUri
-        if (stage == 2 && uri != null && thumbnails.isEmpty()) {
-            try {
-                val thumbs = withContext(Dispatchers.IO) {
-                    loadPdfThumbnails(context, uri, maxPages = 4)
-                }
-                thumbnails.forEach { if (!it.isRecycled) it.recycle() }
-                thumbnails.clear()
-                thumbnails.addAll(thumbs)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
+        if (stage != 2 || uri == null || totalPages <= 0) return@LaunchedEffect
+
+        snapshotFlow {
+            val visible = previewListState.layoutInfo.visibleItemsInfo
+            if (visible.isEmpty()) {
+                0 to minOf(totalPages - 1, PREVIEW_BATCH_SIZE - 1)
+            } else {
+                visible.first().index to visible.last().index
             }
         }
+            .distinctUntilChanged()
+            .collectLatest { (firstVisible, lastVisible) ->
+                val windowStart = (firstVisible - 2).coerceAtLeast(0)
+                val windowEnd = (lastVisible + PREVIEW_BATCH_SIZE).coerceAtMost(totalPages - 1)
+                val missingIndices = (windowStart..windowEnd).filter { idx -> !pageThumbnails.containsKey(idx) }
+                if (missingIndices.isEmpty()) return@collectLatest
+
+                val batchStart = missingIndices.first()
+                val batchEnd = (missingIndices.last()).coerceAtMost(batchStart + PREVIEW_BATCH_SIZE - 1)
+                val batchCount = (batchEnd - batchStart + 1).coerceAtLeast(1)
+
+                val rendered = withContext(Dispatchers.IO) {
+                    loadPdfThumbnailRange(
+                        context = context,
+                        pdfUri = uri,
+                        startPage = batchStart,
+                        count = batchCount,
+                        maxThumbEdge = 360
+                    )
+                }
+                if (rendered.isNotEmpty() && selectedPdfUri == uri) {
+                    rendered.forEach { (idx, bmp) ->
+                        pageThumbnails[idx] = bmp.asImageBitmap()
+                    }
+                    if (pageThumbnails.size > MAX_CACHED_PREVIEW_PAGES) {
+                        val anchor = (firstVisible + lastVisible) / 2
+                        val toRemove = pageThumbnails.keys
+                            .sortedByDescending { abs(it - anchor) }
+                            .take(pageThumbnails.size - MAX_CACHED_PREVIEW_PAGES)
+                        toRemove.forEach { pageThumbnails.remove(it) }
+                    }
+                }
+            }
     }
 
     DisposableEffect(Unit) {
         onDispose {
-            thumbnails.forEach { if (!it.isRecycled) it.recycle() }
-            thumbnails.clear()
+            pageThumbnails.clear()
         }
     }
 
@@ -152,15 +208,16 @@ fun CompressPdfScreen(
         activeRunToken += 1
         activeJob?.cancel()
         activeJob = null
-        thumbnails.forEach { if (!it.isRecycled) it.recycle() }
-        thumbnails.clear()
+        pageThumbnails.clear()
         tempCompressedFileState.clear()
         selectedPdfUri = null
         pdfFileName = ""
         originalSizeBytes = 0L
         compressedSizeBytes = 0L
+        optimizedImageCount = 0
         totalPages = 1
         progressVal = 0f
+        progressDetail = "Preparing document optimization..."
         errorMessage = ""
         savedNotice = null
         stage = 1
@@ -172,6 +229,7 @@ fun CompressPdfScreen(
             if (uri != null) {
                 val pickToken = ++activeRunToken
                 activeJob?.cancel()
+                pageThumbnails.clear()
                 selectedPdfUri = uri
                 savedNotice = null
                 tempCompressedFileState.clear()
@@ -189,18 +247,18 @@ fun CompressPdfScreen(
                         }
                     } catch (_: Exception) {
                     }
+                    if (resolvedSize <= 0L) {
+                        resolvedSize = try {
+                            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length.coerceAtLeast(0L) } ?: 0L
+                        } catch (_: Exception) {
+                            0L
+                        }
+                    }
 
                     try {
-                        val count = PdfUtils.getPdfPageCount(context, uri)
-                        val thumbs = loadPdfThumbnails(context, uri, maxPages = 4)
+                        val count = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
                         withContext(Dispatchers.Main) {
-                            if (pickToken != activeRunToken) {
-                                thumbs.forEach { if (!it.isRecycled) it.recycle() }
-                                return@withContext
-                            }
-                            thumbnails.forEach { if (!it.isRecycled) it.recycle() }
-                            thumbnails.clear()
-                            thumbnails.addAll(thumbs)
+                            if (pickToken != activeRunToken) return@withContext
                             pdfFileName = resolvedName
                             originalSizeBytes = resolvedSize
                             totalPages = count
@@ -247,16 +305,33 @@ fun CompressPdfScreen(
         val runToken = ++activeRunToken
         activeJob?.cancel()
         stage = 3
-        progressVal = 0.35f
+        progressVal = 0.08f
+        progressDetail = "Reading PDF structure..."
         savedNotice = null
+        optimizedImageCount = 0
 
         activeJob = coroutineScope.launch(Dispatchers.IO) {
+            var lastPostedProgress = 0.08f
             try {
+                var metrics: PdfCompressionMetrics? = null
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "compressed_document_", ".pdf") { fos ->
-                    PdfUtils.compressPdf(
+                    metrics = PdfUtils.compressPdfWithMetrics(
                         context = context,
                         pdfUri = uri,
-                        outputStream = fos
+                        level = selectedPreset.apiLevel,
+                        outputStream = fos,
+                        onProgress = { prog, msg ->
+                            val delta = prog - lastPostedProgress
+                            if (delta >= 0.04f || prog >= 0.99f) {
+                                lastPostedProgress = prog
+                                coroutineScope.launch(Dispatchers.Main) {
+                                    if (runToken == activeRunToken && stage == 3) {
+                                        progressVal = prog
+                                        progressDetail = msg
+                                    }
+                                }
+                            }
+                        }
                     )
                 }
                 if (runToken != activeRunToken) {
@@ -267,8 +342,13 @@ fun CompressPdfScreen(
                 tempCompressedFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
+                    if (originalSizeBytes <= 0L && metrics != null) {
+                        originalSizeBytes = metrics!!.originalBytes
+                    }
                     compressedSizeBytes = newSize
+                    optimizedImageCount = metrics?.imagesOptimized ?: 0
                     progressVal = 1f
+                    progressDetail = "Optimization complete"
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -320,25 +400,25 @@ fun CompressPdfScreen(
                 StitchToolEmptyState(
                     heroKind = ToolHeroKind.COMPRESS,
                     title = "Compress PDF",
-                    subtitle = "Optimize PDF object streams right on your device without losing visual clarity.",
+                    subtitle = "Shrink oversized PDFs by optimizing embedded images and internal streams right on your device.",
                     primaryButtonText = "Choose PDF",
                     primaryButtonIcon = CandyIcons.Compress,
                     onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
                     showDashedDropZone = true,
                     dropZoneTitle = "Tap to choose a PDF",
-                    dropZoneSubtitle = "100% offline • Lossless stream compression",
+                    dropZoneSubtitle = "100% offline • Balanced, Maximum, or Lossless",
                     featureRows = listOf(
                         ToolFeatureHighlight(
                             icon = CandyIcons.Compress,
                             badgeColor = colors.candyYellow,
-                            title = "Lossless stream optimization",
-                            description = "Applies full PDF object-stream compression without blurring pages."
+                            title = "Smart image & stream compression",
+                            description = "Re-encodes heavy embedded images and packs PDF object streams rapidly."
                         ),
                         ToolFeatureHighlight(
                             icon = CandyIcons.Description,
                             badgeColor = colors.candyMint,
-                            title = "Exact size measurements",
-                            description = "See actual before and after file sizes once compression completes."
+                            title = "Full page gallery & exact metrics",
+                            description = "Browse every page before optimizing and inspect real byte savings."
                         ),
                         ToolFeatureHighlight(
                             icon = CandyIcons.ShieldCheck,
@@ -373,39 +453,177 @@ fun CompressPdfScreen(
                         verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
                     ) {
                         Text(
-                            text = "Lossless On-Device Optimization",
+                            text = "Compression Level",
                             style = FlippTheme.typography.titleLg,
                             color = InkColor
                         )
                         Text(
-                            text = "Re-packs internal PDF streams at maximum lossless deflate compression. Actual size reduction depends on how much uncompressed data the source PDF contains.",
+                            text = "Choose how aggressively embedded images and internal streams are compressed.",
                             style = FlippTheme.typography.bodyMd,
                             color = colors.onSurfaceVariant
                         )
+
+                        PdfCompressionPreset.entries.forEach { preset ->
+                            val isSelected = selectedPreset == preset
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .clip(RoundedCornerShape(FlippRadius.Md))
+                                    .background(
+                                        if (isSelected) colors.candyYellow.copy(alpha = 0.28f) else colors.surfaceContainerLow,
+                                        RoundedCornerShape(FlippRadius.Md)
+                                    )
+                                    .border(
+                                        width = if (isSelected) 2.dp else 1.dp,
+                                        color = if (isSelected) InkColor else colors.outlineVariant,
+                                        shape = RoundedCornerShape(FlippRadius.Md)
+                                    )
+                                    .selectable(
+                                        selected = isSelected,
+                                        role = Role.RadioButton,
+                                        onClick = { selectedPresetName = preset.apiLevel }
+                                    )
+                                    .testTag("compress_preset_${preset.apiLevel}")
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .border(2.dp, InkColor, CircleShape)
+                                        .padding(4.dp)
+                                ) {
+                                    if (isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(InkColor, CircleShape)
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = preset.title,
+                                            style = FlippTheme.typography.titleMd,
+                                            color = InkColor
+                                        )
+                                        if (preset == PdfCompressionPreset.RECOMMENDED) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .background(colors.candyMint, CircleShape)
+                                                    .border(1.dp, InkColor, CircleShape)
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Default",
+                                                    style = FlippTheme.typography.labelSm,
+                                                    color = InkColor
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = preset.subtitle,
+                                        style = FlippTheme.typography.bodyMd,
+                                        color = colors.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
-                if (thumbnails.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         text = "Page preview",
                         style = FlippTheme.typography.titleMd,
                         color = InkColor
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                    Box(
+                        modifier = Modifier
+                            .background(colors.surfaceContainerLowest, CircleShape)
+                            .border(FlippBorders.Ui, InkColor, CircleShape)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
-                        thumbnails.take(4).forEachIndexed { idx, bmp ->
-                            if (!bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
+                        Text(
+                            text = if (totalPages == 1) "1 page" else "All $totalPages pages",
+                            style = FlippTheme.typography.labelSm,
+                            color = InkColor
+                        )
+                    }
+                }
+
+                LazyRow(
+                    state = previewListState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("compress_pages_preview_list"),
+                    contentPadding = PaddingValues(end = FlippSpacing.GutterSm),
+                    horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                ) {
+                    items(count = totalPages, key = { idx -> idx }) { pageIndex ->
+                        val pageNumber = pageIndex + 1
+                        val thumb = pageThumbnails[pageIndex]
+                        Box(
+                            modifier = Modifier
+                                .width(92.dp)
+                                .height(124.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.surfaceContainerLowest)
+                                .border(FlippBorders.Ui, InkColor, RoundedCornerShape(14.dp))
+                                .testTag("compress_page_preview_$pageNumber")
+                                .semantics {
+                                    contentDescription = "Page $pageNumber preview"
+                                }
+                        ) {
+                            if (thumb != null) {
                                 Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = "Page ${idx + 1} preview",
+                                    bitmap = thumb,
+                                    contentDescription = null,
                                     contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Box(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .height(92.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .border(FlippBorders.Ui, InkColor, RoundedCornerShape(14.dp))
+                                        .fillMaxSize()
+                                        .background(colors.surfaceContainerLow),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "P$pageNumber",
+                                        style = FlippTheme.typography.labelMd,
+                                        color = colors.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Clip
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(6.dp)
+                                    .background(colors.candyYellow, CircleShape)
+                                    .border(1.dp, InkColor, CircleShape)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "$pageNumber",
+                                    style = FlippTheme.typography.labelSm,
+                                    color = InkColor
                                 )
                             }
                         }
@@ -415,9 +633,9 @@ fun CompressPdfScreen(
 
             3 -> {
                 StitchInlineProgressCard(
-                    label = "Optimizing PDF streams...",
+                    label = "Compressing PDF...",
                     progress = progressVal,
-                    detail = "Applying lossless full stream compression on device"
+                    detail = progressDetail
                 )
             }
 
@@ -437,7 +655,7 @@ fun CompressPdfScreen(
                     onShareClick = {
                         shareScratchArtifact(context, tempCompressedFile, "application/pdf", "Share optimized PDF")
                     },
-                    resetLabel = "Compress Another",
+                    resetLabel = "New File",
                     onResetClick = { resetState() },
                     savedNotice = savedNotice
                 )
@@ -500,20 +718,32 @@ fun CompressPdfScreen(
                                     text = if (measuredSavingsPercent > 0) {
                                         "-$measuredSavingsPercent% smaller"
                                     } else {
-                                        "Already tightly compressed"
+                                        "Already compact"
                                     },
                                     style = FlippTheme.typography.labelMd,
                                     color = if (measuredSavingsPercent > 0) colors.success else colors.onSurfaceVariant
                                 )
                             }
                         }
+                        if (optimizedImageCount > 0) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Images Optimized", style = FlippTheme.typography.bodyMd, color = colors.onSurfaceVariant)
+                                Text("$optimizedImageCount", style = FlippTheme.typography.monoSm, color = InkColor)
+                            }
+                        }
                     }
                 }
 
                 if (originalSizeBytes > 0L && measuredSavingsPercent == 0) {
-                    StitchInfoCallout(
-                        text = "This PDF's streams were already compressed, so lossless optimization produced minimal size change."
-                    )
+                    val hint = if (selectedPreset == PdfCompressionPreset.LOSSLESS) {
+                        "Lossless optimization preserves all pixels identically. Switch to Balanced or Maximum to compress embedded images."
+                    } else {
+                        "This PDF's embedded images and streams are already compact, so further lossy re-encoding was skipped to preserve clarity."
+                    }
+                    StitchInfoCallout(text = hint)
                 }
             }
 
