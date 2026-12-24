@@ -26,7 +26,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +52,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberToolProgressController
 import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
@@ -91,8 +91,7 @@ fun MergePdfScreen(
     val selectedPdfUris = remember(selectedPdfUriStrings) { selectedPdfUriStrings.map(Uri::parse) }
     val fileMetaMap = remember { mutableStateMapOf<String, MergeFileMeta>() }
 
-    var progressVal by remember { mutableFloatStateOf(0f) }
-    var progressLabel by remember { mutableStateOf("") }
+    val progressController = rememberToolProgressController()
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
     var activeRunToken by remember { mutableIntStateOf(0) }
@@ -135,8 +134,7 @@ fun MergePdfScreen(
         selectedPdfUriStrings = emptyList()
         fileMetaMap.clear()
         tempPdfFileState.clear()
-        progressVal = 0f
-        progressLabel = ""
+        progressController.reset()
         errorMessage = ""
         savedNotice = null
         stage = 1
@@ -182,9 +180,15 @@ fun MergePdfScreen(
         activeJob?.cancel()
         val urisToMerge = selectedPdfUris.toList()
         stage = 3
-        progressVal = 0.15f
-        progressLabel = "Starting merge..."
+        progressController.begin(
+            initialFraction = 0.05f,
+            label = "Merging ${urisToMerge.size} PDF files...",
+            detail = "Preparing merge stream..."
+        )
         savedNotice = null
+        val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
+            runToken == activeRunToken && stage == 3
+        }
 
         activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
@@ -192,16 +196,9 @@ fun MergePdfScreen(
                     PdfUtils.mergePdfs(
                         context = context,
                         pdfUris = urisToMerge,
-                        outputStream = fos
-                    ) { current, total ->
-                        val ratio = if (total > 0) current.toFloat() / total else 0.5f
-                        coroutineScope.launch(Dispatchers.Main) {
-                            if (runToken == activeRunToken && stage == 3) {
-                                progressVal = ratio
-                                progressLabel = "Merging PDF $current of $total..."
-                            }
-                        }
-                    }
+                        outputStream = fos,
+                        onStageProgress = reportProgress
+                    )
                 }
                 if (runToken != activeRunToken) {
                     artifact.close()
@@ -210,7 +207,11 @@ fun MergePdfScreen(
                 tempPdfFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
-                    progressVal = 1f
+                    progressController.finishCleanly(
+                        finalLabel = "Complete!",
+                        finalDetail = "Combined ${urisToMerge.size} PDF files"
+                    )
+                    if (runToken != activeRunToken) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -452,9 +453,9 @@ fun MergePdfScreen(
 
             3 -> {
                 StitchInlineProgressCard(
-                    label = progressLabel.ifEmpty { "Merging PDF files..." },
-                    progress = progressVal,
-                    detail = "Combining document streams locally on your device"
+                    label = progressController.statusLabel.ifEmpty { "Merging PDF files..." },
+                    progress = progressController.progress,
+                    detail = progressController.detail.ifEmpty { "Combining document streams locally on your device" }
                 )
             }
 

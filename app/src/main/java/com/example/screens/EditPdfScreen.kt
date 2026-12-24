@@ -91,6 +91,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberToolProgressController
 import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.CandyBlue
@@ -177,7 +178,7 @@ fun EditPdfScreen(
     var shapeColorArgb by rememberSaveable { mutableIntStateOf(Color(0xFFD92D20).toArgb()) }
     var textNoteColorArgb by rememberSaveable { mutableIntStateOf(Color(0xFFD92D20).toArgb()) }
 
-    var progressVal by remember { mutableFloatStateOf(0f) }
+    val progressController = rememberToolProgressController()
     var activeRunToken by remember { mutableIntStateOf(0) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
     val tempEditedFileState = rememberToolScratchArtifactState("edit_pdf")
@@ -246,7 +247,7 @@ fun EditPdfScreen(
         currentPageIndex = 1
         savedNotice = null
         errorMessage = ""
-        progressVal = 0f
+        progressController.reset()
         stage = 1
     }
 
@@ -342,7 +343,15 @@ fun EditPdfScreen(
         val annotations = annotationsByPage.toMap()
         savedNotice = null
         stage = 3
-        progressVal = 0.45f
+        progressController.begin(
+            initialFraction = 0.05f,
+            label = "Saving annotations...",
+            detail = "Preparing PDF pages..."
+        )
+        val reportProgress = progressController.createThrottledDispatcher(
+            scope = coroutineScope,
+            isStillActive = { runToken == activeRunToken && stage == 3 }
+        )
 
         activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
@@ -351,7 +360,8 @@ fun EditPdfScreen(
                         context = context,
                         pdfUri = uri,
                         annotationsByPage = annotations,
-                        outputStream = fos
+                        outputStream = fos,
+                        onProgress = reportProgress
                     )
                 }
                 if (runToken != activeRunToken) {
@@ -361,7 +371,11 @@ fun EditPdfScreen(
                 tempEditedFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
-                    progressVal = 1f
+                    progressController.finishCleanly(
+                        finalLabel = "Complete!",
+                        finalDetail = "Saved annotations cleanly"
+                    )
+                    if (runToken != activeRunToken) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -980,9 +994,11 @@ fun EditPdfScreen(
 
             3 -> {
                 StitchInlineProgressCard(
-                    label = "Saving annotations...",
-                    progress = progressVal,
-                    detail = "Embedding vector strokes, shapes, and notes onto PDF pages locally"
+                    label = progressController.statusLabel.ifBlank { "Saving annotations..." },
+                    progress = progressController.progress,
+                    detail = progressController.detail.ifBlank {
+                        "Embedding vector strokes, shapes, and notes onto PDF pages locally"
+                    }
                 )
             }
 

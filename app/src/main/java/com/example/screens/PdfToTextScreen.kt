@@ -18,7 +18,6 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +44,7 @@ import com.example.ui.components.StitchToolEmptyState
 import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
+import com.example.ui.components.rememberToolProgressController
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
@@ -72,7 +72,7 @@ fun PdfToTextScreen(
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
 
     var extractedText by rememberToolTextState("pdf_text", "extracted")
-    var progressVal by remember { mutableFloatStateOf(0f) }
+    val progressController = rememberToolProgressController()
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
     var activeRunToken by remember { mutableIntStateOf(0) }
@@ -105,7 +105,7 @@ fun PdfToTextScreen(
         fileSizeStr = null
         totalPages = 1
         extractedText = ""
-        progressVal = 0f
+        progressController.reset()
         errorMessage = ""
         savedNotice = null
         stage = 1
@@ -186,25 +186,31 @@ fun PdfToTextScreen(
         val runToken = ++activeRunToken
         activeJob?.cancel()
         stage = 3
-        progressVal = 0.1f
+        progressController.begin(
+            initialFraction = 0.06f,
+            label = "Extracting text from PDF...",
+            detail = "Opening PDF..."
+        )
         savedNotice = null
+        val reportRange = progressController.createRangeThrottledDispatcher(
+            scope = coroutineScope,
+            startFraction = 0.08f,
+            endFraction = 0.96f,
+            detailFormatter = { current, total -> "Reading page $current of $total..." },
+            isStillActive = { runToken == activeRunToken && stage == 3 }
+        )
 
         activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
-                val text = PdfUtils.extractTextFromPdf(context, uri) { current, total ->
-                    if (total > 0) {
-                        val ratio = current.toFloat() / total.toFloat()
-                        coroutineScope.launch(Dispatchers.Main) {
-                            if (runToken == activeRunToken && stage == 3) {
-                                progressVal = ratio
-                            }
-                        }
-                    }
-                }
+                val text = PdfUtils.extractTextFromPdf(context, uri, onProgress = reportRange)
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
                     extractedText = text
-                    progressVal = 1f
+                    progressController.finishCleanly(
+                        finalLabel = "Complete!",
+                        finalDetail = "Processed $totalPages page(s)"
+                    )
+                    if (runToken != activeRunToken) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -292,9 +298,9 @@ fun PdfToTextScreen(
 
             3 -> {
                 StitchInlineProgressCard(
-                    label = "Extracting text from PDF...",
-                    progress = progressVal,
-                    detail = "Parsing local text streams with zero cloud transfer"
+                    label = progressController.statusLabel.ifEmpty { "Extracting text from PDF..." },
+                    progress = progressController.progress,
+                    detail = progressController.detail.ifEmpty { "Parsing local text streams with zero cloud transfer" }
                 )
             }
 

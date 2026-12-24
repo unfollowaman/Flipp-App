@@ -5,6 +5,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +26,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import java.io.File
@@ -46,11 +49,13 @@ import com.example.ui.components.CandyLoadingSpinner
 import com.example.ui.components.CandyPillButton
 import com.example.ui.components.CandyShadowSurface
 import com.example.ui.theme.FlippBorders
+import com.example.ui.theme.FlippMotion
 import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
+import com.example.ui.theme.rememberPrefersReducedMotion
 
 /**
  * Root coordinator for Flipp's offline PDF Scanner feature.
@@ -425,14 +430,33 @@ fun PdfScannerScreen(
                         )
                         val progress = uiState.progressFraction
                         if (progress != null) {
+                            val reducedMotion = rememberPrefersReducedMotion()
+                            val clamped = progress.coerceIn(0f, 1f)
+                            var monotonicTarget by remember { mutableFloatStateOf(clamped) }
+                            monotonicTarget = if (monotonicTarget >= 0.995f && clamped <= 0.05f) {
+                                clamped
+                            } else {
+                                maxOf(monotonicTarget, clamped)
+                            }
+                            val animatedProgress by animateFloatAsState(
+                                targetValue = monotonicTarget,
+                                animationSpec = FlippMotion.progressFloatSpec(reducedMotion),
+                                label = "scannerProgress"
+                            )
+                            val pct = kotlin.math.round(animatedProgress * 100f).toInt().coerceIn(0, 100)
                             LinearProgressIndicator(
-                                progress = { progress.coerceIn(0f, 1f) },
+                                progress = { animatedProgress },
                                 color = colors.candyMint,
                                 trackColor = colors.surfaceContainer,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(CircleShape)
                                     .border(FlippBorders.Ui, InkColor, CircleShape)
+                            )
+                            Text(
+                                text = "$pct%",
+                                style = FlippTheme.typography.monoSm,
+                                color = colors.onSurfaceVariant
                             )
                         }
                     }

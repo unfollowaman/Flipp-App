@@ -20,7 +20,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +49,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberToolProgressController
 import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippRadius
@@ -123,7 +123,7 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
     var isPasswordVisible by remember { mutableStateOf(false) }
     var inlinePasswordError by rememberSaveable { mutableStateOf<String?>(null) }
 
-    var progressVal by remember { mutableFloatStateOf(0f) }
+    val progressController = rememberToolProgressController()
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var outputSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
     var savedCount by rememberSaveable { mutableIntStateOf(0) }
@@ -150,7 +150,7 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
         password = ""
         isPasswordVisible = false
         inlinePasswordError = null
-        progressVal = 0f
+        progressController.reset()
         errorMessage = ""
         outputSizeBytes = 0L
         savedCount = 0
@@ -217,13 +217,20 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
         activeJob?.cancel()
         inlinePasswordError = null
         stage = 3
-        progressVal = 0.35f
+        progressController.begin(
+            initialFraction = 0.08f,
+            label = "Decrypting PDF document...",
+            detail = "Opening encrypted PDF..."
+        )
         savedCount = 0
         val currentPassword = password
+        val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
+            runToken == activeRunToken && stage == 3
+        }
         activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "unlocked_", ".pdf") { fos ->
-                    PdfUtils.unlockPdf(context, uri, currentPassword, fos)
+                    PdfUtils.unlockPdf(context, uri, currentPassword, fos, onProgress = reportProgress)
                 }
                 val bytes = artifact.file.length()
                 if (runToken != activeRunToken) {
@@ -236,7 +243,11 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
                     password = ""
                     isPasswordVisible = false
                     outputSizeBytes = bytes
-                    progressVal = 1f
+                    progressController.finishCleanly(
+                        finalLabel = "Complete!",
+                        finalDetail = "Unrestricted PDF ready"
+                    )
+                    if (runToken != activeRunToken) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -428,9 +439,9 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
 
             3 -> {
                 StitchInlineProgressCard(
-                    label = "Decrypting PDF document...",
-                    progress = progressVal,
-                    detail = "Removing encryption and writing an unrestricted copy locally"
+                    label = progressController.statusLabel.ifEmpty { "Decrypting PDF document..." },
+                    progress = progressController.progress,
+                    detail = progressController.detail.ifEmpty { "Removing encryption and writing an unrestricted copy locally" }
                 )
             }
 

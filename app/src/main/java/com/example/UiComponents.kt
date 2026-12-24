@@ -574,11 +574,18 @@ fun StageProgressBar(
     val colors = FlippTheme.colors
     val reducedMotion = rememberPrefersReducedMotion()
     val clamped = progress.coerceIn(0f, 1f)
+    var monotonicTarget by remember { androidx.compose.runtime.mutableFloatStateOf(clamped) }
+    monotonicTarget = if (monotonicTarget >= 0.995f && clamped <= 0.05f) {
+        clamped
+    } else {
+        maxOf(monotonicTarget, clamped)
+    }
     val animatedProgress by animateFloatAsState(
-        targetValue = clamped,
+        targetValue = monotonicTarget,
         animationSpec = FlippMotion.progressFloatSpec(reducedMotion),
         label = "stageProgress"
     )
+    val displayPct = kotlin.math.round(animatedProgress * 100f).toInt().coerceIn(0, 100)
     BrutalistShadowBox(
         modifier = Modifier.fillMaxWidth(),
         backgroundColor = colors.surfaceContainerLow,
@@ -603,7 +610,7 @@ fun StageProgressBar(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "${(clamped * 100).toInt()}%",
+                    text = "$displayPct%",
                     style = FlippTheme.typography.monoSm.withTabularNums(),
                     color = MaterialTheme.colorScheme.onSurface
                 )

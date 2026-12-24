@@ -28,7 +28,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -59,6 +58,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberToolProgressController
 import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
@@ -89,8 +89,7 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
     }
 
     var pageSizeSelection by rememberSaveable { mutableStateOf("AUTO") }
-    var progressVal by remember { mutableFloatStateOf(0f) }
-    var progressLabel by remember { mutableStateOf("") }
+    val progressController = rememberToolProgressController()
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var outputSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
     var savedCount by rememberSaveable { mutableIntStateOf(0) }
@@ -128,8 +127,7 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
         selectedImageUriStrings = emptyList()
         imageMetaMap.clear()
         pageSizeSelection = "AUTO"
-        progressVal = 0f
-        progressLabel = ""
+        progressController.reset()
         errorMessage = ""
         outputSizeBytes = 0L
         savedCount = 0
@@ -175,9 +173,19 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
         val urisSnapshot = selectedImageUris.toList()
         val sizeSnapshot = pageSizeSelection
         stage = 3
-        progressVal = 0.1f
-        progressLabel = "Packing images..."
+        progressController.begin(
+            initialFraction = 0.06f,
+            label = "Packing images into PDF...",
+            detail = "Preparing ${urisSnapshot.size} image(s)..."
+        )
         savedCount = 0
+        val reportRange = progressController.createRangeThrottledDispatcher(
+            scope = coroutineScope,
+            startFraction = 0.08f,
+            endFraction = 0.96f,
+            detailFormatter = { current, total -> "Adding image $current of $total..." },
+            isStillActive = { runToken == activeRunToken && stage == 3 }
+        )
         activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "combined_pdf_", ".pdf") { fos ->
@@ -186,15 +194,7 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
                         imageUris = urisSnapshot,
                         pageSizeOption = sizeSnapshot,
                         outputStream = fos,
-                        onProgress = { current, total ->
-                            val frac = if (total > 0) current.toFloat() / total else 1f
-                            coroutineScope.launch(Dispatchers.Main) {
-                                if (runToken == activeRunToken && stage == 3) {
-                                    progressVal = frac
-                                    progressLabel = "Adding image $current of $total..."
-                                }
-                            }
-                        }
+                        onProgress = reportRange
                     )
                 }
                 if (runToken != activeRunToken) {
@@ -206,7 +206,11 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
                     outputSizeBytes = bytes
-                    progressVal = 1f
+                    progressController.finishCleanly(
+                        finalLabel = "Complete!",
+                        finalDetail = "Combined ${urisSnapshot.size} image(s)"
+                    )
+                    if (runToken != activeRunToken) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -486,9 +490,9 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
 
             3 -> {
                 StitchInlineProgressCard(
-                    label = progressLabel.ifBlank { "Packing images into PDF..." },
-                    progress = progressVal,
-                    detail = "Embedding images locally on your device"
+                    label = progressController.statusLabel.ifEmpty { "Packing images into PDF..." },
+                    progress = progressController.progress,
+                    detail = progressController.detail.ifEmpty { "Embedding images locally on your device" }
                 )
             }
 

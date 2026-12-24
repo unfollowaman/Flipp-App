@@ -59,6 +59,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberToolProgressController
 import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.CandyCoral
@@ -121,7 +122,7 @@ fun AddWatermarkScreen(
     var imageRotation by rememberSaveable { mutableFloatStateOf(0f) }
     var imagePosition by rememberSaveable { mutableStateOf("center") }
 
-    var progressVal by remember { mutableFloatStateOf(0f) }
+    val progressController = rememberToolProgressController()
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var activeRunToken by remember { mutableIntStateOf(0) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
@@ -172,6 +173,7 @@ fun AddWatermarkScreen(
         savedNotice = null
         watermarkImageUriString = null
         tempResultFileState.clear()
+        progressController.reset()
         errorMessage = ""
         stage = 1
     }
@@ -278,7 +280,14 @@ fun AddWatermarkScreen(
         activeJob?.cancel()
         savedNotice = null
         stage = 3
-        progressVal = 0.5f
+        progressController.begin(
+            initialFraction = 0.06f,
+            label = "Applying watermark...",
+            detail = if (isPdfTarget) "Opening PDF..." else "Loading image..."
+        )
+        val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
+            runToken == activeRunToken && stage == 3
+        }
 
         val isPdfSnapshot = isPdfTarget
         val textSnapshot = watermarkText.trim()
@@ -303,12 +312,15 @@ fun AddWatermarkScreen(
                             rotation = placementSnapshot.rotation,
                             fontSize = fontSizeSnapshot,
                             outputStream = fos,
-                            tiled = placementSnapshot.tiled
+                            tiled = placementSnapshot.tiled,
+                            onProgress = reportProgress
                         )
                     }
                 } else {
+                    reportProgress(0.25f, "Decoding image...")
                     val normalizedSize = (fontSizeSnapshot / 48f).coerceIn(0.35f, 2.5f)
                     ScratchFileManager.createArtifact(context.cacheDir, "watermarked_img_", ".jpg") { fos ->
+                        reportProgress(0.55f, "Rendering watermark onto image...")
                         ImageUtils.addWatermark(
                             context = context,
                             baseImageUri = uri,
@@ -323,6 +335,7 @@ fun AddWatermarkScreen(
                             outputStream = fos,
                             outputFormat = Bitmap.CompressFormat.JPEG
                         )
+                        reportProgress(0.92f, "Finalizing watermarked image...")
                     }
                 }
                 if (runToken != activeRunToken) {
@@ -332,7 +345,11 @@ fun AddWatermarkScreen(
                 tempResultFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
-                    progressVal = 1f
+                    progressController.finishCleanly(
+                        finalLabel = "Complete!",
+                        finalDetail = "Saved watermarked output locally"
+                    )
+                    if (runToken != activeRunToken) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -713,12 +730,14 @@ fun AddWatermarkScreen(
 
             3 -> {
                 StitchInlineProgressCard(
-                    label = "Applying watermark...",
-                    progress = progressVal,
-                    detail = if (isPdfTarget) {
-                        "Stamping watermark across every PDF page locally"
-                    } else {
-                        "Rendering watermark onto image locally"
+                    label = progressController.statusLabel.ifEmpty { "Applying watermark..." },
+                    progress = progressController.progress,
+                    detail = progressController.detail.ifEmpty {
+                        if (isPdfTarget) {
+                            "Stamping watermark across every PDF page locally"
+                        } else {
+                            "Rendering watermark onto image locally"
+                        }
                     }
                 )
             }

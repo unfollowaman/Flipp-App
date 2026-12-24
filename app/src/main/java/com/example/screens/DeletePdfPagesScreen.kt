@@ -31,7 +31,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +61,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberToolProgressController
 import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
@@ -96,7 +96,7 @@ fun DeletePdfPagesScreen(
     val thumbnails = remember { mutableStateListOf<Bitmap>() }
     var markedPagesList by rememberSaveable { mutableStateOf<List<Int>>(emptyList()) }
 
-    var progressVal by remember { mutableFloatStateOf(0f) }
+    val progressController = rememberToolProgressController()
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
     var activeRunToken by remember { mutableIntStateOf(0) }
@@ -162,7 +162,7 @@ fun DeletePdfPagesScreen(
         selectedPdfUri = null
         pdfFileName = ""
         totalPages = 1
-        progressVal = 0f
+        progressController.reset()
         errorMessage = ""
         savedNotice = null
         stage = 1
@@ -243,8 +243,15 @@ fun DeletePdfPagesScreen(
         activeJob?.cancel()
         val pagesSnapshot = markedPagesList.toSet()
         stage = 3
-        progressVal = 0.35f
+        progressController.begin(
+            initialFraction = 0.06f,
+            label = "Removing selected pages...",
+            detail = "Opening PDF..."
+        )
         savedNotice = null
+        val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
+            runToken == activeRunToken && stage == 3
+        }
 
         activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
@@ -253,7 +260,8 @@ fun DeletePdfPagesScreen(
                         context = context,
                         pdfUri = uri,
                         pagesToDelete = pagesSnapshot,
-                        outputStream = fos
+                        outputStream = fos,
+                        onProgress = reportProgress
                     )
                 }
                 if (runToken != activeRunToken) {
@@ -263,7 +271,11 @@ fun DeletePdfPagesScreen(
                 tempPrunedFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
-                    progressVal = 1f
+                    progressController.finishCleanly(
+                        finalLabel = "Complete!",
+                        finalDetail = "Updated PDF ready"
+                    )
+                    if (runToken != activeRunToken) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -522,9 +534,9 @@ fun DeletePdfPagesScreen(
 
             3 -> {
                 StitchInlineProgressCard(
-                    label = "Removing selected pages...",
-                    progress = progressVal,
-                    detail = "Building trimmed PDF locally on device"
+                    label = progressController.statusLabel.ifEmpty { "Removing selected pages..." },
+                    progress = progressController.progress,
+                    detail = progressController.detail.ifEmpty { "Building trimmed PDF locally on device" }
                 )
             }
 

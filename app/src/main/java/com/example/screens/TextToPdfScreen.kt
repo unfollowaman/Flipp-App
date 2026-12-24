@@ -28,7 +28,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +57,7 @@ import com.example.ui.components.StitchSelectedDocumentCard
 import com.example.ui.components.StitchStickyActionFooter
 import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberToolProgressController
 import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippRadius
@@ -88,7 +88,7 @@ fun TextToPdfScreen(onBack: () -> Unit) {
     var fontSizeStr by rememberSaveable { mutableStateOf("12") }
     var alignment by rememberSaveable { mutableStateOf("left") } // left, center, right, justified
 
-    var progressVal by remember { mutableFloatStateOf(0f) }
+    val progressController = rememberToolProgressController()
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var outputSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
     var savedCount by rememberSaveable { mutableIntStateOf(0) }
@@ -113,7 +113,7 @@ fun TextToPdfScreen(onBack: () -> Unit) {
         marginOption = "normal"
         fontSizeStr = "12"
         alignment = "left"
-        progressVal = 0f
+        progressController.reset()
         errorMessage = ""
         outputSizeBytes = 0L
         savedCount = 0
@@ -151,8 +151,15 @@ fun TextToPdfScreen(onBack: () -> Unit) {
         val runToken = ++activeRunToken
         activeJob?.cancel()
         stage = 3
-        progressVal = 0.5f
+        progressController.begin(
+            initialFraction = 0.06f,
+            label = "Generating PDF...",
+            detail = "Preparing page layout..."
+        )
         savedCount = 0
+        val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
+            runToken == activeRunToken && stage == 3
+        }
         activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
                 val marginFloat = when (marginOption) {
@@ -170,7 +177,8 @@ fun TextToPdfScreen(onBack: () -> Unit) {
                         fontSize = size,
                         margin = marginFloat,
                         alignment = alignment,
-                        outputStream = fileOut
+                        outputStream = fileOut,
+                        onProgress = reportProgress
                     )
                 }
                 val bytes = artifact.file.length()
@@ -183,7 +191,11 @@ fun TextToPdfScreen(onBack: () -> Unit) {
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
                     outputSizeBytes = bytes
-                    progressVal = 1f
+                    progressController.finishCleanly(
+                        finalLabel = "Complete!",
+                        finalDetail = "Ready (${formatByteSize(bytes)})"
+                    )
+                    if (runToken != activeRunToken) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -463,9 +475,9 @@ fun TextToPdfScreen(onBack: () -> Unit) {
 
             3 -> {
                 StitchInlineProgressCard(
-                    label = "Generating PDF...",
-                    progress = progressVal,
-                    detail = "Formatting typography and pagination locally on your device"
+                    label = progressController.statusLabel.ifEmpty { "Generating PDF..." },
+                    progress = progressController.progress,
+                    detail = progressController.detail.ifEmpty { "Formatting typography and pagination locally on your device" }
                 )
             }
 

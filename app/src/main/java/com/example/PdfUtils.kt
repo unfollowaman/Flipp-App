@@ -188,9 +188,11 @@ object PdfUtils {
         context: Context,
         pdfUris: List<Uri>,
         outputStream: OutputStream,
-        onProgress: (Int, Int) -> Unit
+        onProgress: (Int, Int) -> Unit = { _, _ -> },
+        onStageProgress: (Float, String) -> Unit = { _, _ -> }
     ) {
         if (pdfUris.isEmpty()) throw IllegalArgumentException("No PDF files selected to merge")
+        onStageProgress(0.06f, "Preparing ${pdfUris.size} PDF files...")
         val bufferedOut = outputStream.buffered()
         val doc = Document()
         val copy = PdfCopy(doc, bufferedOut)
@@ -200,15 +202,22 @@ object PdfUtils {
         try {
             val total = pdfUris.size
             for ((index, uri) in pdfUris.withIndex()) {
+                val fileStart = 0.08f + 0.84f * (index.toFloat() / total.toFloat())
+                val fileEnd = 0.08f + 0.84f * ((index + 1).toFloat() / total.toFloat())
+                onStageProgress(fileStart, "Reading PDF ${index + 1} of $total...")
                 val inputStream = context.contentResolver.openInputStream(uri)
                     ?: throw java.io.FileNotFoundException("File not found: $uri")
                 inputStream.use { stream ->
                     val reader = PdfReader(stream)
                     try {
                         val numPages = reader.numberOfPages
+                        val safePages = numPages.coerceAtLeast(1)
                         for (p in 1..numPages) {
                             copy.addPage(copy.getImportedPage(reader, p))
                             importedPages++
+                            val pageRatio = p.toFloat() / safePages.toFloat()
+                            val stageProg = fileStart + (fileEnd - fileStart) * pageRatio
+                            onStageProgress(stageProg, "Merging PDF ${index + 1} of $total (page $p/$numPages)...")
                         }
                         copy.freeReader(reader)
                     } finally {
@@ -220,6 +229,7 @@ object PdfUtils {
             if (importedPages == 0) {
                 throw IllegalArgumentException("Selected PDFs contain no pages")
             }
+            onStageProgress(0.95f, "Finalizing merged PDF...")
             doc.close()
             copy.close()
             bufferedOut.flush()
@@ -242,8 +252,10 @@ object PdfUtils {
         pdfUri: Uri,
         startPage: Int,
         endPage: Int,
-        outputStream: OutputStream
+        outputStream: OutputStream,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
     ) {
+        onProgress(0.08f, "Opening PDF...")
         val inputStream = context.contentResolver.openInputStream(pdfUri)
             ?: throw java.io.FileNotFoundException("Failed to open input stream: $pdfUri")
         inputStream.use { stream ->
@@ -254,14 +266,18 @@ object PdfUtils {
                     throw IllegalArgumentException("No valid pages in range.")
                 }
 
+                val totalSelected = (endPage - startPage + 1).coerceAtLeast(1)
                 val bufferedOut = outputStream.buffered()
                 val doc = Document()
                 val copy = PdfCopy(doc, bufferedOut)
                 doc.open()
                 try {
-                    for (p in startPage..endPage) {
+                    for ((idx, p) in (startPage..endPage).withIndex()) {
                         copy.addPage(copy.getImportedPage(reader, p))
+                        val frac = 0.14f + 0.78f * ((idx + 1).toFloat() / totalSelected.toFloat())
+                        onProgress(frac, "Extracting page ${idx + 1} of $totalSelected...")
                     }
+                    onProgress(0.95f, "Finalizing split PDF...")
                     doc.close()
                     copy.close()
                 } catch (e: Throwable) {
@@ -286,14 +302,17 @@ object PdfUtils {
         context: Context,
         pdfUri: Uri,
         password: String,
-        outputStream: OutputStream
+        outputStream: OutputStream,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
     ) {
         require(password.isNotEmpty()) { "Password cannot be empty" }
+        onProgress(0.14f, "Opening PDF...")
         val inputStream = context.contentResolver.openInputStream(pdfUri)
             ?: throw Exception("Failed to open input stream for PDF")
         inputStream.use { stream ->
             val reader = PdfReader(stream)
             try {
+                onProgress(0.42f, "Applying AES-256 encryption...")
                 val bufferedOut = outputStream.buffered()
                 val stamper = PdfStamper(reader, bufferedOut)
                 try {
@@ -303,9 +322,11 @@ object PdfUtils {
                         PdfWriter.ALLOW_PRINTING or PdfWriter.ALLOW_COPY,
                         PdfWriter.ENCRYPTION_AES_256
                     )
+                    onProgress(0.68f, "Encrypting document streams...")
                 } finally {
                     stamper.close()
                 }
+                onProgress(0.94f, "Finalizing protected PDF...")
                 bufferedOut.flush()
             } finally {
                 reader.close()
@@ -321,12 +342,15 @@ object PdfUtils {
         pdfUri: Uri,
         position: String, // "top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"
         startNumber: Int,
-        outputStream: OutputStream
+        outputStream: OutputStream,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
     ) {
+        onProgress(0.08f, "Opening PDF...")
         context.contentResolver.openInputStream(pdfUri)?.use { inputStream ->
             val reader = PdfReader(inputStream)
             try {
                 val totalPages = reader.numberOfPages
+                val safeTotal = totalPages.coerceAtLeast(1)
                 val bufferedOut = outputStream.buffered()
                 val stamper = PdfStamper(reader, bufferedOut)
                 try {
@@ -366,11 +390,16 @@ object PdfUtils {
                         overContent.setFontAndSize(baseFont, fontSize)
                         overContent.showTextAligned(alignment, labelText, x, y, 0f)
                         overContent.endText()
+
+                        val frac = 0.14f + 0.74f * (i.toFloat() / safeTotal.toFloat())
+                        onProgress(frac, "Numbering page $i of $totalPages...")
                     }
+                    onProgress(0.92f, "Finalizing numbered PDF...")
                 } finally {
                     stamper.close()
                 }
                 bufferedOut.flush()
+                onProgress(0.96f, "Numbering complete")
             } finally {
                 reader.close()
             }
@@ -387,8 +416,10 @@ object PdfUtils {
         fontSize: Float,
         margin: Float,
         alignment: String, // "left", "center", "right", "justified"
-        outputStream: OutputStream
+        outputStream: OutputStream,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
     ) {
+        onProgress(0.12f, "Preparing page layout...")
         val docSize = when (pageSizeOption.uppercase()) {
             "A4" -> PageSize.A4
             "LETTER" -> PageSize.LETTER
@@ -403,18 +434,34 @@ object PdfUtils {
         try {
             val baseFont = BaseFont.createFont(BaseFont.HELVETICA, BaseFont.WINANSI, BaseFont.EMBEDDED)
             val font = Font(baseFont, fontSize)
-
-            val paragraph = Paragraph(text.ifEmpty { " " }, font)
-
-            when (alignment.lowercase()) {
-                "left" -> paragraph.alignment = Element.ALIGN_LEFT
-                "center" -> paragraph.alignment = Element.ALIGN_CENTER
-                "right" -> paragraph.alignment = Element.ALIGN_RIGHT
-                "justified" -> paragraph.alignment = Element.ALIGN_JUSTIFIED
-                else -> paragraph.alignment = Element.ALIGN_LEFT
+            val resolvedAlign = when (alignment.lowercase()) {
+                "left" -> Element.ALIGN_LEFT
+                "center" -> Element.ALIGN_CENTER
+                "right" -> Element.ALIGN_RIGHT
+                "justified" -> Element.ALIGN_JUSTIFIED
+                else -> Element.ALIGN_LEFT
             }
 
-            doc.add(paragraph)
+            if (text.length <= 800) {
+                onProgress(0.45f, "Typesetting text...")
+                val paragraph = Paragraph(text.ifEmpty { " " }, font)
+                paragraph.alignment = resolvedAlign
+                doc.add(paragraph)
+                onProgress(0.84f, "Generating PDF pages...")
+            } else {
+                val lines = text.split('\n')
+                val chunks = lines.chunked(25)
+                val totalChunks = chunks.size.coerceAtLeast(1)
+                for ((idx, chunk) in chunks.withIndex()) {
+                    val paragraph = Paragraph(chunk.joinToString("\n").ifEmpty { " " }, font)
+                    paragraph.alignment = resolvedAlign
+                    doc.add(paragraph)
+                    val frac = 0.22f + 0.66f * ((idx + 1).toFloat() / totalChunks.toFloat())
+                    onProgress(frac, "Formatting block ${idx + 1} of $totalChunks...")
+                }
+            }
+
+            onProgress(0.93f, "Finalizing PDF...")
             doc.close()
             writer.close()
             bufferedOut.flush()
@@ -566,8 +613,10 @@ object PdfUtils {
         pdfUri: Uri,
         n: Int,
         outputStream: OutputStream,
-        onProgress: (Int, Int) -> Unit = { _, _ -> }
+        onProgress: (Int, Int) -> Unit = { _, _ -> },
+        onStageProgress: (Float, String) -> Unit = { _, _ -> }
     ) {
+        onStageProgress(0.08f, "Opening PDF...")
         val inputStream = context.contentResolver.openInputStream(pdfUri)
             ?: throw Exception("Failed to open input stream")
         inputStream.use { stream ->
@@ -579,6 +628,8 @@ object PdfUtils {
                 }
 
                 val chunks = (1..numPages).chunked(n)
+                var processedPages = 0
+                val safeTotalPages = numPages.coerceAtLeast(1)
                 ZipOutputStream(outputStream.buffered()).use { zipOut ->
                     for ((index, chunk) in chunks.withIndex()) {
                         val start = chunk.first()
@@ -593,6 +644,9 @@ object PdfUtils {
                         try {
                             for (p in chunk) {
                                 copy.addPage(copy.getImportedPage(reader, p))
+                                processedPages++
+                                val frac = 0.14f + 0.78f * (processedPages.toFloat() / safeTotalPages.toFloat())
+                                onStageProgress(frac, "Splitting part ${index + 1} of ${chunks.size} (page $p/$numPages)...")
                             }
                             doc.close()
                             copy.close()
@@ -608,6 +662,7 @@ object PdfUtils {
                         zipOut.closeEntry()
                         onProgress(index + 1, chunks.size)
                     }
+                    onStageProgress(0.95f, "Packaging split ZIP...")
                     zipOut.finish()
                 }
             } finally {
@@ -655,15 +710,21 @@ object PdfUtils {
         context: Context,
         pdfUri: Uri,
         password: String,
-        outputStream: OutputStream
+        outputStream: OutputStream,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
     ) {
+        onProgress(0.14f, "Opening encrypted PDF...")
         val stream = context.contentResolver.openInputStream(pdfUri)
             ?: throw Exception("Failed to open input stream")
         stream.use { s ->
             val reader = PdfReader(s, password.toByteArray())
             try {
-                val stamper = PdfStamper(reader, outputStream.buffered())
+                onProgress(0.50f, "Decrypting pages & removing lock...")
+                val bufferedOut = outputStream.buffered()
+                val stamper = PdfStamper(reader, bufferedOut)
                 stamper.close()
+                bufferedOut.flush()
+                onProgress(0.94f, "Finalizing unlocked PDF...")
             } finally {
                 reader.close()
             }
@@ -682,11 +743,13 @@ object PdfUtils {
         yRatio: Float,
         widthRatio: Float,
         heightRatio: Float,
-        outputStream: OutputStream
+        outputStream: OutputStream,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
     ) {
         require(!signatureBitmap.isRecycled && signatureBitmap.width > 0 && signatureBitmap.height > 0) {
             "Signature image is missing or invalid"
         }
+        onProgress(0.12f, "Opening PDF...")
         val stream = context.contentResolver.openInputStream(pdfUri)
             ?: throw Exception("Failed to open input stream")
         stream.use { s ->
@@ -699,6 +762,7 @@ object PdfUtils {
                     val overContent = stamper.getOverContent(targetPage)
                     val pageSize = reader.getPageSize(targetPage)
 
+                    onProgress(0.38f, "Encoding signature...")
                     val streamBytes = ByteArrayOutputStream()
                     signatureBitmap.compress(Bitmap.CompressFormat.PNG, 100, streamBytes)
                     val image = Image.getInstance(streamBytes.toByteArray())
@@ -710,11 +774,13 @@ object PdfUtils {
                     val x = (pageSize.width * xRatio).coerceIn(0f, (pageSize.width - targetWidth).coerceAtLeast(0f))
                     val y = (pageSize.height * (1f - yRatio) - targetHeight).coerceIn(0f, (pageSize.height - targetHeight).coerceAtLeast(0f))
 
+                    onProgress(0.68f, "Applying signature to page $targetPage...")
                     image.setAbsolutePosition(x, y)
                     overContent.addImage(image)
                 } finally {
                     stamper.close()
                 }
+                onProgress(0.94f, "Finalizing signed PDF...")
                 bufferedOut.flush()
             } finally {
                 reader.close()
@@ -729,8 +795,10 @@ object PdfUtils {
         context: Context,
         pdfUri: Uri,
         pagesToDelete: Set<Int>, // 1-based page indices
-        outputStream: OutputStream
+        outputStream: OutputStream,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
     ) {
+        onProgress(0.10f, "Opening PDF...")
         val stream = context.contentResolver.openInputStream(pdfUri)
             ?: throw Exception("Failed to open input stream")
         stream.use { s ->
@@ -747,9 +815,13 @@ object PdfUtils {
                 val copy = PdfCopy(doc, bufferedOut)
                 doc.open()
                 try {
-                    for (p in remainingPages) {
+                    val keepTotal = remainingPages.size.coerceAtLeast(1)
+                    for ((idx, p) in remainingPages.withIndex()) {
                         copy.addPage(copy.getImportedPage(reader, p))
+                        val frac = 0.14f + 0.78f * ((idx + 1).toFloat() / keepTotal.toFloat())
+                        onProgress(frac, "Keeping page ${idx + 1} of $keepTotal...")
                     }
+                    onProgress(0.95f, "Finalizing updated PDF...")
                     doc.close()
                     copy.close()
                     bufferedOut.flush()
@@ -775,8 +847,10 @@ object PdfUtils {
         context: Context,
         pdfUri: Uri,
         newOrder: List<Int>, // 1-based page indices
-        outputStream: OutputStream
+        outputStream: OutputStream,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
     ) {
+        onProgress(0.10f, "Opening PDF...")
         val stream = context.contentResolver.openInputStream(pdfUri)
             ?: throw Exception("Failed to open input stream")
         stream.use { s ->
@@ -793,9 +867,13 @@ object PdfUtils {
                 val copy = PdfCopy(doc, bufferedOut)
                 doc.open()
                 try {
-                    for (p in validOrder) {
+                    val orderTotal = validOrder.size.coerceAtLeast(1)
+                    for ((idx, p) in validOrder.withIndex()) {
                         copy.addPage(copy.getImportedPage(reader, p))
+                        val frac = 0.14f + 0.78f * ((idx + 1).toFloat() / orderTotal.toFloat())
+                        onProgress(frac, "Reordering page ${idx + 1} of $orderTotal...")
                     }
+                    onProgress(0.95f, "Finalizing reordered PDF...")
                     doc.close()
                     copy.close()
                     bufferedOut.flush()
@@ -853,9 +931,16 @@ object PdfUtils {
     fun convertPdfToWordDocx(
         context: Context,
         pdfUri: Uri,
-        outputStream: OutputStream
+        outputStream: OutputStream,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
     ) {
-        val extractedText = extractTextFromPdf(context, pdfUri) { _, _ -> }
+        onProgress(0.06f, "Opening PDF...")
+        val extractedText = extractTextFromPdf(context, pdfUri) { current, total ->
+            val safeTotal = total.coerceAtLeast(1)
+            val frac = 0.10f + 0.72f * (current.toFloat() / safeTotal.toFloat())
+            onProgress(frac, "Extracting text (page $current of $total)...")
+        }
+        onProgress(0.85f, "Building Word document XML...")
         val paragraphs = extractedText.split("\n\n").filter { it.isNotBlank() }
 
         ZipOutputStream(outputStream.buffered()).use { zipOut ->
@@ -886,19 +971,27 @@ object PdfUtils {
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:body>
 """)
-                for (para in paragraphs) {
+                val paraTotal = paragraphs.size.coerceAtLeast(1)
+                val notifyStep = maxOf(1, paraTotal / 5)
+                for ((idx, para) in paragraphs.withIndex()) {
                     append("    <w:p><w:r><w:t>")
                     append(escapeAndSanitizeXml(para))
                     append("</w:t></w:r></w:p>\n")
+                    if ((idx + 1) % notifyStep == 0 || idx == paragraphs.lastIndex) {
+                        val frac = 0.85f + 0.07f * ((idx + 1).toFloat() / paraTotal.toFloat())
+                        onProgress(frac, "Formatting paragraphs (${idx + 1}/${paragraphs.size})...")
+                    }
                 }
                 append("""    <w:sectPr/>
   </w:body>
 </w:document>""")
             }
+            onProgress(0.94f, "Packaging .docx archive...")
             zipOut.write(docXml.toByteArray(Charsets.UTF_8))
             zipOut.closeEntry()
 
             zipOut.finish()
+            onProgress(0.97f, "Finalizing Word document...")
         }
     }
 
@@ -932,13 +1025,17 @@ object PdfUtils {
         rotation: Float = 45f,
         fontSize: Float = 48f,
         outputStream: OutputStream,
-        tiled: Boolean = false
+        tiled: Boolean = false,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
     ) {
+        onProgress(0.10f, "Opening PDF...")
         val stream = context.contentResolver.openInputStream(pdfUri)
             ?: throw Exception("Failed to open input stream")
         stream.use { s ->
             val reader = PdfReader(s)
             try {
+                val totalPages = reader.numberOfPages
+                val safeTotal = totalPages.coerceAtLeast(1)
                 val bufferedOut = outputStream.buffered()
                 val stamper = PdfStamper(reader, bufferedOut)
                 try {
@@ -946,7 +1043,7 @@ object PdfUtils {
                     val gState = com.itextpdf.text.pdf.PdfGState()
                     gState.setFillOpacity(opacity.coerceIn(0.05f, 1f))
 
-                    for (i in 1..reader.numberOfPages) {
+                    for (i in 1..totalPages) {
                         val overContent = stamper.getOverContent(i)
                         val pageSize = reader.getPageSizeWithRotation(i)
                         val width = pageSize.width
@@ -987,7 +1084,11 @@ object PdfUtils {
                         }
                         overContent.endText()
                         overContent.restoreState()
+
+                        val frac = 0.14f + 0.74f * (i.toFloat() / safeTotal.toFloat())
+                        onProgress(frac, "Watermarking page $i of $totalPages...")
                     }
+                    onProgress(0.94f, "Finalizing watermarked PDF...")
                 } finally {
                     stamper.close()
                 }
@@ -1073,16 +1174,20 @@ object PdfUtils {
         context: Context,
         pdfUri: Uri,
         annotationsByPage: Map<Int, PageAnnotationSet>,
-        outputStream: OutputStream
+        outputStream: OutputStream,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
     ) {
         val nonEmptyPages = annotationsByPage.filterValues { annotations -> !annotations.isEmpty }
         if (nonEmptyPages.isEmpty()) {
+            onProgress(0.45f, "Copying PDF...")
             val input = context.contentResolver.openInputStream(pdfUri)
                 ?: throw Exception("Failed to open input stream")
             input.use { it.copyTo(outputStream) }
+            onProgress(0.95f, "Finalizing PDF...")
             return
         }
 
+        onProgress(0.12f, "Opening PDF...")
         val stream = context.contentResolver.openInputStream(pdfUri)
             ?: throw Exception("Failed to open input stream")
         stream.use { input ->
@@ -1100,6 +1205,8 @@ object PdfUtils {
                         BaseFont.WINANSI,
                         BaseFont.NOT_EMBEDDED
                     )
+                    val totalAnnotated = nonEmptyPages.size.coerceAtLeast(1)
+                    var processed = 0
                     for ((pageNumber, annotations) in nonEmptyPages) {
                         val pageBox = reader.getCropBox(pageNumber) ?: reader.getPageSize(pageNumber)
                         val geometry = PdfPageGeometry(
@@ -1126,7 +1233,11 @@ object PdfUtils {
                         }
 
                         content.restoreState()
+                        processed++
+                        val frac = 0.16f + 0.74f * (processed.toFloat() / totalAnnotated.toFloat())
+                        onProgress(frac, "Applying annotations ($processed/$totalAnnotated)...")
                     }
+                    onProgress(0.95f, "Finalizing annotated PDF...")
                 } finally {
                     stamper.close()
                 }

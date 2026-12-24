@@ -7,7 +7,14 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,6 +47,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
@@ -51,6 +59,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,6 +70,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -782,8 +792,11 @@ fun StitchStickyActionFooter(
 }
 
 /**
- * Stitch inline progress card (`24dp` radius, `#FFFFFF` card, `cb-shadow-sm`, yellow pill bar,
- * accessible `ProgressBarRangeInfo`).
+ * Stitch inline progress card (`24dp` radius, `#FFFFFF` card, `cb-shadow-sm`):
+ * - Strictly monotonic target guard (never decreases mid-task).
+ * - Short easing interpolation on BOTH bar fill and percentage text counter.
+ * - Live active sweep shimmer while working (`0 < p < 1`) so users see continuous motion.
+ * - Crisp Candy Mint + checkmark finish at `100%`.
  */
 @Composable
 fun StitchInlineProgressCard(
@@ -795,24 +808,55 @@ fun StitchInlineProgressCard(
     val colors = FlippTheme.colors
     val reducedMotion = rememberPrefersReducedMotion()
     val clamped = progress.coerceIn(0f, 1f)
+
+    // Strict monotonic forward-only guard across active task updates
+    var monotonicTarget by remember { mutableFloatStateOf(clamped) }
+    monotonicTarget = if (monotonicTarget >= 0.995f && clamped <= 0.05f) {
+        clamped
+    } else {
+        maxOf(monotonicTarget, clamped)
+    }
+
     val animatedProgress by animateFloatAsState(
-        targetValue = clamped,
+        targetValue = monotonicTarget,
         animationSpec = FlippMotion.progressFloatSpec(reducedMotion),
         label = "stitchProgress"
     )
-    val pct = (clamped * 100).toInt()
+
+    val displayPct = kotlin.math.round(animatedProgress * 100f).toInt().coerceIn(0, 100)
+    val isComplete = monotonicTarget >= 0.995f && displayPct == 100
+    val barFillColor by animateColorAsState(
+        targetValue = if (isComplete) colors.candyMint else colors.candyYellow,
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
+        label = "stitchProgressColor"
+    )
+
+    val shimmerOffset = if (!reducedMotion && !isComplete && animatedProgress > 0f) {
+        val infiniteTransition = rememberInfiniteTransition(label = "progressShimmer")
+        infiniteTransition.animateFloat(
+            initialValue = -0.35f,
+            targetValue = 1.35f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1050, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "shimmerOffset"
+        ).value
+    } else {
+        -1f
+    }
 
     CandyShadowSurface(
         modifier = modifier
             .fillMaxWidth()
+            .testTag("tool_progress_card")
             .semantics {
-                contentDescription = "$label $pct percent"
-                progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f)
+                contentDescription = "$label $displayPct percent"
+                progressBarRangeInfo = ProgressBarRangeInfo(monotonicTarget, 0f..1f)
             },
         containerColor = colors.surfaceContainerLowest,
         shadowOffset = FlippShadow.Sm,
-        shape = RoundedCornerShape(FlippRadius.Xl),
-        testTag = "tool_progress_card"
+        shape = RoundedCornerShape(FlippRadius.Xl)
     ) {
         Column(
             modifier = Modifier
@@ -831,11 +875,26 @@ fun StitchInlineProgressCard(
                     color = InkColor,
                     modifier = Modifier.weight(1f)
                 )
-                Text(
-                    text = "$pct%",
-                    style = FlippTheme.typography.monoSm,
-                    color = InkColor
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (isComplete) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Complete",
+                            tint = colors.success,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .testTag("tool_progress_complete_icon")
+                        )
+                    }
+                    Text(
+                        text = "$displayPct%",
+                        style = FlippTheme.typography.monoSm,
+                        color = if (isComplete) colors.success else InkColor
+                    )
+                }
             }
             Box(
                 modifier = Modifier
@@ -845,12 +904,30 @@ fun StitchInlineProgressCard(
                     .background(colors.surfaceContainerLow, CircleShape)
                     .border(FlippBorders.Ui, InkColor, CircleShape)
             ) {
+                val fillFraction = animatedProgress.coerceAtLeast(0.03f)
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(animatedProgress.coerceAtLeast(0.04f))
+                        .fillMaxWidth(fillFraction)
                         .fillMaxHeight()
-                        .background(colors.candyYellow, CircleShape)
-                )
+                        .background(barFillColor, CircleShape)
+                ) {
+                    if (shimmerOffset >= -0.35f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colorStops = arrayOf(
+                                            (shimmerOffset - 0.25f).coerceIn(0f, 1f) to Color.Transparent,
+                                            shimmerOffset.coerceIn(0f, 1f) to Color.White.copy(alpha = 0.42f),
+                                            (shimmerOffset + 0.25f).coerceIn(0f, 1f) to Color.Transparent
+                                        )
+                                    ),
+                                    CircleShape
+                                )
+                        )
+                    }
+                }
             }
             if (!detail.isNullOrBlank()) {
                 Text(

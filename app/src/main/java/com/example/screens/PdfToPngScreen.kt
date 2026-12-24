@@ -12,7 +12,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +35,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberToolProgressController
 import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippSpacing
@@ -66,8 +66,7 @@ fun PdfToPngScreen(
     var formatOption by rememberSaveable { mutableStateOf("PNG") } // "PNG" or "JPG"
     var scaleOption by rememberSaveable { mutableIntStateOf(2) } // 1, 2, 3
 
-    var progressVal by remember { mutableFloatStateOf(0f) }
-    var progressLabel by remember { mutableStateOf("") }
+    val progressController = rememberToolProgressController()
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
     var activeRunToken by remember { mutableIntStateOf(0) }
@@ -109,8 +108,7 @@ fun PdfToPngScreen(
         fileName = ""
         fileSizeStr = null
         totalPages = 0
-        progressVal = 0f
-        progressLabel = ""
+        progressController.reset()
         errorMessage = ""
         savedNotice = null
         stage = 1
@@ -180,12 +178,21 @@ fun PdfToPngScreen(
         val runToken = ++activeRunToken
         activeJob?.cancel()
         stage = 3
-        progressVal = 0.08f
-        progressLabel = "Rendering pages to $formatOption..."
+        progressController.begin(
+            initialFraction = 0.06f,
+            label = "Rendering pages to $formatOption...",
+            detail = "Preparing ${scaleOption}× renderer..."
+        )
         savedNotice = null
+        val reportRange = progressController.createRangeThrottledDispatcher(
+            scope = coroutineScope,
+            startFraction = 0.08f,
+            endFraction = 0.96f,
+            detailFormatter = { current, total -> "Exported page $current of $total ($formatOption)..." },
+            isStillActive = { runToken == activeRunToken && stage == 3 }
+        )
 
         activeJob = coroutineScope.launch(Dispatchers.IO) {
-            var lastReportedRatio = 0f
             try {
                 val zipArtifact = ScratchFileManager.createArtifact(context.cacheDir, "converted_images_", ".zip") { fos ->
                     PdfUtils.exportPdfToImagesZip(
@@ -193,19 +200,9 @@ fun PdfToPngScreen(
                         pdfUri = uri,
                         format = formatOption,
                         scale = scaleOption,
-                        outputStream = fos
-                    ) { current, total ->
-                        val ratio = if (total > 0) current.toFloat() / total.toFloat() else 0.5f
-                        if ((ratio - lastReportedRatio) >= 0.03f || current == total) {
-                            lastReportedRatio = ratio
-                            coroutineScope.launch(Dispatchers.Main) {
-                                if (runToken == activeRunToken && stage == 3) {
-                                    progressVal = ratio
-                                    progressLabel = "Exported page $current of $total ($formatOption)..."
-                                }
-                            }
-                        }
-                    }
+                        outputStream = fos,
+                        onProgress = reportRange
+                    )
                 }
                 if (runToken != activeRunToken) {
                     zipArtifact.close()
@@ -214,7 +211,11 @@ fun PdfToPngScreen(
                 tempZipFileState.publish(zipArtifact)
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
-                    progressVal = 1f
+                    progressController.finishCleanly(
+                        finalLabel = "Complete!",
+                        finalDetail = "Packaged $totalPages $formatOption image(s) into ZIP"
+                    )
+                    if (runToken != activeRunToken) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -372,9 +373,9 @@ fun PdfToPngScreen(
 
             3 -> {
                 StitchInlineProgressCard(
-                    label = progressLabel.ifEmpty { "Rendering pages to $formatOption..." },
-                    progress = progressVal,
-                    detail = "Rendering at ${scaleOption}× scale locally on your device"
+                    label = progressController.statusLabel.ifEmpty { "Rendering pages to $formatOption..." },
+                    progress = progressController.progress,
+                    detail = progressController.detail.ifEmpty { "Rendering at ${scaleOption}× scale locally on your device" }
                 )
             }
 

@@ -25,7 +25,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +54,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberToolProgressController
 import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
@@ -93,7 +93,7 @@ fun SplitPdfScreen(
     var endPageStr by rememberSaveable { mutableStateOf("1") }
     var selectedPagesList by rememberSaveable { mutableStateOf<List<Int>>(emptyList()) }
 
-    var progressVal by remember { mutableFloatStateOf(0f) }
+    val progressController = rememberToolProgressController()
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
     var completionSummary by rememberSaveable { mutableStateOf("") }
@@ -144,7 +144,7 @@ fun SplitPdfScreen(
         endPageStr = "1"
         selectedPagesList = emptyList()
         tempPdfFileState.clear()
-        progressVal = 0f
+        progressController.reset()
         errorMessage = ""
         savedNotice = null
         completionSummary = ""
@@ -222,7 +222,14 @@ fun SplitPdfScreen(
             val runToken = ++activeRunToken
             activeJob?.cancel()
             stage = 3
-            progressVal = 0.45f
+            progressController.begin(
+                initialFraction = 0.06f,
+                label = "Splitting pages on device...",
+                detail = "Preparing pages $start–$end..."
+            )
+            val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
+                runToken == activeRunToken && stage == 3
+            }
             activeJob = coroutineScope.launch(Dispatchers.IO) {
                 try {
                     val artifact = ScratchFileManager.createArtifact(context.cacheDir, "split_", ".pdf") { fos ->
@@ -231,7 +238,8 @@ fun SplitPdfScreen(
                             pdfUri = uri,
                             startPage = start,
                             endPage = end,
-                            outputStream = fos
+                            outputStream = fos,
+                            onProgress = reportProgress
                         )
                     }
                     if (runToken != activeRunToken) {
@@ -242,7 +250,11 @@ fun SplitPdfScreen(
                     tempPdfFileState.publish(artifact)
                     withContext(Dispatchers.Main) {
                         if (runToken != activeRunToken) return@withContext
-                        progressVal = 1f
+                        progressController.finishCleanly(
+                            finalLabel = "Complete!",
+                            finalDetail = "Pages $start–$end extracted"
+                        )
+                        if (runToken != activeRunToken) return@withContext
                         completionSummary = "Pages $start–$end extracted • ${formatByteSize(bytes)}"
                         stage = 4
                     }
@@ -271,7 +283,14 @@ fun SplitPdfScreen(
             val runToken = ++activeRunToken
             activeJob?.cancel()
             stage = 3
-            progressVal = 0.45f
+            progressController.begin(
+                initialFraction = 0.06f,
+                label = "Splitting pages on device...",
+                detail = "Preparing ${pages.size} selected page(s)..."
+            )
+            val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
+                runToken == activeRunToken && stage == 3
+            }
             activeJob = coroutineScope.launch(Dispatchers.IO) {
                 try {
                     val artifact = ScratchFileManager.createArtifact(context.cacheDir, "split_pages_", ".pdf") { fos ->
@@ -279,7 +298,8 @@ fun SplitPdfScreen(
                             context = context,
                             pdfUri = uri,
                             newOrder = pages,
-                            outputStream = fos
+                            outputStream = fos,
+                            onProgress = reportProgress
                         )
                     }
                     if (runToken != activeRunToken) {
@@ -290,7 +310,11 @@ fun SplitPdfScreen(
                     tempPdfFileState.publish(artifact)
                     withContext(Dispatchers.Main) {
                         if (runToken != activeRunToken) return@withContext
-                        progressVal = 1f
+                        progressController.finishCleanly(
+                            finalLabel = "Complete!",
+                            finalDetail = "${pages.size} page(s) extracted"
+                        )
+                        if (runToken != activeRunToken) return@withContext
                         completionSummary = "${pages.size} page(s) extracted • ${formatByteSize(bytes)}"
                         stage = 4
                     }
@@ -557,9 +581,9 @@ fun SplitPdfScreen(
 
             3 -> {
                 StitchInlineProgressCard(
-                    label = "Splitting pages on device...",
-                    progress = progressVal,
-                    detail = "Extracting selected pages locally with zero uploads"
+                    label = progressController.statusLabel.ifEmpty { "Splitting pages on device..." },
+                    progress = progressController.progress,
+                    detail = progressController.detail.ifEmpty { "Extracting selected pages locally with zero uploads" }
                 )
             }
 

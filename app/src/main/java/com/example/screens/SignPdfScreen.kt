@@ -89,6 +89,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberToolProgressController
 import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.CandyCoral
@@ -177,7 +178,7 @@ fun SignPdfScreen(
     var sigPosX by rememberSaveable { mutableFloatStateOf(0.50f) }
     var sigPosY by rememberSaveable { mutableFloatStateOf(0.72f) }
 
-    var progressVal by remember { mutableFloatStateOf(0f) }
+    val progressController = rememberToolProgressController()
     var activeRunToken by remember { mutableIntStateOf(0) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
     val tempSignedFileState = rememberToolScratchArtifactState("sign_pdf")
@@ -257,6 +258,7 @@ fun SignPdfScreen(
         selectedPresetId = null
         savedNotice = null
         errorMessage = ""
+        progressController.reset()
         tempSignedFileState.clear()
         stage = 1
     }
@@ -446,7 +448,14 @@ fun SignPdfScreen(
         activeJob?.cancel()
         savedNotice = null
         stage = 3
-        progressVal = 0.5f
+        progressController.begin(
+            initialFraction = 0.06f,
+            label = "Stamping signature...",
+            detail = "Preparing signature overlay..."
+        )
+        val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
+            runToken == activeRunToken && stage == 3
+        }
 
         val ownsBitmap = signMode != "UPLOAD"
         val sigBmp = createSignatureBitmap()
@@ -466,7 +475,8 @@ fun SignPdfScreen(
                         yRatio = posYSnapshot,
                         widthRatio = 0.34f,
                         heightRatio = 0.14f,
-                        outputStream = fos
+                        outputStream = fos,
+                        onProgress = reportProgress
                     )
                 }
                 if (runToken != activeRunToken) {
@@ -476,7 +486,11 @@ fun SignPdfScreen(
                 tempSignedFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
-                    progressVal = 1f
+                    progressController.finishCleanly(
+                        finalLabel = "Complete!",
+                        finalDetail = "Embedded signature on page $pageSnapshot"
+                    )
+                    if (runToken != activeRunToken) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -1004,9 +1018,9 @@ fun SignPdfScreen(
 
             3 -> {
                 StitchInlineProgressCard(
-                    label = "Stamping signature...",
-                    progress = progressVal,
-                    detail = "Embedding signature onto page $currentPageIndex locally on your device"
+                    label = progressController.statusLabel.ifEmpty { "Stamping signature..." },
+                    progress = progressController.progress,
+                    detail = progressController.detail.ifEmpty { "Embedding signature onto page $currentPageIndex locally on your device" }
                 )
             }
 

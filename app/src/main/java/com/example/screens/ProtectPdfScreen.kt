@@ -27,7 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +58,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberToolProgressController
 import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.CandyCoral
@@ -130,7 +130,7 @@ fun ProtectPdfScreen(
     var isPasswordVisible by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
-    var progressVal by remember { mutableFloatStateOf(0f) }
+    val progressController = rememberToolProgressController()
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var activeRunToken by remember { mutableIntStateOf(0) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
@@ -176,6 +176,7 @@ fun ProtectPdfScreen(
         isPasswordVisible = false
         validationError = null
         tempPdfFile = null
+        progressController.reset()
         errorMessage = ""
         stage = 1
     }
@@ -249,7 +250,14 @@ fun ProtectPdfScreen(
         validationError = null
         savedNotice = null
         stage = 3
-        progressVal = 0.5f
+        progressController.begin(
+            initialFraction = 0.08f,
+            label = "Encrypting PDF...",
+            detail = "Opening PDF..."
+        )
+        val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
+            runToken == activeRunToken && stage == 3
+        }
 
         activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
@@ -258,7 +266,8 @@ fun ProtectPdfScreen(
                         context = context,
                         pdfUri = uri,
                         password = currentPassword,
-                        outputStream = fos
+                        outputStream = fos,
+                        onProgress = reportProgress
                     )
                 }
                 if (runToken != activeRunToken) {
@@ -271,7 +280,11 @@ fun ProtectPdfScreen(
                     password = ""
                     confirmPassword = ""
                     isPasswordVisible = false
-                    progressVal = 1f
+                    progressController.finishCleanly(
+                        finalLabel = "Complete!",
+                        finalDetail = "Applied 256-bit AES encryption"
+                    )
+                    if (runToken != activeRunToken) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -505,9 +518,9 @@ fun ProtectPdfScreen(
 
             3 -> {
                 StitchInlineProgressCard(
-                    label = "Encrypting PDF...",
-                    progress = progressVal,
-                    detail = "Applying 256-bit AES encryption locally on your device"
+                    label = progressController.statusLabel.ifEmpty { "Encrypting PDF..." },
+                    progress = progressController.progress,
+                    detail = progressController.detail.ifEmpty { "Applying 256-bit AES encryption locally on your device" }
                 )
             }
 

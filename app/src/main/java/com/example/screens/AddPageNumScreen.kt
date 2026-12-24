@@ -21,7 +21,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +52,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberToolProgressController
 import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippRadius
@@ -87,7 +87,7 @@ fun AddPageNumScreen(onBack: () -> Unit) {
     var position by rememberSaveable { mutableStateOf("bottom-center") }
     var startNumStr by rememberSaveable { mutableStateOf("1") }
 
-    var progressVal by remember { mutableFloatStateOf(0f) }
+    val progressController = rememberToolProgressController()
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var outputSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
     var savedCount by rememberSaveable { mutableIntStateOf(0) }
@@ -113,7 +113,7 @@ fun AddPageNumScreen(onBack: () -> Unit) {
         totalPages = 1
         position = "bottom-center"
         startNumStr = "1"
-        progressVal = 0f
+        progressController.reset()
         errorMessage = ""
         outputSizeBytes = 0L
         savedCount = 0
@@ -179,8 +179,15 @@ fun AddPageNumScreen(onBack: () -> Unit) {
         activeJob?.cancel()
         val positionSnapshot = position
         stage = 3
-        progressVal = 0.45f
+        progressController.begin(
+            initialFraction = 0.06f,
+            label = "Stamping page numbers...",
+            detail = "Opening PDF..."
+        )
         savedCount = 0
+        val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
+            runToken == activeRunToken && stage == 3
+        }
         activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "numbered_", ".pdf") { fos ->
@@ -189,7 +196,8 @@ fun AddPageNumScreen(onBack: () -> Unit) {
                         pdfUri = uri,
                         position = positionSnapshot,
                         startNumber = startNum,
-                        outputStream = fos
+                        outputStream = fos,
+                        onProgress = reportProgress
                     )
                 }
                 if (runToken != activeRunToken) {
@@ -201,7 +209,11 @@ fun AddPageNumScreen(onBack: () -> Unit) {
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
                     outputSizeBytes = bytes
-                    progressVal = 1f
+                    progressController.finishCleanly(
+                        finalLabel = "Complete!",
+                        finalDetail = "Stamped $totalPages page(s)"
+                    )
+                    if (runToken != activeRunToken) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -408,9 +420,9 @@ fun AddPageNumScreen(onBack: () -> Unit) {
 
             3 -> {
                 StitchInlineProgressCard(
-                    label = "Stamping page numbers...",
-                    progress = progressVal,
-                    detail = "Writing sequential page labels locally on your device"
+                    label = progressController.statusLabel.ifEmpty { "Stamping page numbers..." },
+                    progress = progressController.progress,
+                    detail = progressController.detail.ifEmpty { "Writing sequential page labels locally on your device" }
                 )
             }
 

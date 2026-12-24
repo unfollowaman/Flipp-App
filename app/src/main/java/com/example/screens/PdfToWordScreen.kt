@@ -11,7 +11,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +33,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberToolProgressController
 import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippSpacing
@@ -60,7 +60,7 @@ fun PdfToWordScreen(
     var pdfFileName by rememberSaveable { mutableStateOf("") }
     var pdfFileSize by rememberSaveable { mutableStateOf("") }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
-    var progressVal by remember { mutableFloatStateOf(0f) }
+    val progressController = rememberToolProgressController()
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
     var activeRunToken by remember { mutableIntStateOf(0) }
@@ -102,7 +102,7 @@ fun PdfToWordScreen(
         pdfFileName = ""
         pdfFileSize = ""
         totalPages = 1
-        progressVal = 0f
+        progressController.reset()
         errorMessage = ""
         savedNotice = null
         stage = 1
@@ -169,13 +169,20 @@ fun PdfToWordScreen(
         val runToken = ++activeRunToken
         activeJob?.cancel()
         stage = 3
-        progressVal = 0.35f
+        progressController.begin(
+            initialFraction = 0.05f,
+            label = "Building Word (.docx) document...",
+            detail = "Opening PDF..."
+        )
         savedNotice = null
+        val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
+            runToken == activeRunToken && stage == 3
+        }
 
         activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "converted_document_", ".docx") { fos ->
-                    PdfUtils.convertPdfToWordDocx(context, uri, fos)
+                    PdfUtils.convertPdfToWordDocx(context, uri, fos, onProgress = reportProgress)
                 }
                 if (runToken != activeRunToken) {
                     artifact.close()
@@ -184,7 +191,11 @@ fun PdfToWordScreen(
                 tempDocxFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
-                    progressVal = 1f
+                    progressController.finishCleanly(
+                        finalLabel = "Complete!",
+                        finalDetail = "Converted $totalPages page(s) to .docx"
+                    )
+                    if (runToken != activeRunToken) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -303,9 +314,9 @@ fun PdfToWordScreen(
 
             3 -> {
                 StitchInlineProgressCard(
-                    label = "Building Word (.docx) document...",
-                    progress = progressVal,
-                    detail = "Extracting embedded text streams locally on device"
+                    label = progressController.statusLabel.ifEmpty { "Building Word (.docx) document..." },
+                    progress = progressController.progress,
+                    detail = progressController.detail.ifEmpty { "Extracting embedded text streams locally on device" }
                 )
             }
 

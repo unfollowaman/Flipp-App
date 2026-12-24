@@ -293,8 +293,9 @@ class PdfScannerViewModel(
                             warnings.add(itemError.message ?: "Could not import '$displayName'.")
                         }
 
-                        _uiState.update {
-                            it.copy(progressFraction = (idx + 1).toFloat() / uris.size.toFloat())
+                        val ratio = ((idx + 1).toFloat() / uris.size.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                        _uiState.update { s ->
+                            s.copy(progressFraction = maxOf(s.progressFraction ?: 0f, ratio))
                         }
                     }
                 }
@@ -720,8 +721,9 @@ class PdfScannerViewModel(
                                     pages = snapshot.pages,
                                     outputStream = out,
                                     onProgress = { done, total ->
+                                        val ratio = (done.toFloat() / total.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
                                         _uiState.update { s ->
-                                            s.copy(progressFraction = done.toFloat() / total.coerceAtLeast(1).toFloat())
+                                            s.copy(progressFraction = maxOf(s.progressFraction ?: 0f, ratio))
                                         }
                                     }
                                 )
@@ -744,8 +746,9 @@ class PdfScannerViewModel(
                                 format = snapshot.exportFormat,
                                 operation = op,
                                 onProgress = { done, total ->
+                                    val ratio = (done.toFloat() / total.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
                                     _uiState.update { s ->
-                                        s.copy(progressFraction = done.toFloat() / total.coerceAtLeast(1).toFloat())
+                                        s.copy(progressFraction = maxOf(s.progressFraction ?: 0f, ratio))
                                     }
                                 }
                             )

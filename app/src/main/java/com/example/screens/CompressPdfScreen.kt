@@ -24,7 +24,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +52,7 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberToolProgressController
 import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
@@ -85,8 +85,7 @@ fun CompressPdfScreen(
     var selectedPresetName by rememberSaveable { mutableStateOf(PdfCompressionPreset.RECOMMENDED.apiLevel) }
     var optimizedImageCount by rememberSaveable { mutableIntStateOf(0) }
 
-    var progressVal by remember { mutableFloatStateOf(0f) }
-    var progressDetail by remember { mutableStateOf("Preparing document optimization...") }
+    val progressController = rememberToolProgressController()
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
     var activeRunToken by remember { mutableIntStateOf(0) }
@@ -138,8 +137,7 @@ fun CompressPdfScreen(
         compressedSizeBytes = 0L
         optimizedImageCount = 0
         totalPages = 1
-        progressVal = 0f
-        progressDetail = "Preparing document optimization..."
+        progressController.reset()
         errorMessage = ""
         savedNotice = null
         stage = 1
@@ -226,13 +224,18 @@ fun CompressPdfScreen(
         val runToken = ++activeRunToken
         activeJob?.cancel()
         stage = 3
-        progressVal = 0.08f
-        progressDetail = "Reading PDF structure..."
+        progressController.begin(
+            initialFraction = 0.06f,
+            label = "Compressing PDF...",
+            detail = "Reading PDF structure..."
+        )
         savedNotice = null
         optimizedImageCount = 0
+        val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
+            runToken == activeRunToken && stage == 3
+        }
 
         activeJob = coroutineScope.launch(Dispatchers.IO) {
-            var lastPostedProgress = 0.08f
             try {
                 var metrics: PdfCompressionMetrics? = null
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "compressed_document_", ".pdf") { fos ->
@@ -241,18 +244,7 @@ fun CompressPdfScreen(
                         pdfUri = uri,
                         level = selectedPreset.apiLevel,
                         outputStream = fos,
-                        onProgress = { prog, msg ->
-                            val delta = prog - lastPostedProgress
-                            if (delta >= 0.04f || prog >= 0.99f) {
-                                lastPostedProgress = prog
-                                coroutineScope.launch(Dispatchers.Main) {
-                                    if (runToken == activeRunToken && stage == 3) {
-                                        progressVal = prog
-                                        progressDetail = msg
-                                    }
-                                }
-                            }
-                        }
+                        onProgress = reportProgress
                     )
                 }
                 if (runToken != activeRunToken) {
@@ -268,8 +260,11 @@ fun CompressPdfScreen(
                     }
                     compressedSizeBytes = newSize
                     optimizedImageCount = metrics?.imagesOptimized ?: 0
-                    progressVal = 1f
-                    progressDetail = "Optimization complete"
+                    progressController.finishCleanly(
+                        finalLabel = "Complete!",
+                        finalDetail = "Optimized PDF ready (${formatByteSize(newSize)})"
+                    )
+                    if (runToken != activeRunToken) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -472,9 +467,9 @@ fun CompressPdfScreen(
 
             3 -> {
                 StitchInlineProgressCard(
-                    label = "Compressing PDF...",
-                    progress = progressVal,
-                    detail = progressDetail
+                    label = progressController.statusLabel.ifEmpty { "Compressing PDF..." },
+                    progress = progressController.progress,
+                    detail = progressController.detail.ifEmpty { "Preparing document optimization..." }
                 )
             }
 
