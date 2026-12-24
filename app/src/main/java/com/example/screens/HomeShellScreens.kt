@@ -49,14 +49,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -64,11 +68,15 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.CandyComicSpark
 import com.example.ui.components.CandyIconButton
@@ -77,7 +85,9 @@ import com.example.ui.components.CandyPillButton
 import com.example.ui.components.CandyShadowSurface
 import com.example.ui.components.FlippWordmark
 import com.example.ui.components.HeroPdfIllustration
+import com.example.ui.components.drawFluidNavPill
 import com.example.ui.components.elasticVerticalScroll
+import com.example.ui.components.rememberFluidNavPillState
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippMotion
@@ -174,7 +184,55 @@ fun FlippBottomNavBar(
 ) {
     val colors = FlippTheme.colors
     val outlineColor = MaterialTheme.colorScheme.outline
+    val primaryColor = MaterialTheme.colorScheme.primary
     val navShape = RoundedCornerShape(topStart = FlippRadius.Xl, topEnd = FlippRadius.Xl)
+    val density = LocalDensity.current
+    val reducedMotion = rememberPrefersReducedMotion()
+
+    val shadowPx = with(density) { FlippShadow.Xs.toPx() }
+    val borderPx = with(density) { FlippBorders.Ui.toPx() }
+    val spacingPx = with(density) { FlippSpacing.GutterSm.toPx() }
+    val velocityRefPx = with(density) { 420.dp.toPx() }
+
+    val selectedIndex = RootTab.entries.indexOf(selectedTab).coerceAtLeast(0)
+    var navRowSize by remember { mutableStateOf(IntSize.Zero) }
+
+    val targetRect = remember(navRowSize, selectedIndex, spacingPx, shadowPx) {
+        val tabCount = RootTab.entries.size
+        if (navRowSize.width <= 0 || navRowSize.height <= 0 || tabCount <= 0) {
+            null
+        } else {
+            val totalSpacing = spacingPx * (tabCount - 1)
+            val slotWidth = ((navRowSize.width - totalSpacing) / tabCount).coerceAtLeast(1f)
+            val left = selectedIndex * (slotWidth + spacingPx)
+            Rect(
+                left = left,
+                top = 0f,
+                right = (left + slotWidth - shadowPx).coerceAtLeast(left + 1f),
+                bottom = (navRowSize.height.toFloat() - shadowPx).coerceAtLeast(1f)
+            )
+        }
+    }
+
+    val fluidPillSimulator = rememberFluidNavPillState(
+        selectedIndex = selectedIndex,
+        targetRect = targetRect,
+        reducedMotion = reducedMotion
+    )
+    val reusablePillPath = remember { Path() }
+    var selectedTabPressed by remember { mutableStateOf(false) }
+    LaunchedEffect(selectedIndex) {
+        selectedTabPressed = false
+    }
+    val selectedPressShift by animateDpAsState(
+        targetValue = if (selectedTabPressed) {
+            FlippMotion.PressTranslation.coerceAtMost(FlippShadow.Xs)
+        } else {
+            0.dp
+        },
+        animationSpec = FlippMotion.pressSnapDpSpec(reducedMotion),
+        label = "bottomNavSelectedPress"
+    )
 
     Box(
         modifier = modifier
@@ -197,20 +255,122 @@ fun FlippBottomNavBar(
             .padding(horizontal = FlippSpacing.GutterMd, vertical = FlippSpacing.GutterSm)
             .testTag("bottom_navigation_bar")
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm),
-            verticalAlignment = Alignment.CenterVertically
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .onSizeChanged { size ->
+                    if (navRowSize != size) {
+                        navRowSize = size
+                    }
+                }
+                .drawBehind {
+                    drawFluidNavPill(
+                        simulator = fluidPillSimulator,
+                        fillColor = primaryColor,
+                        borderColor = outlineColor,
+                        shadowColor = colors.shadow,
+                        borderWidthPx = borderPx,
+                        shadowOffsetPx = shadowPx,
+                        pressShiftPx = selectedPressShift.toPx(),
+                        velocityReferencePx = velocityRefPx,
+                        reusablePath = reusablePillPath
+                    )
+                }
+                .testTag("bottom_nav_fluid_pill_layer")
         ) {
-            RootTab.entries.forEach { tab ->
-                val isSelected = tab == selectedTab
-                BottomNavTabItem(
-                    tab = tab,
-                    selected = isSelected,
-                    onClick = { onTabSelected(tab) },
-                    modifier = Modifier.weight(1f)
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RootTab.entries.forEach { tab ->
+                    val isSelected = tab == selectedTab
+                    BottomNavBarTabSlot(
+                        tab = tab,
+                        selected = isSelected,
+                        pressShiftDp = if (isSelected) selectedPressShift else 0.dp,
+                        onPressedChange = { pressed ->
+                            if (isSelected) {
+                                selectedTabPressed = pressed
+                            }
+                        },
+                        onClick = { onTabSelected(tab) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun BottomNavBarTabSlot(
+    tab: RootTab,
+    selected: Boolean,
+    pressShiftDp: Dp,
+    onPressedChange: (Boolean) -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    LaunchedEffect(isPressed, selected) {
+        if (selected) {
+            onPressedChange(isPressed)
+        }
+    }
+
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+
+    Box(
+        modifier = modifier
+            .sizeIn(minHeight = FlippSpacing.MinTouchTarget)
+            .selectable(
+                selected = selected,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick
+            )
+            .testTag("bottom_nav_${tab.route}")
+            .padding(end = FlippShadow.Xs, bottom = FlippShadow.Xs),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    if (selected && pressShiftDp.value != 0f) {
+                        val px = pressShiftDp.toPx()
+                        translationX = px
+                        translationY = px
+                    }
+                }
+                .padding(vertical = 6.dp, horizontal = FlippSpacing.GutterXs),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Icon(
+                imageVector = if (selected) tab.selectedIcon else tab.icon,
+                contentDescription = tab.label,
+                tint = contentColor,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = tab.label,
+                style = if (selected) {
+                    FlippTheme.typography.labelMd.copy(fontWeight = FontWeight.ExtraBold)
+                } else {
+                    FlippTheme.typography.labelMd
+                },
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
