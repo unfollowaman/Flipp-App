@@ -4,8 +4,16 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,32 +21,46 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.CandyPillButton
 import com.example.ui.components.CandyShadowSurface
@@ -56,11 +78,13 @@ import com.example.ui.components.rememberToolProgressController
 import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
+import com.example.ui.theme.FlippMotion
 import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
+import com.example.ui.theme.rememberPrefersReducedMotion
 import com.example.PdfErrorMapper
 import com.example.toUserMessage
 import kotlinx.coroutines.CancellationException
@@ -82,14 +106,45 @@ fun MergePdfScreen(
     initialUris: List<Uri> = emptyList()
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
+    val reducedMotion = rememberPrefersReducedMotion()
 
     // 1: Idle, 2: Files Selected & Queue, 3: Processing, 4: Completed, 5: Error
     var stage by rememberSaveable { mutableIntStateOf(if (initialUris.isNotEmpty()) 2 else 1) }
     var selectedPdfUriStrings by rememberSaveable { mutableStateOf(initialUris.map(Uri::toString)) }
+    var nextQueueItemId by rememberSaveable { mutableLongStateOf(initialUris.size.toLong() + 1L) }
+    var queueItemIds by rememberSaveable {
+        mutableStateOf(List(initialUris.size) { index -> index.toLong() + 1L })
+    }
     val selectedPdfUris = remember(selectedPdfUriStrings) { selectedPdfUriStrings.map(Uri::parse) }
     val fileMetaMap = remember { mutableStateMapOf<String, MergeFileMeta>() }
+
+    // Interactive lift-and-drag reorder state (cleared on reset/add/remove/merge)
+    var liftedItemId by remember { mutableStateOf<Long?>(null) }
+    var draggingItemId by remember { mutableStateOf<Long?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val itemHeights = remember { mutableStateMapOf<Int, Int>() }
+    val rowGapPx = with(density) { FlippSpacing.GutterSm.toPx() }
+
+    // Ensure queueItemIds always stays in strict 1:1 sync with selectedPdfUriStrings
+    LaunchedEffect(selectedPdfUriStrings.size) {
+        if (queueItemIds.size != selectedPdfUriStrings.size) {
+            val repaired = selectedPdfUriStrings.indices.map { idx ->
+                queueItemIds.getOrNull(idx) ?: nextQueueItemId++
+            }
+            queueItemIds = repaired
+        }
+        if (liftedItemId != null && liftedItemId !in queueItemIds) {
+            liftedItemId = null
+        }
+        if (draggingItemId != null && draggingItemId !in queueItemIds) {
+            draggingItemId = null
+            dragOffsetY = 0f
+        }
+    }
 
     val progressController = rememberToolProgressController()
     var errorMessage by rememberSaveable { mutableStateOf("") }
@@ -99,6 +154,31 @@ fun MergePdfScreen(
 
     val tempPdfFileState = rememberToolScratchArtifactState("merge_pdf")
     var tempPdfFile by tempPdfFileState
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        if (fromIndex == toIndex) return
+        if (fromIndex !in selectedPdfUriStrings.indices || toIndex !in selectedPdfUriStrings.indices) return
+        val updatedUris = selectedPdfUriStrings.toMutableList()
+        val movedUri = updatedUris.removeAt(fromIndex)
+        updatedUris.add(toIndex, movedUri)
+        selectedPdfUriStrings = updatedUris
+
+        if (queueItemIds.size == updatedUris.size) {
+            val updatedIds = queueItemIds.toMutableList()
+            val movedId = updatedIds.removeAt(fromIndex)
+            updatedIds.add(toIndex, movedId)
+            queueItemIds = updatedIds
+        }
+    }
+
+    fun triggerReorderHaptic(isLift: Boolean = false) {
+        try {
+            haptic.performHapticFeedback(
+                if (isLift) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove
+            )
+        } catch (_: Exception) {
+        }
+    }
 
     LaunchedEffect(selectedPdfUriStrings) {
         val missingUris = selectedPdfUriStrings.filterNot { fileMetaMap.containsKey(it) }
@@ -131,7 +211,12 @@ fun MergePdfScreen(
         activeRunToken += 1
         activeJob?.cancel()
         activeJob = null
+        liftedItemId = null
+        draggingItemId = null
+        dragOffsetY = 0f
+        itemHeights.clear()
         selectedPdfUriStrings = emptyList()
+        queueItemIds = emptyList()
         fileMetaMap.clear()
         tempPdfFileState.clear()
         progressController.reset()
@@ -144,7 +229,13 @@ fun MergePdfScreen(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
         onResult = { uris ->
             if (uris.isNotEmpty()) {
-                selectedPdfUriStrings = selectedPdfUriStrings + uris.map(Uri::toString)
+                val addedStrings = uris.map(Uri::toString)
+                val addedIds = addedStrings.map { nextQueueItemId++ }
+                selectedPdfUriStrings = selectedPdfUriStrings + addedStrings
+                queueItemIds = queueItemIds + addedIds
+                liftedItemId = null
+                draggingItemId = null
+                dragOffsetY = 0f
                 tempPdfFileState.clear()
                 savedNotice = null
                 stage = 2
@@ -176,6 +267,9 @@ fun MergePdfScreen(
             Toast.makeText(context, "Please select at least 2 PDFs to merge.", Toast.LENGTH_SHORT).show()
             return
         }
+        liftedItemId = null
+        draggingItemId = null
+        dragOffsetY = 0f
         val runToken = ++activeRunToken
         activeJob?.cancel()
         val urisToMerge = selectedPdfUris.toList()
@@ -278,7 +372,7 @@ fun MergePdfScreen(
                             icon = CandyIcons.SwapVert,
                             badgeColor = colors.candyYellow,
                             title = "Arrange your sequence",
-                            description = "Move documents up or down before merging."
+                            description = "Tap to lift or drag tiles into any order before merging."
                         ),
                         ToolFeatureHighlight(
                             icon = CandyIcons.ShieldCheck,
@@ -291,6 +385,10 @@ fun MergePdfScreen(
             }
 
             2 -> {
+                val activeLiftedId = liftedItemId ?: draggingItemId
+                val liftedIndex = activeLiftedId?.let { id -> queueItemIds.indexOf(id).takeIf { it >= 0 } }
+                val canReorder = selectedPdfUriStrings.size > 1
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -315,118 +413,384 @@ fun MergePdfScreen(
                     }
                 }
 
+                if (canReorder) {
+                    val hintBg = if (liftedIndex != null) colors.candyYellow else colors.surfaceContainerLow
+                    val hintText = if (liftedIndex != null) {
+                        val liftedNum = String.format(Locale.US, "%02d", liftedIndex + 1)
+                        "Moving #$liftedNum — drag or tap any position to place"
+                    } else {
+                        "Tap any tile to lift & move, or drag the handle to reorder"
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(hintBg, RoundedCornerShape(FlippRadius.Default))
+                            .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default))
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .testTag("merge_reorder_hint"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = CandyIcons.SwapVert,
+                                contentDescription = null,
+                                tint = InkColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = hintText,
+                                style = FlippTheme.typography.labelMd,
+                                color = InkColor
+                            )
+                        }
+                        if (liftedIndex != null && draggingItemId == null) {
+                            Text(
+                                text = "Tap tile to drop",
+                                style = FlippTheme.typography.labelSm,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 8.dp)
+                            )
+                        }
+                    }
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)) {
                     selectedPdfUriStrings.forEachIndexed { index, uriStr ->
-                        val meta = fileMetaMap[uriStr]
-                        val pages = meta?.pageCount
-                        val pageStr = if (pages != null && pages > 0) "$pages pages" else "Reading..."
-                        val sizeStr = meta?.sizeStr
-                        val metaStr = if (sizeStr != null) "$pageStr • $sizeStr" else pageStr
-                        val displayName = meta?.name ?: Uri.parse(uriStr).lastPathSegment ?: "document.pdf"
-                        val numberLabel = String.format(Locale.US, "%02d", index + 1)
+                        val itemId = queueItemIds.getOrNull(index) ?: -(index.toLong() + 1L)
+                        key(itemId) {
+                            val currentIndex by rememberUpdatedState(index)
+                            val currentSize by rememberUpdatedState(selectedPdfUriStrings.size)
+                            val currentLiftedId by rememberUpdatedState(liftedItemId)
+                            val isLifted = liftedItemId == itemId || draggingItemId == itemId
+                            val isTargetSlot = liftedItemId != null && !isLifted
+                            val isActivelyDragging = draggingItemId == itemId
 
-                        CandyShadowSurface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("merge_queue_item_$index"),
-                            containerColor = colors.surfaceContainerLowest,
-                            shadowOffset = FlippShadow.Sm,
-                            shape = RoundedCornerShape(FlippRadius.Xl)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .background(badgePalette[index % badgePalette.size], CircleShape)
-                                            .border(FlippBorders.Ui, InkColor, CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = numberLabel,
-                                            style = FlippTheme.typography.monoSm,
-                                            color = InkColor
-                                        )
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = displayName,
-                                            style = FlippTheme.typography.titleMd,
-                                            color = InkColor,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = metaStr,
-                                            style = FlippTheme.typography.monoSm,
-                                            color = colors.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                            val meta = fileMetaMap[uriStr]
+                            val pages = meta?.pageCount
+                            val pageStr = if (pages != null && pages > 0) "$pages pages" else "Reading..."
+                            val sizeStr = meta?.sizeStr
+                            val metaStr = if (sizeStr != null) "$pageStr • $sizeStr" else pageStr
+                            val displayName = meta?.name ?: Uri.parse(uriStr).lastPathSegment ?: "document.pdf"
+                            val numberLabel = String.format(Locale.US, "%02d", index + 1)
+
+                            val liftScale by animateFloatAsState(
+                                targetValue = if (isLifted) 1.025f else 1f,
+                                animationSpec = if (reducedMotion) {
+                                    snap()
+                                } else {
+                                    tween(
+                                        durationMillis = FlippMotion.PressSnapDurationMs,
+                                        easing = FlippMotion.PressSnapEasing
+                                    )
+                                },
+                                label = "mergeCardLiftScale"
+                            )
+                            val liftOffsetDp by animateDpAsState(
+                                targetValue = if (isLifted) (-4).dp else 0.dp,
+                                animationSpec = FlippMotion.pressSnapDpSpec(reducedMotion),
+                                label = "mergeCardLiftOffset"
+                            )
+                            val animatedShadow by animateDpAsState(
+                                targetValue = if (isLifted) FlippShadow.Lg else FlippShadow.Sm,
+                                animationSpec = FlippMotion.pressSnapDpSpec(reducedMotion),
+                                label = "mergeCardShadow"
+                            )
+
+                            fun handleDragStep(dragAmountY: Float) {
+                                dragOffsetY += dragAmountY
+                                var idx = queueItemIds.indexOf(itemId).takeIf { it >= 0 } ?: currentIndex
+                                val count = selectedPdfUriStrings.size
+                                while (idx < count - 1) {
+                                    val nextH = itemHeights[idx + 1] ?: itemHeights[idx] ?: 0
+                                    if (nextH <= 0) break
+                                    val threshold = nextH * 0.55f + rowGapPx
+                                    if (dragOffsetY > threshold) {
+                                        moveQueueItem(idx, idx + 1)
+                                        dragOffsetY -= (nextH + rowGapPx)
+                                        idx += 1
+                                        triggerReorderHaptic(isLift = false)
+                                    } else {
+                                        break
                                     }
                                 }
+                                while (idx > 0) {
+                                    val prevH = itemHeights[idx - 1] ?: itemHeights[idx] ?: 0
+                                    if (prevH <= 0) break
+                                    val threshold = prevH * 0.55f + rowGapPx
+                                    if (dragOffsetY < -threshold) {
+                                        moveQueueItem(idx, idx - 1)
+                                        dragOffsetY += (prevH + rowGapPx)
+                                        idx -= 1
+                                        triggerReorderHaptic(isLift = false)
+                                    } else {
+                                        break
+                                    }
+                                }
+                            }
 
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(
-                                        onClick = {
-                                            if (index > 0) {
-                                                val updated = selectedPdfUriStrings.toMutableList()
-                                                val item = updated.removeAt(index)
-                                                updated.add(index - 1, item)
-                                                selectedPdfUriStrings = updated
-                                            }
-                                        },
-                                        enabled = index > 0,
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.KeyboardArrowUp,
-                                            contentDescription = "Move file ${index + 1} up",
-                                            tint = if (index > 0) InkColor else colors.outlineVariant
-                                        )
+                            val cardBg = when {
+                                isLifted -> colors.candyYellow
+                                isTargetSlot -> colors.surfaceContainerLow
+                                else -> colors.surfaceContainerLowest
+                            }
+                            val cardClickLabel = when {
+                                !canReorder -> null
+                                isLifted -> "Drop document $displayName at position ${index + 1}"
+                                isTargetSlot -> "Move lifted document to position ${index + 1}"
+                                else -> "Lift document $displayName to reorder"
+                            }
+
+                            CandyShadowSurface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .zIndex(if (isLifted) 10f else 0f)
+                                    .onSizeChanged { size ->
+                                        itemHeights[currentIndex] = size.height
                                     }
-                                    IconButton(
-                                        onClick = {
-                                            if (index < selectedPdfUriStrings.lastIndex) {
-                                                val updated = selectedPdfUriStrings.toMutableList()
-                                                val item = updated.removeAt(index)
-                                                updated.add(index + 1, item)
-                                                selectedPdfUriStrings = updated
-                                            }
-                                        },
-                                        enabled = index < selectedPdfUriStrings.lastIndex,
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                                            contentDescription = "Move file ${index + 1} down",
-                                            tint = if (index < selectedPdfUriStrings.lastIndex) InkColor else colors.outlineVariant
-                                        )
+                                    .graphicsLayer {
+                                        scaleX = liftScale
+                                        scaleY = liftScale
+                                        translationY = liftOffsetDp.toPx() + (if (isActivelyDragging) dragOffsetY else 0f)
                                     }
-                                    IconButton(
-                                        onClick = {
-                                            val updated = selectedPdfUriStrings.toMutableList()
-                                            updated.removeAt(index)
-                                            selectedPdfUriStrings = updated
-                                            if (updated.isEmpty()) stage = 1
-                                        },
-                                        modifier = Modifier.size(48.dp)
+                                    .then(
+                                        if (canReorder) {
+                                            Modifier
+                                                .clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
+                                                    role = Role.Button,
+                                                    onClickLabel = cardClickLabel,
+                                                    onClick = {
+                                                        val liftedId = currentLiftedId
+                                                        when {
+                                                            liftedId == null -> {
+                                                                liftedItemId = itemId
+                                                                triggerReorderHaptic(isLift = true)
+                                                            }
+                                                            liftedId == itemId -> {
+                                                                liftedItemId = null
+                                                                triggerReorderHaptic(isLift = false)
+                                                            }
+                                                            else -> {
+                                                                val fromIdx = queueItemIds.indexOf(liftedId)
+                                                                if (fromIdx >= 0) {
+                                                                    moveQueueItem(fromIdx, currentIndex)
+                                                                    triggerReorderHaptic(isLift = false)
+                                                                }
+                                                                liftedItemId = null
+                                                            }
+                                                        }
+                                                    }
+                                                )
+                                                .pointerInput(itemId, canReorder) {
+                                                    detectDragGesturesAfterLongPress(
+                                                        onDragStart = {
+                                                            liftedItemId = itemId
+                                                            draggingItemId = itemId
+                                                            dragOffsetY = 0f
+                                                            triggerReorderHaptic(isLift = true)
+                                                        },
+                                                        onDrag = { change, dragAmount ->
+                                                            change.consume()
+                                                            handleDragStep(dragAmount.y)
+                                                        },
+                                                        onDragEnd = {
+                                                            draggingItemId = null
+                                                            dragOffsetY = 0f
+                                                            liftedItemId = null
+                                                        },
+                                                        onDragCancel = {
+                                                            draggingItemId = null
+                                                            dragOffsetY = 0f
+                                                            liftedItemId = null
+                                                        }
+                                                    )
+                                                }
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .then(
+                                        if (canReorder && liftedItemId == itemId) {
+                                            Modifier.pointerInput(itemId, "lifted_drag") {
+                                                detectVerticalDragGestures(
+                                                    onDragStart = {
+                                                        draggingItemId = itemId
+                                                        dragOffsetY = 0f
+                                                    },
+                                                    onVerticalDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        handleDragStep(dragAmount)
+                                                    },
+                                                    onDragEnd = {
+                                                        draggingItemId = null
+                                                        dragOffsetY = 0f
+                                                        liftedItemId = null
+                                                        triggerReorderHaptic(isLift = false)
+                                                    },
+                                                    onDragCancel = {
+                                                        draggingItemId = null
+                                                        dragOffsetY = 0f
+                                                    }
+                                                )
+                                            }
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .semantics {
+                                        if (canReorder) {
+                                            stateDescription = if (isLifted) {
+                                                "Lifted for reordering at position ${index + 1}"
+                                            } else {
+                                                "Position ${index + 1} of $currentSize"
+                                            }
+                                        }
+                                    }
+                                    .testTag("merge_queue_item_$index"),
+                                containerColor = cardBg,
+                                shadowOffset = animatedShadow,
+                                shape = RoundedCornerShape(FlippRadius.Xl)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Remove file ${index + 1}",
-                                            tint = InkColor
-                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .background(
+                                                    if (isLifted) colors.surfaceContainerLowest else badgePalette[index % badgePalette.size],
+                                                    CircleShape
+                                                )
+                                                .border(FlippBorders.Ui, InkColor, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = numberLabel,
+                                                style = FlippTheme.typography.monoSm,
+                                                color = InkColor
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = displayName,
+                                                style = FlippTheme.typography.titleMd,
+                                                color = InkColor,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = if (isLifted) "Lifted • Drag or tap destination" else metaStr,
+                                                style = FlippTheme.typography.monoSm,
+                                                color = if (isLifted) InkColor else colors.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        if (canReorder) {
+                                            if (isTargetSlot) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .background(colors.candyMint, CircleShape)
+                                                        .border(FlippBorders.Ui, InkColor, CircleShape)
+                                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                                        .testTag("merge_place_badge_$index")
+                                                ) {
+                                                    Text(
+                                                        text = "Place",
+                                                        style = FlippTheme.typography.labelSm,
+                                                        color = InkColor
+                                                    )
+                                                }
+                                            } else {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                                        .pointerInput(itemId, canReorder) {
+                                                            detectVerticalDragGestures(
+                                                                onDragStart = {
+                                                                    liftedItemId = itemId
+                                                                    draggingItemId = itemId
+                                                                    dragOffsetY = 0f
+                                                                    triggerReorderHaptic(isLift = true)
+                                                                },
+                                                                onVerticalDrag = { change, dragAmount ->
+                                                                    change.consume()
+                                                                    handleDragStep(dragAmount)
+                                                                },
+                                                                onDragEnd = {
+                                                                    draggingItemId = null
+                                                                    dragOffsetY = 0f
+                                                                    liftedItemId = null
+                                                                    triggerReorderHaptic(isLift = false)
+                                                                },
+                                                                onDragCancel = {
+                                                                    draggingItemId = null
+                                                                    dragOffsetY = 0f
+                                                                    liftedItemId = null
+                                                                }
+                                                            )
+                                                        }
+                                                        .semantics {
+                                                            contentDescription = "Drag to reorder $displayName"
+                                                        }
+                                                        .testTag("merge_drag_handle_$index"),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = CandyIcons.DragHandle,
+                                                        contentDescription = null,
+                                                        tint = InkColor,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                liftedItemId = null
+                                                draggingItemId = null
+                                                dragOffsetY = 0f
+                                                val updatedUris = selectedPdfUriStrings.toMutableList()
+                                                updatedUris.removeAt(index)
+                                                selectedPdfUriStrings = updatedUris
+                                                if (index < queueItemIds.size) {
+                                                    val updatedIds = queueItemIds.toMutableList()
+                                                    updatedIds.removeAt(index)
+                                                    queueItemIds = updatedIds
+                                                }
+                                                if (updatedUris.isEmpty()) stage = 1
+                                            },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("merge_remove_item_$index")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Remove file ${index + 1}",
+                                                tint = InkColor
+                                            )
+                                        }
                                     }
                                 }
                             }

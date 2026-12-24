@@ -10,7 +10,7 @@ object FileUtils {
      * Safely resolve the display name for a Uri via SAF ContentResolver.
      */
     fun getFileName(context: Context, uri: Uri): String {
-        var name = "Document"
+        var name: String? = null
         try {
             context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
                 val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
@@ -22,14 +22,14 @@ object FileUtils {
                 }
             }
         } catch (_: Exception) {
-            uri.path?.let { path ->
-                val lastSegment = path.substringAfterLast("/")
-                if (lastSegment.isNotBlank()) {
-                    name = lastSegment
-                }
+        }
+        if (name.isNullOrBlank()) {
+            val lastSegment = uri.lastPathSegment ?: uri.path?.substringAfterLast("/")
+            if (!lastSegment.isNullOrBlank()) {
+                name = lastSegment
             }
         }
-        return name
+        return name ?: "Document"
     }
 
     /**
