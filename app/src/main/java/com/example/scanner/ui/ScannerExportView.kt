@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
@@ -48,6 +47,7 @@ import com.example.ui.components.CandyIconButton
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.CandyPillButton
 import com.example.ui.components.CandyShadowSurface
+import com.example.ui.components.elasticVerticalScroll
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
@@ -130,7 +130,7 @@ fun ScannerExportView(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 640.dp)
-                    .verticalScroll(rememberScrollState())
+                    .elasticVerticalScroll(rememberScrollState())
                     .padding(horizontal = FlippSpacing.PageMargin, vertical = FlippSpacing.GutterSm),
                 verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterLg)
             ) {

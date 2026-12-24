@@ -11,6 +11,7 @@ import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -89,6 +90,8 @@ import com.example.ui.components.StitchToolEmptyState
 import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
+import com.example.ui.components.clipHorizontalViewport
+import com.example.ui.components.elasticOverscroll
 import com.example.ui.components.formatByteSize
 import com.example.ui.components.rememberToolProgressController
 import com.example.ui.components.saveScratchArtifactToUri
@@ -839,53 +842,64 @@ fun SignPdfScreen(
                         style = FlippTheme.typography.titleLg,
                         color = InkColor
                     )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(sessionSignatures, key = { it.id }) { preset ->
-                            val selected = selectedPresetId == preset.id
-                            Box(
-                                modifier = Modifier
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .clip(CircleShape)
-                                    .background(if (selected) CandyYellow else FlippTheme.colors.surfaceContainerLowest)
-                                    .border(FlippBorders.Ui, InkColor, CircleShape)
-                                    .selectable(
-                                        selected = selected,
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        role = Role.RadioButton,
-                                        onClick = {
-                                            selectedPresetId = preset.id
-                                            signColorName = preset.inkColorName
-                                            if (preset.mode == "DRAW") {
-                                                signMode = "DRAW"
-                                                drawPaths.clear()
-                                                drawPaths.addAll(preset.strokes)
-                                                persistedDrawPaths = drawPaths.map { it.toList() }
-                                            } else {
-                                                signMode = "TYPE"
-                                                typedName = preset.typedText
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clipHorizontalViewport()
+                    ) {
+                        LazyRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .elasticOverscroll(Orientation.Horizontal),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(sessionSignatures, key = { it.id }) { preset ->
+                                val selected = selectedPresetId == preset.id
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .clip(CircleShape)
+                                        .background(if (selected) CandyYellow else FlippTheme.colors.surfaceContainerLowest)
+                                        .border(FlippBorders.Ui, InkColor, CircleShape)
+                                        .selectable(
+                                            selected = selected,
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            role = Role.RadioButton,
+                                            onClick = {
+                                                selectedPresetId = preset.id
+                                                signColorName = preset.inkColorName
+                                                if (preset.mode == "DRAW") {
+                                                    signMode = "DRAW"
+                                                    drawPaths.clear()
+                                                    drawPaths.addAll(preset.strokes)
+                                                    persistedDrawPaths = drawPaths.map { it.toList() }
+                                                } else {
+                                                    signMode = "TYPE"
+                                                    typedName = preset.typedText
+                                                }
                                             }
-                                        }
-                                    )
-                                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                                    .testTag("sign_preset_${preset.id}"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        )
+                                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                                        .testTag("sign_preset_${preset.id}"),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        imageVector = if (selected) Icons.Rounded.Check else CandyIcons.Draw,
-                                        contentDescription = null,
-                                        tint = InkColor,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = preset.label,
-                                        style = FlippTheme.typography.labelLg,
-                                        color = InkColor
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (selected) Icons.Rounded.Check else CandyIcons.Draw,
+                                            contentDescription = null,
+                                            tint = InkColor,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = preset.label,
+                                            style = FlippTheme.typography.labelLg,
+                                            color = InkColor
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -1,5 +1,7 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -221,6 +223,7 @@ object FlippTheme {
 /**
  * Light-only Candy Brutalism Material 3 theme per Decision D1 Option A.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MyApplicationTheme(
     darkTheme: Boolean = false,
@@ -233,7 +236,8 @@ fun MyApplicationTheme(
 
     CompositionLocalProvider(
         LocalFlippColors provides extendedColors,
-        LocalFlippTypography provides DefaultFlippTypography
+        LocalFlippTypography provides DefaultFlippTypography,
+        LocalOverscrollConfiguration provides null
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

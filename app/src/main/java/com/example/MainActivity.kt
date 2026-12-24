@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
@@ -44,6 +43,7 @@ import com.example.screens.SettingsScreen
 import com.example.screens.OpenSourceLicensesScreen
 import com.example.scanner.ui.PdfScannerScreen
 import com.example.screens.ToolsDirectoryScreen
+import com.example.ui.components.elasticVerticalScroll
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.theme.AppThemeMode
@@ -270,7 +270,7 @@ fun PrivacyScreen() {
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
-            .verticalScroll(rememberScrollState())
+            .elasticVerticalScroll(rememberScrollState())
             .padding(FlippSpacing.PageMargin)
     ) {
         CandyPrivacyDetailsSection()

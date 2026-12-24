@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.core.net.toUri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,6 +60,8 @@ import com.example.ui.components.CandyIcons
 import com.example.ui.components.CandyLoadingSpinner
 import com.example.ui.components.CandyPillButton
 import com.example.ui.components.CandyShadowSurface
+import com.example.ui.components.clipVerticalViewport
+import com.example.ui.components.elasticOverscroll
 import com.example.ui.components.StitchToolScaffold
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
@@ -222,13 +225,20 @@ fun OpenSourceLicensesScreen(
 
             when (selectedTab) {
                 OpenSourceTab.OVERVIEW -> {
-                    LazyColumn(
+                    Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("licenses_overview_list"),
-                        contentPadding = PaddingValues(bottom = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clipVerticalViewport()
                     ) {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .elasticOverscroll(Orientation.Vertical)
+                                .testTag("licenses_overview_list"),
+                            contentPadding = PaddingValues(bottom = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                        ) {
                         item {
                             CandyShadowSurface(
                                 modifier = Modifier.fillMaxWidth(),
@@ -373,6 +383,7 @@ fun OpenSourceLicensesScreen(
                             }
                         }
                     }
+                    }
                 }
 
                 OpenSourceTab.AGPL -> {
@@ -461,22 +472,30 @@ private fun RawDocumentViewer(
                     )
                 }
                 HorizontalDivider(thickness = 2.dp, color = colors.surfaceContainerHigh)
-                LazyColumn(
+                Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .testTag(listTestTag),
-                    contentPadding = PaddingValues(FlippSpacing.GutterLg),
-                    verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .clipVerticalViewport()
                 ) {
-                    itemsIndexed(chunks) { _, block ->
-                        Text(
-                            text = block,
-                            style = FlippTheme.typography.monoSm,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    item {
-                        Spacer(modifier = Modifier.height(12.dp))
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .elasticOverscroll(Orientation.Vertical)
+                            .testTag(listTestTag),
+                        contentPadding = PaddingValues(FlippSpacing.GutterLg),
+                        verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                    ) {
+                        itemsIndexed(chunks) { _, block ->
+                            Text(
+                                text = block,
+                                style = FlippTheme.typography.monoSm,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        item {
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
                     }
                 }
             }

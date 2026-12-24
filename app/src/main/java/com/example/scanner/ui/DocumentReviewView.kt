@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -54,6 +55,8 @@ import com.example.ui.components.CandyIconButton
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.CandyPillButton
 import com.example.ui.components.CandyShadowSurface
+import com.example.ui.components.clipVerticalViewport
+import com.example.ui.components.elasticOverscroll
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
@@ -192,6 +195,7 @@ fun DocumentReviewView(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .clipVerticalViewport()
             ) {
                 val columns = when {
                     maxWidth >= 840.dp -> 3
@@ -202,6 +206,7 @@ fun DocumentReviewView(
                     columns = GridCells.Fixed(columns),
                     modifier = Modifier
                         .fillMaxSize()
+                        .elasticOverscroll(Orientation.Vertical)
                         .testTag("review_pages_grid"),
                     contentPadding = PaddingValues(
                         horizontal = FlippSpacing.PageMargin,

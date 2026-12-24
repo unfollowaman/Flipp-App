@@ -46,7 +46,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
@@ -290,7 +289,15 @@ fun StitchToolScaffold(
             val columnModifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 600.dp)
-                .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier.fillMaxSize())
+                .then(
+                    if (scrollable) {
+                        Modifier
+                            .fillMaxHeight()
+                            .elasticVerticalScroll(rememberScrollState())
+                    } else {
+                        Modifier.fillMaxSize()
+                    }
+                )
                 .padding(
                     start = FlippSpacing.PageMargin,
                     end = FlippSpacing.PageMargin,

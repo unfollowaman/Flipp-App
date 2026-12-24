@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Refresh
@@ -65,6 +64,7 @@ import com.example.ui.components.CandyIconButton
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.CandyPillButton
 import com.example.ui.components.CandyShadowSurface
+import com.example.ui.components.elasticVerticalScroll
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
@@ -190,7 +190,7 @@ fun PageEditView(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .verticalScroll(rememberScrollState()),
+                            .elasticVerticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
                     ) {
                         PageEditControlsPane(
@@ -225,7 +225,7 @@ fun PageEditView(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .verticalScroll(rememberScrollState()),
+                            .elasticVerticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
                     ) {
                         PageEditControlsPane(

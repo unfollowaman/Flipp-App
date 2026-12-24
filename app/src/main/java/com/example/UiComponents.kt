@@ -22,7 +22,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -66,6 +65,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.CandyLoadingSpinner
+import com.example.ui.components.elasticVerticalScroll
 import com.example.ui.theme.*
 
 /**
@@ -1337,7 +1337,7 @@ fun ToolScreenTemplate(
                 modifier = Modifier
                     .widthIn(max = FlippSpacing.ContentMaxWidth)
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
+                    .elasticVerticalScroll(rememberScrollState())
                     .navigationBarsPadding()
                     .imePadding()
                     .padding(horizontal = FlippSpacing.PageMargin, vertical = 20.dp),
@@ -1449,7 +1449,7 @@ fun FeaturePageScaffold(
                 modifier = Modifier
                     .widthIn(max = FlippSpacing.ContentMaxWidth)
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
+                    .elasticVerticalScroll(rememberScrollState())
                     .navigationBarsPadding()
                     .imePadding()
                     .padding(horizontal = FlippSpacing.PageMargin, vertical = 20.dp),

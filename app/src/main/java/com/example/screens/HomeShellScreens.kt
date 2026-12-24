@@ -38,7 +38,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -78,6 +77,7 @@ import com.example.ui.components.CandyPillButton
 import com.example.ui.components.CandyShadowSurface
 import com.example.ui.components.FlippWordmark
 import com.example.ui.components.HeroPdfIllustration
+import com.example.ui.components.elasticVerticalScroll
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippMotion
@@ -376,7 +376,7 @@ fun CandyHomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = FlippSpacing.ContentMaxWidth)
-                .verticalScroll(scrollState)
+                .elasticVerticalScroll(scrollState)
                 .padding(
                     start = FlippSpacing.PageMargin,
                     end = FlippSpacing.PageMargin,

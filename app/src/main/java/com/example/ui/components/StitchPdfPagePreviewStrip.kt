@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -199,11 +200,13 @@ fun StitchPdfPagePreviewStrip(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(cardHeight)
+                    .clipHorizontalViewport()
             ) {
                 LazyRow(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
+                        .elasticOverscroll(Orientation.Horizontal)
                         .testTag("${testTagPrefix}_pages_preview_list"),
                     contentPadding = PaddingValues(end = if (totalPages > 3) gap else 0.dp),
                     horizontalArrangement = Arrangement.spacedBy(gap)
