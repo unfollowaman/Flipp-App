@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,14 +15,14 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,14 +35,23 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.ui.components.CandyIcons
+import com.example.ui.theme.withTabularNums
 import com.example.ui.components.CandyShadowSurface
 import com.example.ui.components.StitchCompletionCard
 import com.example.ui.components.StitchConfigCard
@@ -443,58 +453,53 @@ fun SplitPdfScreen(
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                                horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.Bottom
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
                                     Text(
                                         text = "From",
                                         style = FlippTheme.typography.labelMd,
                                         color = colors.onSurfaceVariant,
                                         modifier = Modifier.padding(bottom = 4.dp)
                                     )
-                                    OutlinedTextField(
+                                    SplitRangeNumberPill(
                                         value = startPageStr,
                                         onValueChange = { if (it.all { ch -> ch.isDigit() }) startPageStr = it },
-                                        singleLine = true,
-                                        shape = CircleShape,
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        textStyle = FlippTheme.typography.monoSm.copy(color = InkColor),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedBorderColor = InkColor,
-                                            unfocusedBorderColor = InkColor,
-                                            focusedContainerColor = colors.surfaceContainerLowest,
-                                            unfocusedContainerColor = colors.surfaceContainerLowest
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("split_from_input")
-                                            .semantics { contentDescription = "From page" }
+                                        placeholder = "1",
+                                        contentDescriptionText = "From page",
+                                        testTag = "split_from_input"
                                     )
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
+                                Box(
+                                    modifier = Modifier.height(FlippSpacing.MinTouchTarget),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "–",
+                                        style = FlippTheme.typography.titleLg,
+                                        color = colors.onSurfaceVariant
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
                                     Text(
                                         text = "To",
                                         style = FlippTheme.typography.labelMd,
                                         color = colors.onSurfaceVariant,
                                         modifier = Modifier.padding(bottom = 4.dp)
                                     )
-                                    OutlinedTextField(
+                                    SplitRangeNumberPill(
                                         value = endPageStr,
                                         onValueChange = { if (it.all { ch -> ch.isDigit() }) endPageStr = it },
-                                        singleLine = true,
-                                        shape = CircleShape,
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        textStyle = FlippTheme.typography.monoSm.copy(color = InkColor),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedBorderColor = InkColor,
-                                            unfocusedBorderColor = InkColor,
-                                            focusedContainerColor = colors.surfaceContainerLowest,
-                                            unfocusedContainerColor = colors.surfaceContainerLowest
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("split_to_input")
-                                            .semantics { contentDescription = "To page" }
+                                        placeholder = totalPages.toString(),
+                                        contentDescriptionText = "To page",
+                                        testTag = "split_to_input"
                                     )
                                 }
                             }
@@ -613,6 +618,86 @@ fun SplitPdfScreen(
                     onRetry = { stage = if (selectedPdfUri != null) 2 else 1 }
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun SplitRangeNumberPill(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    contentDescriptionText: String,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    val colors = FlippTheme.colors
+    val focusRequester = remember { FocusRequester() }
+    var isFocused by remember { mutableStateOf(false) }
+
+    val numberTextStyle = FlippTheme.typography.headlineMd.withTabularNums().copy(
+        color = InkColor,
+        fontWeight = FontWeight.Bold,
+        fontSize = 19.sp,
+        lineHeight = 22.sp,
+        textAlign = TextAlign.Center
+    )
+
+    Box(
+        modifier = modifier
+            .widthIn(min = 96.dp, max = 120.dp)
+            .fillMaxWidth()
+            .sizeIn(minHeight = FlippSpacing.MinTouchTarget)
+            .pointerInput(focusRequester) {
+                detectTapGestures { focusRequester.requestFocus() }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .background(
+                    color = if (isFocused) colors.candyYellow.copy(alpha = 0.22f) else colors.surfaceContainerLowest,
+                    shape = CircleShape
+                )
+                .border(
+                    width = if (isFocused) 2.5.dp else FlippBorders.Ui,
+                    color = InkColor,
+                    shape = CircleShape
+                )
+                .padding(horizontal = 12.dp)
+                .testTag("${testTag}_pill"),
+            contentAlignment = Alignment.Center
+        ) {
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = numberTextStyle,
+                cursorBrush = SolidColor(InkColor),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+                    .onFocusChanged { isFocused = it.isFocused }
+                    .testTag(testTag)
+                    .semantics { contentDescription = contentDescriptionText },
+                decorationBox = { innerTextField ->
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (value.isEmpty()) {
+                            Text(
+                                text = placeholder,
+                                style = numberTextStyle.copy(color = colors.onSurfaceVariant.copy(alpha = 0.5f))
+                            )
+                        }
+                        innerTextField()
+                    }
+                }
+            )
         }
     }
 }
