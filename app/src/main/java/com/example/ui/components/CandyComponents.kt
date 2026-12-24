@@ -512,6 +512,8 @@ fun FlippWordmark(
                     Modifier
                         .sizeIn(minHeight = FlippSpacing.MinTouchTarget)
                         .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
                             role = Role.Button,
                             onClickLabel = "Go to Home screen",
                             onClick = onClick
@@ -721,6 +723,19 @@ fun CandyFilterChip(
     testTag: String? = null
 ) {
     val colors = FlippTheme.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val reducedMotion = rememberPrefersReducedMotion()
+    val baseShadow = if (selected) FlippShadow.Sm else FlippShadow.None
+    val pressShift by animateDpAsState(
+        targetValue = if (isPressed && baseShadow > 0.dp) {
+            FlippMotion.PressTranslation.coerceAtMost(baseShadow)
+        } else {
+            0.dp
+        },
+        animationSpec = FlippMotion.pressSnapDpSpec(reducedMotion),
+        label = "candyFilterChipPress"
+    )
     val bgColor = if (selected) selectedColor else colors.surfaceContainerLowest
     val textColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
     val borderColor = MaterialTheme.colorScheme.outline
@@ -731,16 +746,23 @@ fun CandyFilterChip(
             .then(if (!testTag.isNullOrEmpty()) Modifier.testTag(testTag) else Modifier)
             .selectable(
                 selected = selected,
+                interactionSource = interactionSource,
+                indication = null,
                 role = Role.RadioButton,
                 onClick = onClick
             ),
         contentAlignment = Alignment.Center
     ) {
         CandyShadowSurface(
+            modifier = Modifier.graphicsLayer {
+                val px = pressShift.toPx()
+                translationX = px
+                translationY = px
+            },
             containerColor = bgColor,
             borderColor = borderColor,
             shadowColor = colors.shadow,
-            shadowOffset = if (selected) FlippShadow.Sm else FlippShadow.None,
+            shadowOffset = (baseShadow - pressShift).coerceAtLeast(0.dp),
             shape = CircleShape
         ) {
             Text(

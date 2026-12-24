@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -18,6 +19,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -74,6 +77,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -499,6 +503,8 @@ fun StitchDashedUploadCard(
                 }
                 .testTag(testTag)
                 .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
                     role = Role.Button,
                     onClickLabel = title,
                     onClick = onClick
@@ -613,10 +619,14 @@ fun StitchSelectedDocumentCard(
                 }
             }
 
+            val changeInteractionSource = remember { MutableInteractionSource() }
+            val changePressed by changeInteractionSource.collectIsPressedAsState()
             Box(
                 modifier = Modifier
                     .sizeIn(minHeight = FlippSpacing.MinTouchTarget)
                     .clickable(
+                        interactionSource = changeInteractionSource,
+                        indication = null,
                         role = Role.Button,
                         onClickLabel = "Change selected document",
                         onClick = onChangeClick
@@ -626,7 +636,10 @@ fun StitchSelectedDocumentCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .background(colors.surfaceContainerLow, CircleShape)
+                        .background(
+                            if (changePressed) colors.candyYellow else colors.surfaceContainerLow,
+                            CircleShape
+                        )
                         .border(FlippBorders.Ui, InkColor, CircleShape)
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                     contentAlignment = Alignment.Center
@@ -658,6 +671,14 @@ fun StitchOptionCard(
     testTag: String? = null
 ) {
     val colors = FlippTheme.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val reducedMotion = rememberPrefersReducedMotion()
+    val pressShift by animateDpAsState(
+        targetValue = if (isPressed) FlippMotion.PressTranslation.coerceAtMost(FlippShadow.Md) else 0.dp,
+        animationSpec = FlippMotion.pressSnapDpSpec(reducedMotion),
+        label = "stitchOptionPress"
+    )
     val bgColor = if (selected) selectedColor else colors.surfaceContainerLowest
 
     Box(
@@ -666,14 +687,22 @@ fun StitchOptionCard(
             .then(if (!testTag.isNullOrEmpty()) Modifier.testTag(testTag) else Modifier)
             .selectable(
                 selected = selected,
+                interactionSource = interactionSource,
+                indication = null,
                 role = Role.RadioButton,
                 onClick = onClick
             )
     ) {
         CandyShadowSurface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    val px = pressShift.toPx()
+                    translationX = px
+                    translationY = px
+                },
             containerColor = bgColor,
-            shadowOffset = FlippShadow.Md,
+            shadowOffset = (FlippShadow.Md - pressShift).coerceAtLeast(0.dp),
             shape = RoundedCornerShape(FlippRadius.Xl)
         ) {
             Column(

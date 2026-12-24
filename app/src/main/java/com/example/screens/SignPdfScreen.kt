@@ -12,6 +12,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -599,6 +600,8 @@ fun SignPdfScreen(
                                 .border(FlippBorders.Ui, InkColor, CircleShape)
                                 .selectable(
                                     selected = selected,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
                                     role = Role.RadioButton,
                                     onClick = { signMode = mode }
                                 )
@@ -809,6 +812,8 @@ fun SignPdfScreen(
                                                 .border(FlippBorders.Ui, InkColor, CircleShape)
                                                 .selectable(
                                                     selected = selected,
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
                                                     role = Role.RadioButton,
                                                     onClick = { signColorName = name }
                                                 ),
@@ -845,6 +850,8 @@ fun SignPdfScreen(
                                     .border(FlippBorders.Ui, InkColor, CircleShape)
                                     .selectable(
                                         selected = selected,
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
                                         role = Role.RadioButton,
                                         onClick = {
                                             selectedPresetId = preset.id

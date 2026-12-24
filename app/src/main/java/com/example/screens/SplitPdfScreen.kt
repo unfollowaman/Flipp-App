@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -536,6 +537,8 @@ fun SplitPdfScreen(
                                             .testTag("split_page_chip_$page")
                                             .toggleable(
                                                 value = isSelected,
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
                                                 role = Role.Checkbox,
                                                 onValueChange = { checked ->
                                                     selectedPagesList = if (checked) {

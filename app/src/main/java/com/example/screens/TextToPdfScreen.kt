@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -532,6 +533,8 @@ private fun TextOptionPillRow(
                     .testTag("$testTagPrefix$key")
                     .selectable(
                         selected = selected,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
                         role = Role.RadioButton,
                         onClick = { onSelect(key) }
                     ),

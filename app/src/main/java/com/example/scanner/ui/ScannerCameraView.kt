@@ -20,6 +20,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -679,13 +681,18 @@ private fun ScannerCameraActiveViewport(
             )
 
             // Tactile Candy Brutalism Shutter Button with auto-capture stability arc
+            val shutterInteraction = remember { MutableInteractionSource() }
+            val shutterPressed by shutterInteraction.collectIsPressedAsState()
             Box(
                 modifier = Modifier
                     .size(76.dp)
+                    .clip(CircleShape)
                     .semantics { contentDescription = "Capture document photo" }
                     .testTag("scanner_shutter_button")
                     .clickable(
                         enabled = !isBusy && cameraUnavailableMessage == null,
+                        interactionSource = shutterInteraction,
+                        indication = null,
                         role = Role.Button,
                         onClickLabel = "Capture document",
                         onClick = { triggerShutterCapture() }
@@ -693,7 +700,10 @@ private fun ScannerCameraActiveViewport(
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawCircle(color = Color.White, radius = size.minDimension / 2f)
+                    drawCircle(
+                        color = if (shutterPressed) colors.candyYellow else Color.White,
+                        radius = size.minDimension / 2f
+                    )
                     drawCircle(
                         color = InkColor,
                         radius = size.minDimension / 2f - 2.dp.toPx(),

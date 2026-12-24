@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -428,6 +429,8 @@ fun DeletePdfPagesScreen(
                                         .testTag("delete_page_card_$pageNum")
                                         .toggleable(
                                             value = isDeleted,
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
                                             role = Role.Checkbox,
                                             onValueChange = { marked ->
                                                 markedPagesList = if (marked) {

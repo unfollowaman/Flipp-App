@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.core.net.toUri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -189,6 +190,8 @@ fun OpenSourceLicensesScreen(
                             .testTag(tab.testTag)
                             .selectable(
                                 selected = isSelected,
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
                                 role = Role.Tab,
                                 onClick = { selectedTabIndex = index }
                             ),

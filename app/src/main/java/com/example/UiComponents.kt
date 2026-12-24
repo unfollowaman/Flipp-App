@@ -266,6 +266,8 @@ fun TopNavbar(
                 .weight(1f)
                 .heightIn(min = FlippSpacing.MinTouchTarget)
                 .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
                     role = Role.Button,
                     onClickLabel = "Go to home screen",
                     onClick = { onLogoClick?.invoke() }
@@ -467,6 +469,8 @@ fun DropZone(
                     )
                 }
                 .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
                     role = Role.Button,
                     onClickLabel = "Select files",
                     onClick = onBrowseClick
@@ -1115,6 +1119,8 @@ fun ResultsHeroBanner(
                     modifier = Modifier
                         .heightIn(min = FlippSpacing.MinTouchTarget)
                         .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
                             role = Role.Button,
                             onClickLabel = secondaryButtonText,
                             onClick = onSecondaryClick
@@ -1676,6 +1682,8 @@ fun CollapsibleSettingsCard(
                     .fillMaxWidth()
                     .heightIn(min = FlippSpacing.MinTouchTarget)
                     .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
                         role = Role.Button,
                         onClickLabel = if (isExpanded) "Collapse settings" else "Expand settings",
                         onClick = { isExpanded = !isExpanded }
@@ -1747,6 +1755,8 @@ fun PositionGridSelector(
                                     .heightIn(min = FlippSpacing.MinTouchTarget)
                                     .selectable(
                                         selected = isSelected,
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
                                         role = Role.RadioButton,
                                         onClick = { onPositionSelected(key) }
                                     )

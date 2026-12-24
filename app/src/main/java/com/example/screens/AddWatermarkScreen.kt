@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -472,6 +473,8 @@ fun AddWatermarkScreen(
                                             .border(2.dp, InkColor, CircleShape)
                                             .selectable(
                                                 selected = selected,
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
                                                 role = Role.RadioButton,
                                                 onClick = { imageWatermarkType = mode }
                                             )
@@ -540,6 +543,8 @@ fun AddWatermarkScreen(
                                             .border(2.dp, InkColor, CircleShape)
                                             .selectable(
                                                 selected = selected,
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
                                                 role = Role.RadioButton,
                                                 onClick = { pdfPlacementName = placement.name }
                                             )
@@ -605,6 +610,8 @@ fun AddWatermarkScreen(
                                                 .border(2.dp, InkColor, CircleShape)
                                                 .selectable(
                                                     selected = selected,
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
                                                     role = Role.RadioButton,
                                                     onClick = { textColorHex = colorHex }
                                                 ),

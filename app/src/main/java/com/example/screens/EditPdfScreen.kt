@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -800,6 +801,8 @@ fun EditPdfScreen(
                                     .testTag("edit_tool_${mode.name.lowercase()}")
                                     .selectable(
                                         selected = selected,
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
                                         role = Role.RadioButton,
                                         onClick = { editorModeName = mode.name }
                                     ),
@@ -961,6 +964,8 @@ fun EditPdfScreen(
                                                 .border(FlippBorders.Ui, InkColor, CircleShape)
                                                 .selectable(
                                                     selected = selected,
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
                                                     role = Role.RadioButton,
                                                     onClick = { selectedShapeKindName = kind.name }
                                                 )
@@ -1147,6 +1152,8 @@ private fun SwatchPickerRow(
                         )
                         .selectable(
                             selected = isSelected,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
                             role = Role.RadioButton,
                             onClick = { onSelect(argb) }
                         )

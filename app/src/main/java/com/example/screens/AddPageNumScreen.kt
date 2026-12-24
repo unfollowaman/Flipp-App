@@ -4,6 +4,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -384,6 +385,8 @@ fun AddPageNumScreen(onBack: () -> Unit) {
                                                 .testTag("page_num_pos_${key.replace('-', '_')}")
                                                 .selectable(
                                                     selected = selected,
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
                                                     role = Role.RadioButton,
                                                     onClick = { position = key }
                                                 ),
