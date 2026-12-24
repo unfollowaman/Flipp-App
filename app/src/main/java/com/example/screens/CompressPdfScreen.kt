@@ -4,13 +4,11 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,39 +17,27 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.StitchCompletionCard
@@ -59,6 +45,7 @@ import com.example.ui.components.StitchConfigCard
 import com.example.ui.components.StitchErrorCard
 import com.example.ui.components.StitchInfoCallout
 import com.example.ui.components.StitchInlineProgressCard
+import com.example.ui.components.StitchPdfPagePreviewStrip
 import com.example.ui.components.StitchSelectedDocumentCard
 import com.example.ui.components.StitchStickyActionFooter
 import com.example.ui.components.StitchToolEmptyState
@@ -76,14 +63,8 @@ import com.example.ui.theme.InkColor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
-
-private const val MAX_CACHED_PREVIEW_PAGES = 28
-private const val PREVIEW_BATCH_SIZE = 8
 
 @Composable
 fun CompressPdfScreen(
@@ -103,10 +84,6 @@ fun CompressPdfScreen(
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
     var selectedPresetName by rememberSaveable { mutableStateOf(PdfCompressionPreset.RECOMMENDED.apiLevel) }
     var optimizedImageCount by rememberSaveable { mutableIntStateOf(0) }
-
-    // Bounded lazy page thumbnail cache keyed by 0-based page index (never capped to 4 pages)
-    val pageThumbnails = remember { mutableStateMapOf<Int, ImageBitmap>() }
-    val previewListState = rememberLazyListState()
 
     var progressVal by remember { mutableFloatStateOf(0f) }
     var progressDetail by remember { mutableStateOf("Preparing document optimization...") }
@@ -144,60 +121,6 @@ fun CompressPdfScreen(
         }
     }
 
-    // Stream thumbnails on demand as the user scrolls through all pages in the PDF.
-    LaunchedEffect(stage, selectedPdfUri, totalPages) {
-        val uri = selectedPdfUri
-        if (stage != 2 || uri == null || totalPages <= 0) return@LaunchedEffect
-
-        snapshotFlow {
-            val visible = previewListState.layoutInfo.visibleItemsInfo
-            if (visible.isEmpty()) {
-                0 to minOf(totalPages - 1, PREVIEW_BATCH_SIZE - 1)
-            } else {
-                visible.first().index to visible.last().index
-            }
-        }
-            .distinctUntilChanged()
-            .collectLatest { (firstVisible, lastVisible) ->
-                val windowStart = (firstVisible - 2).coerceAtLeast(0)
-                val windowEnd = (lastVisible + PREVIEW_BATCH_SIZE).coerceAtMost(totalPages - 1)
-                val missingIndices = (windowStart..windowEnd).filter { idx -> !pageThumbnails.containsKey(idx) }
-                if (missingIndices.isEmpty()) return@collectLatest
-
-                val batchStart = missingIndices.first()
-                val batchEnd = (missingIndices.last()).coerceAtMost(batchStart + PREVIEW_BATCH_SIZE - 1)
-                val batchCount = (batchEnd - batchStart + 1).coerceAtLeast(1)
-
-                val rendered = withContext(Dispatchers.IO) {
-                    loadPdfThumbnailRange(
-                        context = context,
-                        pdfUri = uri,
-                        startPage = batchStart,
-                        count = batchCount,
-                        maxThumbEdge = 360
-                    )
-                }
-                if (rendered.isNotEmpty() && selectedPdfUri == uri) {
-                    rendered.forEach { (idx, bmp) ->
-                        pageThumbnails[idx] = bmp.asImageBitmap()
-                    }
-                    if (pageThumbnails.size > MAX_CACHED_PREVIEW_PAGES) {
-                        val anchor = (firstVisible + lastVisible) / 2
-                        val toRemove = pageThumbnails.keys
-                            .sortedByDescending { abs(it - anchor) }
-                            .take(pageThumbnails.size - MAX_CACHED_PREVIEW_PAGES)
-                        toRemove.forEach { pageThumbnails.remove(it) }
-                    }
-                }
-            }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            pageThumbnails.clear()
-        }
-    }
-
     LaunchedEffect(stage, tempCompressedFile) {
         if (stage == 4 && !tempCompressedFileState.isAvailable) {
             stage = if (selectedPdfUri != null) 2 else 1
@@ -208,7 +131,6 @@ fun CompressPdfScreen(
         activeRunToken += 1
         activeJob?.cancel()
         activeJob = null
-        pageThumbnails.clear()
         tempCompressedFileState.clear()
         selectedPdfUri = null
         pdfFileName = ""
@@ -229,7 +151,6 @@ fun CompressPdfScreen(
             if (uri != null) {
                 val pickToken = ++activeRunToken
                 activeJob?.cancel()
-                pageThumbnails.clear()
                 selectedPdfUri = uri
                 savedNotice = null
                 tempCompressedFileState.clear()
@@ -542,93 +463,11 @@ fun CompressPdfScreen(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Page preview",
-                        style = FlippTheme.typography.titleMd,
-                        color = InkColor
-                    )
-                    Box(
-                        modifier = Modifier
-                            .background(colors.surfaceContainerLowest, CircleShape)
-                            .border(FlippBorders.Ui, InkColor, CircleShape)
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = if (totalPages == 1) "1 page" else "All $totalPages pages",
-                            style = FlippTheme.typography.labelSm,
-                            color = InkColor
-                        )
-                    }
-                }
-
-                LazyRow(
-                    state = previewListState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("compress_pages_preview_list"),
-                    contentPadding = PaddingValues(end = FlippSpacing.GutterSm),
-                    horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
-                ) {
-                    items(count = totalPages, key = { idx -> idx }) { pageIndex ->
-                        val pageNumber = pageIndex + 1
-                        val thumb = pageThumbnails[pageIndex]
-                        Box(
-                            modifier = Modifier
-                                .width(92.dp)
-                                .height(124.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(colors.surfaceContainerLowest)
-                                .border(FlippBorders.Ui, InkColor, RoundedCornerShape(14.dp))
-                                .testTag("compress_page_preview_$pageNumber")
-                                .semantics {
-                                    contentDescription = "Page $pageNumber preview"
-                                }
-                        ) {
-                            if (thumb != null) {
-                                Image(
-                                    bitmap = thumb,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(colors.surfaceContainerLow),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "P$pageNumber",
-                                        style = FlippTheme.typography.labelMd,
-                                        color = colors.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Clip
-                                    )
-                                }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(6.dp)
-                                    .background(colors.candyYellow, CircleShape)
-                                    .border(1.dp, InkColor, CircleShape)
-                                    .padding(horizontal = 7.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = "$pageNumber",
-                                    style = FlippTheme.typography.labelSm,
-                                    color = InkColor
-                                )
-                            }
-                        }
-                    }
-                }
+                StitchPdfPagePreviewStrip(
+                    pdfUri = selectedPdfUri,
+                    totalPages = totalPages,
+                    testTagPrefix = "compress"
+                )
             }
 
             3 -> {

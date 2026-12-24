@@ -74,7 +74,7 @@ object PdfUtils {
     }
 
     /**
-     * Renders all pages of a PDF to a ZIP output stream.
+     * Renders all pages of a PDF to a ZIP output stream using pipelined rendering + encoding.
      */
     fun convertPdfToPngZip(
         context: Context,
@@ -83,52 +83,17 @@ object PdfUtils {
         outputStream: OutputStream,
         onProgress: (Int, Int) -> Unit
     ) {
-        val contentResolver = context.contentResolver
-        val pfd = contentResolver.openFileDescriptor(pdfUri, "r") ?: throw Exception("Failed to open file descriptor")
-
-        pfd.use { descriptor ->
-            PdfRenderer(descriptor).use { renderer ->
-                val pageCount = renderer.pageCount
-                val zipOut = ZipOutputStream(outputStream.buffered())
-                zipOut.setLevel(Deflater.NO_COMPRESSION)
-
-                try {
-                    var reusableBitmap: Bitmap? = null
-                    try {
-                        for (i in 0 until pageCount) {
-                            renderer.openPage(i).use { page ->
-                                val (width, height) = computeBoundedSize(page.width, page.height, scale.coerceIn(1, 4))
-
-                                val bitmap = if (reusableBitmap != null && !reusableBitmap.isRecycled && reusableBitmap.width == width && reusableBitmap.height == height) {
-                                    reusableBitmap.eraseColor(Color.TRANSPARENT)
-                                    reusableBitmap
-                                } else {
-                                    reusableBitmap?.let { if (!it.isRecycled) it.recycle() }
-                                    Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
-                                        reusableBitmap = it
-                                    }
-                                }
-
-                                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-
-                                val entry = ZipEntry("page_${i + 1}.png")
-                                zipOut.putNextEntry(entry)
-                                bitmap.compress(Bitmap.CompressFormat.PNG, 100, zipOut)
-                                zipOut.closeEntry()
-
-                                onProgress(i + 1, pageCount)
-                            }
-                        }
-                    } finally {
-                        reusableBitmap?.let { if (!it.isRecycled) it.recycle() }
-                    }
-                    zipOut.finish()
-                    zipOut.flush()
-                } finally {
-                    zipOut.close()
-                }
-            }
-        }
+        PdfFastImageExporter.exportToZipStream(
+            context = context,
+            pdfUri = pdfUri,
+            format = "PNG",
+            scale = scale,
+            pageRange = null,
+            outputStream = outputStream,
+            entryNameProvider = { pageIndex -> "page_${pageIndex + 1}.png" },
+            allowEmptyDocument = true,
+            onProgress = onProgress
+        )
     }
 
     /**
@@ -539,6 +504,39 @@ object PdfUtils {
     }
 
     /**
+     * Streams rendered PDF pages (`PNG`/`JPG`) directly into a ZIP archive without writing per-page
+     * scratch files or rendering extra thumbnail bitmaps.
+     */
+    fun exportPdfToImagesZip(
+        context: Context,
+        pdfUri: Uri,
+        format: String = "PNG",
+        scale: Int = 2,
+        outputStream: OutputStream,
+        pageRange: IntRange? = null,
+        onProgress: (Int, Int) -> Unit = { _, _ -> }
+    ) {
+        val ext = if (format.equals("JPG", ignoreCase = true) || format.equals("JPEG", ignoreCase = true)) {
+            "jpg"
+        } else {
+            "png"
+        }
+        PdfFastImageExporter.exportToZipStream(
+            context = context,
+            pdfUri = pdfUri,
+            format = format,
+            scale = scale,
+            pageRange = pageRange,
+            outputStream = outputStream,
+            entryNameProvider = { pageIndex ->
+                String.format(java.util.Locale.US, "page-%03d.%s", pageIndex + 1, ext)
+            },
+            allowEmptyDocument = false,
+            onProgress = onProgress
+        )
+    }
+
+    /**
      * Converts PDF pages to individual image files (PNG/JPG) and compiles them into a ZIP archive.
      */
     fun convertPdfToImages(
@@ -549,113 +547,15 @@ object PdfUtils {
         pageRange: IntRange? = null,
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): ConversionResult {
-        val isJpg = format.uppercase() == "JPG" || format.uppercase() == "JPEG"
-        val extension = if (isJpg) "jpg" else "png"
-        val compressFormat = if (isJpg) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG
-        val compressQuality = if (isJpg) 85 else 100
-
-        val operation = ScratchFileManager.beginOperation(context.cacheDir)
-        val results = mutableListOf<ConvertedPageResult>()
-
-        try {
-            val zipFile = operation.createTempFile("converted_images_", ".zip")
-            val pfd = context.contentResolver.openFileDescriptor(pdfUri, "r")
-                ?: throw Exception("Failed to open file descriptor for PDF")
-            pfd.use { descriptor ->
-                PdfRenderer(descriptor).use { renderer ->
-                    val totalPages = renderer.pageCount
-                    val range = pageRange ?: (0 until totalPages)
-                    val validRange = range.filter { it in 0 until totalPages }
-                    val count = validRange.size
-                    if (count == 0) {
-                        throw IllegalArgumentException("No valid pages selected to convert")
-                    }
-
-                    ZipOutputStream(operation.openOutputStream(zipFile).buffered()).use { zipOut ->
-                        if (!isJpg) {
-                            zipOut.setLevel(Deflater.NO_COMPRESSION)
-                        }
-
-                        for ((index, pageIndex) in validRange.withIndex()) {
-                            renderer.openPage(pageIndex).use { page ->
-                                val (width, height) = computeBoundedSize(page.width, page.height, scale.coerceIn(1, 4))
-                                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                                var thumbBitmap: Bitmap? = null
-                                try {
-                                    if (isJpg) bitmap.eraseColor(Color.WHITE)
-                                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-
-                                    val filename = "page-${String.format("%03d", pageIndex + 1)}.$extension"
-                                    val pageFile = operation.createTempFile("page_${pageIndex + 1}_", ".$extension")
-                                    operation.openOutputStream(pageFile).use { fos ->
-                                        bitmap.compress(compressFormat, compressQuality, fos)
-                                        fos.flush()
-                                    }
-
-                                    zipOut.putNextEntry(ZipEntry(filename))
-                                    operation.openInputStream(pageFile).use { it.copyTo(zipOut) }
-                                    zipOut.closeEntry()
-
-                                    // Downsample thumbnail via Matrix + Canvas without intermediate Bitmap.createScaledBitmap.
-                                    val thumbScale = 300f / maxOf(width, height).coerceAtLeast(1)
-                                    val thumbWidth = maxOf(1, (width * thumbScale).toInt())
-                                    val thumbHeight = maxOf(1, (height * thumbScale).toInt())
-                                    thumbBitmap = Bitmap.createBitmap(thumbWidth, thumbHeight, Bitmap.Config.ARGB_8888).also { target ->
-                                        val canvas = android.graphics.Canvas(target)
-                                        val matrix = android.graphics.Matrix().apply {
-                                            postScale(thumbWidth.toFloat() / width.toFloat(), thumbHeight.toFloat() / height.toFloat())
-                                        }
-                                        val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
-                                        canvas.drawBitmap(bitmap, matrix, paint)
-                                    }
-
-                                    val pageArtifact = operation.retain(pageFile)
-                                    try {
-                                        results.add(
-                                            ConvertedPageResult(
-                                                pageIndex = pageIndex,
-                                                filename = filename,
-                                                file = pageArtifact,
-                                                bitmap = thumbBitmap
-                                            )
-                                        )
-                                    } catch (exception: Throwable) {
-                                        pageArtifact.close()
-                                        throw exception
-                                    }
-                                    thumbBitmap = null
-                                } finally {
-                                    if (!bitmap.isRecycled) bitmap.recycle()
-                                    thumbBitmap?.let { if (!it.isRecycled) it.recycle() }
-                                }
-                            }
-
-                            onProgress(index + 1, count)
-                        }
-                        zipOut.finish()
-                    }
-                }
-            }
-
-            if (!zipFile.isFile || zipFile.length() <= 0L) {
-                throw IllegalStateException("Generated image archive is empty")
-            }
-            val zipArtifact = operation.retain(zipFile)
-            return try {
-                ConversionResult(pages = results, zipFile = zipArtifact)
-            } catch (exception: Throwable) {
-                zipArtifact.close()
-                throw exception
-            }
-        } catch (exception: Throwable) {
-            results.forEach { page ->
-                page.file.close()
-                page.bitmap?.let { if (!it.isRecycled) it.recycle() }
-            }
-            throw exception
-        } finally {
-            operation.close()
-        }
+        return PdfFastImageExporter.exportConversionResult(
+            context = context,
+            pdfUri = pdfUri,
+            format = format,
+            scale = scale,
+            pageRange = pageRange,
+            includePageArtifacts = true,
+            onProgress = onProgress
+        )
     }
 
     /**

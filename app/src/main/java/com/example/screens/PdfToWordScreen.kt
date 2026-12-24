@@ -1,44 +1,32 @@
 package com.example
 
-import android.graphics.Bitmap
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.StitchCompletionCard
 import com.example.ui.components.StitchConfigCard
 import com.example.ui.components.StitchErrorCard
 import com.example.ui.components.StitchInfoCallout
 import com.example.ui.components.StitchInlineProgressCard
+import com.example.ui.components.StitchPdfPagePreviewStrip
 import com.example.ui.components.StitchSelectedDocumentCard
 import com.example.ui.components.StitchStickyActionFooter
 import com.example.ui.components.StitchToolEmptyState
@@ -48,12 +36,9 @@ import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
 import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
-import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
-import com.example.PdfErrorMapper
-import com.example.toUserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -75,8 +60,6 @@ fun PdfToWordScreen(
     var pdfFileName by rememberSaveable { mutableStateOf("") }
     var pdfFileSize by rememberSaveable { mutableStateOf("") }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
-    val thumbnails = remember { mutableStateListOf<Bitmap>() }
-
     var progressVal by remember { mutableFloatStateOf(0f) }
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
@@ -104,30 +87,6 @@ fun PdfToWordScreen(
         }
     }
 
-    LaunchedEffect(stage, selectedPdfUri) {
-        val uri = selectedPdfUri
-        if (stage == 2 && uri != null && thumbnails.isEmpty()) {
-            try {
-                val thumbs = withContext(Dispatchers.IO) {
-                    loadPdfThumbnails(context, uri, maxPages = 4)
-                }
-                thumbnails.forEach { if (!it.isRecycled) it.recycle() }
-                thumbnails.clear()
-                thumbnails.addAll(thumbs)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            thumbnails.forEach { if (!it.isRecycled) it.recycle() }
-            thumbnails.clear()
-        }
-    }
-
     LaunchedEffect(stage, tempDocxFile) {
         if (stage == 4 && !tempDocxFileState.isAvailable) {
             stage = if (selectedPdfUri != null) 2 else 1
@@ -138,8 +97,6 @@ fun PdfToWordScreen(
         activeRunToken += 1
         activeJob?.cancel()
         activeJob = null
-        thumbnails.forEach { if (!it.isRecycled) it.recycle() }
-        thumbnails.clear()
         tempDocxFileState.clear()
         selectedPdfUri = null
         pdfFileName = ""
@@ -165,16 +122,9 @@ fun PdfToWordScreen(
                     try {
                         val resolvedName = FileUtils.getFileName(context, uri)
                         val resolvedSize = FileUtils.getFileSizeString(context, uri) ?: ""
-                        val count = PdfUtils.getPdfPageCount(context, uri)
-                        val thumbs = loadPdfThumbnails(context, uri, maxPages = 4)
+                        val count = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
                         withContext(Dispatchers.Main) {
-                            if (pickToken != activeRunToken) {
-                                thumbs.forEach { if (!it.isRecycled) it.recycle() }
-                                return@withContext
-                            }
-                            thumbnails.forEach { if (!it.isRecycled) it.recycle() }
-                            thumbnails.clear()
-                            thumbnails.addAll(thumbs)
+                            if (pickToken != activeRunToken) return@withContext
                             pdfFileName = resolvedName
                             pdfFileSize = resolvedSize
                             totalPages = count
@@ -344,32 +294,11 @@ fun PdfToWordScreen(
                     text = "Offline embedded-text conversion only: tables, images, and scanned-page OCR are not reconstructed."
                 )
 
-                if (thumbnails.isNotEmpty()) {
-                    Text(
-                        text = "Page preview",
-                        style = FlippTheme.typography.titleMd,
-                        color = InkColor
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
-                    ) {
-                        thumbnails.take(4).forEachIndexed { idx, bmp ->
-                            if (!bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = "Page ${idx + 1} preview",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(92.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .border(FlippBorders.Ui, InkColor, RoundedCornerShape(14.dp))
-                                )
-                            }
-                        }
-                    }
-                }
+                com.example.ui.components.StitchPdfPagePreviewStrip(
+                    pdfUri = selectedPdfUri,
+                    totalPages = totalPages,
+                    testTagPrefix = "pdf_to_word"
+                )
             }
 
             3 -> {
