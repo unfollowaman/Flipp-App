@@ -808,7 +808,7 @@ private fun QuickAccessToolCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 76.dp)
-                .padding(start = 10.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             ToolIconBadge(
@@ -816,25 +816,21 @@ private fun QuickAccessToolCard(
                 isActivated = isPressed || isFocused,
                 testTag = "tool_icon_badge_${tool.screenKey}"
             )
-            Spacer(modifier = Modifier.width(20.dp))
+            Spacer(modifier = Modifier.width(16.dp))
             Text(
                 text = tool.shortTitle,
-                style = FlippTheme.typography.labelLg.copy(
-                    fontSize = 13.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = FontWeight.ExtraBold
-                ),
+                style = FlippTheme.typography.labelLg.copy(fontWeight = FontWeight.ExtraBold),
                 color = InkColor,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            Spacer(modifier = Modifier.width(2.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
                 tint = InkColor,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(18.dp)
             )
         }
     }
@@ -867,8 +863,8 @@ private fun PreviewToolTile(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 104.dp)
-                .padding(horizontal = 6.dp, vertical = 10.dp),
+                .heightIn(min = 96.dp)
+                .padding(FlippSpacing.GutterSm),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm, Alignment.CenterVertically)
         ) {

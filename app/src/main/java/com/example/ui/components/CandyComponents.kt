@@ -867,10 +867,10 @@ fun CandySearchBar(
 }
 
 /**
- * Dark rounded feature icon badge container (`56dp x 56dp`, `12dp` radius, `#0D0D0D` fill,
- * `1dp` `#1AFFFFFF` inner border, soft ambient/spot elevation shadow) displaying a `32dp x 32dp`
- * un-tinted PNG icon centered with `12dp` padding. When [isActivated] is true (card pressed or
- * focused), only the inner `32dp` image subtly scales to `1.05f` and rotates `+2f` degrees over `200ms`.
+ * Dark rounded feature icon badge container (`45dp x 45dp`, `10dp` radius, `#0D0D0D` fill,
+ * `1dp` `#1AFFFFFF` inner border, soft ambient/spot elevation shadow) displaying a `26dp x 26dp`
+ * un-tinted PNG icon centered cleanly. When [isActivated] is true (card pressed or focused),
+ * only the inner `26dp` image subtly scales to `1.05f` and rotates `+2f` degrees over `200ms`.
  */
 @Composable
 fun ToolIconBadge(
@@ -880,7 +880,7 @@ fun ToolIconBadge(
     testTag: String? = null
 ) {
     val reducedMotion = rememberPrefersReducedMotion()
-    val badgeShape = RoundedCornerShape(12.dp)
+    val badgeShape = RoundedCornerShape(10.dp)
     val iconScale by animateFloatAsState(
         targetValue = if (isActivated && !reducedMotion) 1.05f else 1f,
         animationSpec = if (reducedMotion) {
@@ -902,9 +902,9 @@ fun ToolIconBadge(
 
     Box(
         modifier = modifier
-            .requiredSize(56.dp)
+            .requiredSize(45.dp)
             .shadow(
-                elevation = 5.dp,
+                elevation = 4.dp,
                 shape = badgeShape,
                 clip = false,
                 ambientColor = Color.Black.copy(alpha = 0.24f),
@@ -913,7 +913,7 @@ fun ToolIconBadge(
             .background(ToolIconBadgeBg, badgeShape)
             .border(1.dp, ToolIconBadgeBorder, badgeShape)
             .then(if (!testTag.isNullOrEmpty()) Modifier.testTag(testTag) else Modifier)
-            .padding(12.dp),
+            .padding(9.5.dp),
         contentAlignment = Alignment.Center
     ) {
         Image(
@@ -921,7 +921,7 @@ fun ToolIconBadge(
             contentDescription = null,
             contentScale = ContentScale.Fit,
             modifier = Modifier
-                .size(32.dp)
+                .size(26.dp)
                 .graphicsLayer {
                     scaleX = iconScale
                     scaleY = iconScale

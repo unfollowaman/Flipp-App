@@ -50,13 +50,13 @@ class CandyBrutalismHomeShellTest {
         composeTestRule.onNodeWithText("One App.").assertExists()
         composeTestRule.onNode(hasContentDescription("PDF document illustration")).assertExists()
 
-        // 2x2 Quick-Access Grid (including fixed 56x56dp dark tool icon badges)
+        // 2x2 Quick-Access Grid (including fixed 45x45dp dark tool icon badges)
         FlippToolCatalog.quickAccessTools.forEach { tool ->
             composeTestRule.onNodeWithTag("tool_card_${tool.screenKey}").assertExists()
             composeTestRule.onNodeWithTag("tool_icon_badge_${tool.screenKey}", useUnmergedTree = true)
                 .assertExists()
-                .assertWidthIsEqualTo(56.dp)
-                .assertHeightIsEqualTo(56.dp)
+                .assertWidthIsEqualTo(45.dp)
+                .assertHeightIsEqualTo(45.dp)
         }
 
         // All Tools 4x2 Preview Grid
@@ -66,8 +66,8 @@ class CandyBrutalismHomeShellTest {
             composeTestRule.onNodeWithTag("tool_card_${tool.screenKey}").assertExists()
             composeTestRule.onNodeWithTag("tool_icon_badge_${tool.screenKey}", useUnmergedTree = true)
                 .assertExists()
-                .assertWidthIsEqualTo(56.dp)
-                .assertHeightIsEqualTo(56.dp)
+                .assertWidthIsEqualTo(45.dp)
+                .assertHeightIsEqualTo(45.dp)
         }
 
         // Privacy Guarantee Banner
@@ -100,8 +100,8 @@ class CandyBrutalismHomeShellTest {
         composeTestRule.onNodeWithTag("directory_tool_unlock_pdf").assertExists()
         composeTestRule.onNodeWithTag("directory_tool_icon_badge_unlock_pdf", useUnmergedTree = true)
             .assertExists()
-            .assertWidthIsEqualTo(56.dp)
-            .assertHeightIsEqualTo(56.dp)
+            .assertWidthIsEqualTo(45.dp)
+            .assertHeightIsEqualTo(45.dp)
 
         // Switch to Files tab (Stitch My Files)
         composeTestRule.onNodeWithTag("bottom_nav_files").performClick()

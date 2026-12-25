@@ -351,7 +351,7 @@ private fun DirectoryToolCard(
                     isActivated = isPressed || isFocused,
                     testTag = "directory_tool_icon_badge_${tool.screenKey}"
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Box(
                     modifier = Modifier.weight(1f),
                     contentAlignment = Alignment.CenterEnd
