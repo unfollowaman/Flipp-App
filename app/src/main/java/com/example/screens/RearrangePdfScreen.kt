@@ -4,6 +4,9 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -21,7 +24,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -29,9 +32,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.CandyIcons
@@ -54,9 +61,11 @@ import com.example.ui.components.rememberToolProgressController
 import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
+import com.example.ui.theme.FlippMotion
 import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
+import com.example.ui.theme.rememberPrefersReducedMotion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -79,10 +88,14 @@ fun RearrangePdfScreen(
     var pdfFileName by rememberSaveable { mutableStateOf("") }
     var pdfFileSize by rememberSaveable { mutableStateOf("") }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
-    val thumbnails = remember { mutableStateListOf<Bitmap>() }
+    val thumbnails = remember { mutableStateMapOf<Int, Bitmap>() }
+    var isLoadingPreviews by remember { mutableStateOf(false) }
+    var previewLoadTarget by remember { mutableIntStateOf(0) }
+    var previewRevealToken by rememberSaveable { mutableIntStateOf(0) }
     var pageOrderList by rememberSaveable { mutableStateOf<List<Int>>(emptyList()) }
     var layoutMode by rememberSaveable { mutableStateOf(RearrangeLayoutMode.LIST) }
     var liftedPositionIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+    val reducedMotion = rememberPrefersReducedMotion()
 
     val progressController = rememberToolProgressController()
     var errorMessage by rememberSaveable { mutableStateOf("") }
@@ -92,6 +105,14 @@ fun RearrangePdfScreen(
 
     val tempReorderedFileState = rememberToolScratchArtifactState("rearrange_pdf")
     var tempReorderedFile by tempReorderedFileState
+
+    fun clearThumbnailsSafely() {
+        val old = thumbnails.values.toList()
+        thumbnails.clear()
+        old.forEach { if (!it.isRecycled) it.recycle() }
+        isLoadingPreviews = false
+        previewLoadTarget = 0
+    }
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && pageOrderList.isEmpty()) {
@@ -109,30 +130,44 @@ fun RearrangePdfScreen(
             pdfFileSize = resolvedSize
             totalPages = count
             pageOrderList = (1..count).toList()
+            previewRevealToken += 1
         }
     }
 
-    LaunchedEffect(stage, selectedPdfUri) {
+    val hasOrderPages = pageOrderList.isNotEmpty()
+    LaunchedEffect(stage, selectedPdfUri, hasOrderPages, previewRevealToken) {
         val uri = selectedPdfUri
-        if (stage == 2 && uri != null && thumbnails.isEmpty()) {
+        val targetPages = minOf(totalPages.coerceAtLeast(1), 60)
+        if (stage == 2 && uri != null && hasOrderPages && thumbnails.size < targetPages) {
+            previewLoadTarget = targetPages
+            isLoadingPreviews = true
             try {
-                val thumbs = withContext(Dispatchers.IO) {
-                    loadPdfThumbnails(context, uri, maxPages = 50)
+                streamPdfThumbnailsProgressive(
+                    context = context,
+                    pdfUri = uri,
+                    maxPages = 60,
+                    firstBatchSize = 2,
+                    batchSize = 2,
+                    maxThumbEdge = 300,
+                    skipPages = thumbnails.keys.toSet()
+                ) { batch, renderedTotal ->
+                    if (renderedTotal > 0) {
+                        previewLoadTarget = minOf(renderedTotal, 60)
+                    }
+                    thumbnails.putAll(batch)
                 }
-                thumbnails.forEach { if (!it.isRecycled) it.recycle() }
-                thumbnails.clear()
-                thumbnails.addAll(thumbs)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+            } finally {
+                isLoadingPreviews = false
             }
         }
     }
 
     DisposableEffect(Unit) {
         onDispose {
-            thumbnails.forEach { if (!it.isRecycled) it.recycle() }
-            thumbnails.clear()
+            clearThumbnailsSafely()
         }
     }
 
@@ -181,8 +216,7 @@ fun RearrangePdfScreen(
         activeRunToken += 1
         activeJob?.cancel()
         activeJob = null
-        thumbnails.forEach { if (!it.isRecycled) it.recycle() }
-        thumbnails.clear()
+        clearThumbnailsSafely()
         pageOrderList = emptyList()
         liftedPositionIndex = null
         tempReorderedFileState.clear()
@@ -202,6 +236,7 @@ fun RearrangePdfScreen(
             if (uri != null) {
                 val pickToken = ++activeRunToken
                 activeJob?.cancel()
+                clearThumbnailsSafely()
                 selectedPdfUri = uri
                 liftedPositionIndex = null
                 savedNotice = null
@@ -212,20 +247,14 @@ fun RearrangePdfScreen(
                         val resolvedName = FileUtils.getFileName(context, uri)
                         val resolvedSize = FileUtils.getFileSizeString(context, uri) ?: ""
                         val count = PdfUtils.getPdfPageCount(context, uri)
-                        val thumbs = loadPdfThumbnails(context, uri, maxPages = 50)
                         withContext(Dispatchers.Main) {
-                            if (pickToken != activeRunToken) {
-                                thumbs.forEach { if (!it.isRecycled) it.recycle() }
-                                return@withContext
-                            }
-                            thumbnails.forEach { if (!it.isRecycled) it.recycle() }
-                            thumbnails.clear()
-                            thumbnails.addAll(thumbs)
+                            if (pickToken != activeRunToken) return@withContext
                             pdfFileName = resolvedName
                             pdfFileSize = resolvedSize
                             totalPages = count
                             pageOrderList = (1..count).toList()
                             liftedPositionIndex = null
+                            previewRevealToken += 1
                             stage = 2
                         }
                     } catch (e: CancellationException) {
@@ -381,10 +410,28 @@ fun RearrangePdfScreen(
             2 -> {
                 val activeLiftedIndex = liftedPositionIndex?.takeIf { it in pageOrderList.indices }
                 val canReorder = pageOrderList.size > 1
+                val showPreviewProgress = isLoadingPreviews && previewLoadTarget > 0 && thumbnails.size < previewLoadTarget
+                val previewFraction by animateFloatAsState(
+                    targetValue = if (previewLoadTarget > 0) {
+                        (thumbnails.size.toFloat() / previewLoadTarget.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        1f
+                    },
+                    animationSpec = if (reducedMotion) {
+                        snap()
+                    } else {
+                        tween(durationMillis = FlippMotion.InteractiveDurationMs)
+                    },
+                    label = "rearrangePreviewProgress"
+                )
 
                 StitchSelectedDocumentCard(
                     fileName = pdfFileName.ifEmpty { "document.pdf" },
-                    metadata = "$totalPages pages • Switch List or Grid to reorder",
+                    metadata = if (showPreviewProgress) {
+                        "$totalPages pages • Rendering previews (${thumbnails.size}/$previewLoadTarget)..."
+                    } else {
+                        "$totalPages pages • Switch List or Grid to reorder"
+                    },
                     badgeIcon = CandyIcons.Description,
                     badgeColor = colors.candyMint,
                     containerColor = colors.candyLavender,
@@ -408,18 +455,42 @@ fun RearrangePdfScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Box(
-                            modifier = Modifier
-                                .background(colors.candyYellow, CircleShape)
-                                .border(FlippBorders.Ui, InkColor, CircleShape)
-                                .padding(horizontal = 10.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                text = "$totalPages PAGES",
-                                style = FlippTheme.typography.labelSm,
-                                color = InkColor,
-                                maxLines = 1
-                            )
+                        if (showPreviewProgress) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colors.surfaceContainerLowest, CircleShape)
+                                    .drawBehind {
+                                        drawRect(
+                                            color = colors.candyMint,
+                                            size = Size(size.width * previewFraction, size.height)
+                                        )
+                                    }
+                                    .border(FlippBorders.Ui, InkColor, CircleShape)
+                                    .testTag("rearrange_preview_status_pill")
+                            ) {
+                                Text(
+                                    text = "${thumbnails.size}/$previewLoadTarget PREVIEWS",
+                                    style = FlippTheme.typography.labelSm,
+                                    color = InkColor,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .background(colors.candyYellow, CircleShape)
+                                    .border(FlippBorders.Ui, InkColor, CircleShape)
+                                    .padding(horizontal = 10.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = "$totalPages PAGES",
+                                    style = FlippTheme.typography.labelSm,
+                                    color = InkColor,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
 
@@ -499,7 +570,9 @@ fun RearrangePdfScreen(
                         canReorder = canReorder,
                         badgePalette = badgePalette,
                         onCardTap = ::handleCardTap,
-                        onMovePage = ::movePage
+                        onMovePage = ::movePage,
+                        isLoadingPreviews = isLoadingPreviews,
+                        revealToken = previewRevealToken
                     )
                 } else {
                     RearrangePageGridView(
@@ -510,7 +583,9 @@ fun RearrangePdfScreen(
                         canReorder = canReorder,
                         badgePalette = badgePalette,
                         onCardTap = ::handleCardTap,
-                        onMovePage = ::movePage
+                        onMovePage = ::movePage,
+                        isLoadingPreviews = isLoadingPreviews,
+                        revealToken = previewRevealToken
                     )
                 }
             }

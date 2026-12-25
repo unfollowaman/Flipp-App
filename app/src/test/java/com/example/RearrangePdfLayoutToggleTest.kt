@@ -10,18 +10,26 @@ import android.graphics.Rect
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
+import com.example.ui.components.RearrangePageGridView
+import com.example.ui.components.RearrangePageListView
+import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.MyApplicationTheme
+import kotlinx.coroutines.runBlocking
 import com.itextpdf.text.Document
 import com.itextpdf.text.Paragraph
 import com.itextpdf.text.pdf.PdfReader
@@ -315,5 +323,145 @@ class RearrangePdfLayoutToggleTest {
         assertTrue("Grid prev button touch height ${prevBtnBounds.height} < 48dp", prevBtnBounds.height >= minPx)
         assertTrue("Grid next button touch width ${nextBtnBounds.width} < 48dp", nextBtnBounds.width >= minPx)
         assertTrue("Grid next button touch height ${nextBtnBounds.height} < 48dp", nextBtnBounds.height >= minPx)
+    }
+
+    @Test
+    fun streamPdfThumbnailsProgressive_emitsFirstTwoPagesImmediatelyThenStreamsRemainingBatches() {
+        val pdfUri = createNumberedPdf("stream_10_pages.pdf", 10)
+        val emittedBatches = mutableListOf<List<Int>>()
+        val collected = mutableMapOf<Int, Bitmap>()
+
+        runBlocking {
+            streamPdfThumbnailsProgressive(
+                context = appContext,
+                pdfUri = pdfUri,
+                maxPages = 10,
+                firstBatchSize = 2,
+                batchSize = 3,
+                maxThumbEdge = 240
+            ) { batch, totalCount ->
+                assertEquals(10, totalCount)
+                emittedBatches.add(batch.keys.sorted())
+                collected.putAll(batch)
+            }
+        }
+
+        try {
+            assertEquals("Expected first batch to deliver pages 0 and 1 immediately", listOf(0, 1), emittedBatches.first())
+            assertEquals(listOf(listOf(0, 1), listOf(2, 3, 4), listOf(5, 6, 7), listOf(8, 9)), emittedBatches)
+            assertEquals(10, collected.size)
+            assertTrue(collected.values.all { !it.isRecycled && it.width > 0 && it.height > 0 })
+        } finally {
+            collected.values.forEach { if (!it.isRecycled) it.recycle() }
+        }
+    }
+
+    @Test
+    fun progressivePageViews_showShimmerPlaceholdersThenRevealThumbnailsAsBatchesArrive() {
+        val thumbnails = mutableStateMapOf<Int, Bitmap>()
+        val isLoading = mutableStateOf(true)
+        val useGrid = mutableStateOf(false)
+        val createdBitmaps = mutableListOf<Bitmap>()
+
+        try {
+            composeTestRule.setContent {
+                MyApplicationTheme(darkTheme = false) {
+                    val colors = FlippTheme.colors
+                    if (useGrid.value) {
+                        RearrangePageGridView(
+                            pageOrderList = listOf(1, 2, 3, 4),
+                            thumbnails = thumbnails,
+                            totalPages = 4,
+                            activeLiftedIndex = null,
+                            canReorder = true,
+                            badgePalette = listOf(colors.candyYellow, colors.candyPink, colors.candyBlue, colors.candyMint),
+                            onCardTap = {},
+                            onMovePage = { _, _ -> },
+                            isLoadingPreviews = isLoading.value,
+                            revealToken = 1
+                        )
+                    } else {
+                        RearrangePageListView(
+                            pageOrderList = listOf(1, 2, 3, 4),
+                            thumbnails = thumbnails,
+                            totalPages = 4,
+                            activeLiftedIndex = null,
+                            canReorder = true,
+                            badgePalette = listOf(colors.candyYellow, colors.candyPink, colors.candyBlue, colors.candyMint),
+                            onCardTap = {},
+                            onMovePage = { _, _ -> },
+                            isLoadingPreviews = isLoading.value,
+                            revealToken = 1
+                        )
+                    }
+                }
+            }
+            composeTestRule.waitForIdle()
+
+            // Before thumbnails arrive, shimmer skeletons occupy all 4 slots cleanly in List view
+            for (slot in 0 until 4) {
+                composeTestRule.onNodeWithTag("rearrange_list_preview_loading_$slot", useUnmergedTree = true).assertExists()
+            }
+
+            // Simulate first instant batch (pages 1 & 2) arriving
+            val b0 = Bitmap.createBitmap(80, 100, Bitmap.Config.ARGB_8888).also { createdBitmaps.add(it) }
+            val b1 = Bitmap.createBitmap(80, 100, Bitmap.Config.ARGB_8888).also { createdBitmaps.add(it) }
+            thumbnails[0] = b0
+            thumbnails[1] = b1
+            composeTestRule.waitForIdle()
+
+            composeTestRule.onNode(hasContentDescription("Preview of original page 1"), useUnmergedTree = true).assertExists()
+            composeTestRule.onNode(hasContentDescription("Preview of original page 2"), useUnmergedTree = true).assertExists()
+            composeTestRule.onNodeWithTag("rearrange_list_preview_loading_2", useUnmergedTree = true).assertExists()
+            composeTestRule.onNodeWithTag("rearrange_list_preview_loading_3", useUnmergedTree = true).assertExists()
+
+            // Switch to Grid mid-stream: pages 1 & 2 show previews, 3 & 4 show Grid shimmer placeholders
+            useGrid.value = true
+            composeTestRule.waitForIdle()
+            composeTestRule.onNode(hasContentDescription("Preview of original page 1"), useUnmergedTree = true).assertExists()
+            composeTestRule.onNodeWithTag("rearrange_grid_preview_loading_2", useUnmergedTree = true).assertExists()
+            composeTestRule.onNodeWithTag("rearrange_grid_preview_loading_3", useUnmergedTree = true).assertExists()
+
+            // Simulate final batch arriving
+            val b2 = Bitmap.createBitmap(80, 100, Bitmap.Config.ARGB_8888).also { createdBitmaps.add(it) }
+            val b3 = Bitmap.createBitmap(80, 100, Bitmap.Config.ARGB_8888).also { createdBitmaps.add(it) }
+            thumbnails[2] = b2
+            thumbnails[3] = b3
+            isLoading.value = false
+            composeTestRule.waitForIdle()
+
+            composeTestRule.onNode(hasContentDescription("Preview of original page 3"), useUnmergedTree = true).assertExists()
+            composeTestRule.onNode(hasContentDescription("Preview of original page 4"), useUnmergedTree = true).assertExists()
+            composeTestRule.onNodeWithTag("rearrange_grid_preview_loading_0", useUnmergedTree = true).assertDoesNotExist()
+        } finally {
+            createdBitmaps.forEach { if (!it.isRecycled) it.recycle() }
+        }
+    }
+
+    @Test
+    fun rearrangePdfScreen_multiPage12Pages_streamsAllPreviewsInListAndGridModes() {
+        val pdfUri = createNumberedPdf("sample_12_pages.pdf", 12)
+
+        composeTestRule.setContent {
+            MyApplicationTheme(darkTheme = false) {
+                RearrangePdfScreen(onBack = {}, initialUri = pdfUri)
+            }
+        }
+
+        composeTestRule.waitUntil(timeoutMillis = 10_000) {
+            composeTestRule.onAllNodesWithContentDescription("Preview of original page 1", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty() &&
+                composeTestRule.onAllNodes(hasText("12 PAGES")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("rearrange_view_grid").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("rearrange_grid_container").assertExists()
+        composeTestRule.onNode(hasContentDescription("Preview of original page 1"), useUnmergedTree = true).assertExists()
+        composeTestRule.onNodeWithTag("rearrange_grid_item_11")
+            .performScrollTo()
+            .assertExists()
     }
 }
