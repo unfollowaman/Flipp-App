@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,6 +79,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.ui.components.CandyComicSpark
 import com.example.ui.components.CandyIconButton
 import com.example.ui.components.CandyIcons
@@ -85,6 +87,7 @@ import com.example.ui.components.CandyPillButton
 import com.example.ui.components.CandyShadowSurface
 import com.example.ui.components.FlippWordmark
 import com.example.ui.components.HeroPdfIllustration
+import com.example.ui.components.ToolIconBadge
 import com.example.ui.components.drawFluidNavPill
 import com.example.ui.components.elasticVerticalScroll
 import com.example.ui.components.rememberFluidNavPillState
@@ -784,6 +787,10 @@ private fun QuickAccessToolCard(
     modifier: Modifier = Modifier
 ) {
     val colors = FlippTheme.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val isFocused by interactionSource.collectIsFocusedAsState()
+
     CandyShadowSurface(
         modifier = modifier,
         containerColor = tool.candyColor,
@@ -792,6 +799,7 @@ private fun QuickAccessToolCard(
         shadowOffsetX = 2.dp,
         shadowOffsetY = 4.dp,
         shape = RoundedCornerShape(FlippRadius.Xl),
+        interactionSource = interactionSource,
         onClick = onClick,
         onClickLabel = "Open ${tool.title} tool",
         testTag = "tool_card_${tool.screenKey}"
@@ -800,51 +808,33 @@ private fun QuickAccessToolCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 76.dp)
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(start = 10.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color.White)
-                        .border(FlippBorders.Ui, InkColor, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (tool.monogram != null) {
-                        Text(
-                            text = tool.monogram,
-                            style = FlippTheme.typography.titleMd.copy(fontWeight = FontWeight.ExtraBold),
-                            color = InkColor
-                        )
-                    } else {
-                        Icon(
-                            imageVector = tool.icon,
-                            contentDescription = null,
-                            tint = InkColor,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                }
-                Text(
-                    text = tool.shortTitle,
-                    style = FlippTheme.typography.labelLg.copy(fontWeight = FontWeight.ExtraBold),
-                    color = InkColor,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            ToolIconBadge(
+                iconRes = tool.iconRes,
+                isActivated = isPressed || isFocused,
+                testTag = "tool_icon_badge_${tool.screenKey}"
+            )
+            Spacer(modifier = Modifier.width(20.dp))
+            Text(
+                text = tool.shortTitle,
+                style = FlippTheme.typography.labelLg.copy(
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.ExtraBold
+                ),
+                color = InkColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(2.dp))
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
                 tint = InkColor,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(16.dp)
             )
         }
     }
@@ -857,6 +847,10 @@ private fun PreviewToolTile(
     modifier: Modifier = Modifier
 ) {
     val colors = FlippTheme.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val isFocused by interactionSource.collectIsFocusedAsState()
+
     CandyShadowSurface(
         modifier = modifier,
         containerColor = colors.surfaceContainerLowest,
@@ -865,6 +859,7 @@ private fun PreviewToolTile(
         shadowOffsetX = FlippShadow.PinkLgX,
         shadowOffsetY = FlippShadow.PinkLgY,
         shape = RoundedCornerShape(FlippRadius.Xl),
+        interactionSource = interactionSource,
         onClick = onClick,
         onClickLabel = "Open ${tool.title} tool",
         testTag = "tool_card_${tool.screenKey}"
@@ -872,25 +867,16 @@ private fun PreviewToolTile(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 96.dp)
-                .padding(FlippSpacing.GutterSm),
+                .heightIn(min = 104.dp)
+                .padding(horizontal = 6.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm, Alignment.CenterVertically)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(tool.candyColor),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = tool.icon,
-                    contentDescription = null,
-                    tint = InkColor,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
+            ToolIconBadge(
+                iconRes = tool.iconRes,
+                isActivated = isPressed || isFocused,
+                testTag = "tool_icon_badge_${tool.screenKey}"
+            )
             Text(
                 text = tool.shortTitle,
                 style = FlippTheme.typography.labelSm.copy(fontWeight = FontWeight.Bold),

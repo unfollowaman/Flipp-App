@@ -1,13 +1,18 @@
 package com.example.ui.components
 
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
@@ -47,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -62,8 +69,10 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -80,6 +89,8 @@ import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
 import com.example.ui.theme.ShadowPinkColor
+import com.example.ui.theme.ToolIconBadgeBg
+import com.example.ui.theme.ToolIconBadgeBorder
 import com.example.ui.theme.rememberPrefersReducedMotion
 
 /**
@@ -99,6 +110,7 @@ fun CandyShadowSurface(
     borderWidth: Dp = FlippBorders.Ui,
     shape: Shape = RoundedCornerShape(FlippRadius.Md),
     enabled: Boolean = true,
+    interactionSource: MutableInteractionSource? = null,
     onClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
     testTag: String? = null,
@@ -110,8 +122,8 @@ fun CandyShadowSurface(
     val effectiveBaseY = if (enabled) shadowOffsetY else FlippShadow.None
 
     if (onClick != null) {
-        val interactionSource = remember { MutableInteractionSource() }
-        val isPressed by interactionSource.collectIsPressedAsState()
+        val resolvedInteractionSource = interactionSource ?: remember { MutableInteractionSource() }
+        val isPressed by resolvedInteractionSource.collectIsPressedAsState()
         val maxShift = maxOf(effectiveBaseX, effectiveBaseY)
         val pressShift by animateDpAsState(
             targetValue = if (enabled && isPressed) {
@@ -164,7 +176,7 @@ fun CandyShadowSurface(
                     .border(borderWidth, borderColor, shape)
                     .clickable(
                         enabled = enabled,
-                        interactionSource = interactionSource,
+                        interactionSource = resolvedInteractionSource,
                         indication = null,
                         role = Role.Button,
                         onClickLabel = onClickLabel,
@@ -853,3 +865,69 @@ fun CandySearchBar(
         }
     }
 }
+
+/**
+ * Dark rounded feature icon badge container (`56dp x 56dp`, `12dp` radius, `#0D0D0D` fill,
+ * `1dp` `#1AFFFFFF` inner border, soft ambient/spot elevation shadow) displaying a `32dp x 32dp`
+ * un-tinted PNG icon centered with `12dp` padding. When [isActivated] is true (card pressed or
+ * focused), only the inner `32dp` image subtly scales to `1.05f` and rotates `+2f` degrees over `200ms`.
+ */
+@Composable
+fun ToolIconBadge(
+    @DrawableRes iconRes: Int,
+    modifier: Modifier = Modifier,
+    isActivated: Boolean = false,
+    testTag: String? = null
+) {
+    val reducedMotion = rememberPrefersReducedMotion()
+    val badgeShape = RoundedCornerShape(12.dp)
+    val iconScale by animateFloatAsState(
+        targetValue = if (isActivated && !reducedMotion) 1.05f else 1f,
+        animationSpec = if (reducedMotion) {
+            snap()
+        } else {
+            tween(durationMillis = 200, easing = FastOutSlowInEasing)
+        },
+        label = "toolBadgeIconScale"
+    )
+    val iconRotation by animateFloatAsState(
+        targetValue = if (isActivated && !reducedMotion) 2f else 0f,
+        animationSpec = if (reducedMotion) {
+            snap()
+        } else {
+            tween(durationMillis = 200, easing = FastOutSlowInEasing)
+        },
+        label = "toolBadgeIconRotation"
+    )
+
+    Box(
+        modifier = modifier
+            .requiredSize(56.dp)
+            .shadow(
+                elevation = 5.dp,
+                shape = badgeShape,
+                clip = false,
+                ambientColor = Color.Black.copy(alpha = 0.24f),
+                spotColor = Color.Black.copy(alpha = 0.34f)
+            )
+            .background(ToolIconBadgeBg, badgeShape)
+            .border(1.dp, ToolIconBadgeBorder, badgeShape)
+            .then(if (!testTag.isNullOrEmpty()) Modifier.testTag(testTag) else Modifier)
+            .padding(12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painterResource(id = iconRes),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .size(32.dp)
+                .graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                    rotationZ = iconRotation
+                }
+        )
+    }
+}
+

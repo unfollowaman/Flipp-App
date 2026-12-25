@@ -1,11 +1,13 @@
 package com.example.screens
 
+import androidx.annotation.DrawableRes
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.example.R
 import com.example.ui.components.CandyIcons
 import com.example.ui.theme.CandyBlue
 import com.example.ui.theme.CandyCoral
@@ -31,6 +33,7 @@ data class FlippToolEntry(
     val badge: String,
     val candyColor: Color,
     val icon: ImageVector,
+    @DrawableRes val iconRes: Int,
     val category: ToolCategory,
     val monogram: String? = null
 )
@@ -49,6 +52,7 @@ object FlippToolCatalog {
         badge = "COMPRESS",
         candyColor = CandyYellow,
         icon = CandyIcons.Compress,
+        iconRes = R.drawable.ic_tool_compress,
         category = ToolCategory.ORGANIZE
     )
 
@@ -60,6 +64,7 @@ object FlippToolCatalog {
         badge = "PDF → IMG",
         candyColor = CandyPink,
         icon = CandyIcons.Image,
+        iconRes = R.drawable.ic_tool_image,
         category = ToolCategory.CONVERT
     )
 
@@ -71,6 +76,7 @@ object FlippToolCatalog {
         badge = "PDF → DOCX",
         candyColor = CandyBlue,
         icon = CandyIcons.Description,
+        iconRes = R.drawable.ic_tool_document,
         category = ToolCategory.CONVERT,
         monogram = "W"
     )
@@ -83,6 +89,7 @@ object FlippToolCatalog {
         badge = "MERGE",
         candyColor = CandyMint,
         icon = CandyIcons.Layers,
+        iconRes = R.drawable.ic_tool_merge,
         category = ToolCategory.ORGANIZE
     )
 
@@ -94,6 +101,7 @@ object FlippToolCatalog {
         badge = "PDF → TXT",
         candyColor = CandyLavender,
         icon = CandyIcons.TextSnippet,
+        iconRes = R.drawable.ic_tool_paste_text,
         category = ToolCategory.CONVERT
     )
 
@@ -105,6 +113,7 @@ object FlippToolCatalog {
         badge = "SPLIT",
         candyColor = CandyBlue,
         icon = CandyIcons.CallSplit,
+        iconRes = R.drawable.ic_tool_split,
         category = ToolCategory.ORGANIZE
     )
 
@@ -116,6 +125,7 @@ object FlippToolCatalog {
         badge = "PROTECT",
         candyColor = CandyYellow,
         icon = Icons.Rounded.Lock,
+        iconRes = R.drawable.ic_tool_lock,
         category = ToolCategory.SECURITY
     )
 
@@ -127,6 +137,7 @@ object FlippToolCatalog {
         badge = "WATERMARK",
         candyColor = CandyPink,
         icon = CandyIcons.Approval,
+        iconRes = R.drawable.ic_tool_watermark,
         category = ToolCategory.EDIT
     )
 
@@ -138,6 +149,7 @@ object FlippToolCatalog {
         badge = "REORDER",
         candyColor = CandyMint,
         icon = CandyIcons.SwapVert,
+        iconRes = R.drawable.ic_tool_reorder,
         category = ToolCategory.ORGANIZE
     )
 
@@ -149,6 +161,7 @@ object FlippToolCatalog {
         badge = "DELETE",
         candyColor = CandyCoral,
         icon = Icons.Rounded.Delete,
+        iconRes = R.drawable.ic_tool_delete_pages,
         category = ToolCategory.ORGANIZE
     )
 
@@ -160,6 +173,7 @@ object FlippToolCatalog {
         badge = "EDIT",
         candyColor = CandyLavender,
         icon = Icons.Rounded.Edit,
+        iconRes = R.drawable.ic_tool_sign_edit,
         category = ToolCategory.EDIT
     )
 
@@ -171,6 +185,7 @@ object FlippToolCatalog {
         badge = "SIGN",
         candyColor = CandyCyan,
         icon = CandyIcons.Draw,
+        iconRes = R.drawable.ic_tool_sign_edit,
         category = ToolCategory.SECURITY
     )
 
@@ -183,6 +198,7 @@ object FlippToolCatalog {
         badge = "IMG → PDF",
         candyColor = CandyBlue,
         icon = CandyIcons.Image,
+        iconRes = R.drawable.ic_tool_image,
         category = ToolCategory.CONVERT
     )
 
@@ -194,6 +210,7 @@ object FlippToolCatalog {
         badge = "SCAN → PDF",
         candyColor = CandyYellow,
         icon = CandyIcons.DocumentScanner,
+        iconRes = R.drawable.ic_tool_pdf_doc,
         category = ToolCategory.CONVERT
     )
 
@@ -205,6 +222,7 @@ object FlippToolCatalog {
         badge = "UNLOCK",
         candyColor = CandyMint,
         icon = CandyIcons.LockOpen,
+        iconRes = R.drawable.ic_tool_unlock,
         category = ToolCategory.SECURITY
     )
 
@@ -216,6 +234,7 @@ object FlippToolCatalog {
         badge = "PAGES",
         candyColor = CandyYellow,
         icon = CandyIcons.Numbers,
+        iconRes = R.drawable.ic_tool_page_numbers,
         category = ToolCategory.EDIT
     )
 
@@ -227,6 +246,7 @@ object FlippToolCatalog {
         badge = "TXT → PDF",
         candyColor = CandyPink,
         icon = CandyIcons.TextSnippet,
+        iconRes = R.drawable.ic_tool_pdf_doc,
         category = ToolCategory.CONVERT
     )
 

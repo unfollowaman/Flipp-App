@@ -4,6 +4,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -12,6 +14,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
+import com.example.screens.FlippToolCatalog
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.MyApplicationTheme
 import org.junit.Rule
@@ -46,23 +50,25 @@ class CandyBrutalismHomeShellTest {
         composeTestRule.onNodeWithText("One App.").assertExists()
         composeTestRule.onNode(hasContentDescription("PDF document illustration")).assertExists()
 
-        // 2x2 Quick-Access Grid
-        composeTestRule.onNodeWithTag("tool_card_compress_pdf").assertExists()
-        composeTestRule.onNodeWithTag("tool_card_pdf_png").assertExists()
-        composeTestRule.onNodeWithTag("tool_card_pdf_word").assertExists()
-        composeTestRule.onNodeWithTag("tool_card_merge_pdf").assertExists()
+        // 2x2 Quick-Access Grid (including fixed 56x56dp dark tool icon badges)
+        FlippToolCatalog.quickAccessTools.forEach { tool ->
+            composeTestRule.onNodeWithTag("tool_card_${tool.screenKey}").assertExists()
+            composeTestRule.onNodeWithTag("tool_icon_badge_${tool.screenKey}", useUnmergedTree = true)
+                .assertExists()
+                .assertWidthIsEqualTo(56.dp)
+                .assertHeightIsEqualTo(56.dp)
+        }
 
         // All Tools 4x2 Preview Grid
         composeTestRule.onNodeWithText("All Tools").assertExists()
         composeTestRule.onNodeWithTag("home_view_all_button").assertExists()
-        composeTestRule.onNodeWithTag("tool_card_pdf_text").assertExists()
-        composeTestRule.onNodeWithTag("tool_card_split_pdf").assertExists()
-        composeTestRule.onNodeWithTag("tool_card_protect_pdf").assertExists()
-        composeTestRule.onNodeWithTag("tool_card_add_watermark").assertExists()
-        composeTestRule.onNodeWithTag("tool_card_rearrange_pdf").assertExists()
-        composeTestRule.onNodeWithTag("tool_card_delete_pdf").assertExists()
-        composeTestRule.onNodeWithTag("tool_card_edit_pdf").assertExists()
-        composeTestRule.onNodeWithTag("tool_card_sign_pdf").assertExists()
+        FlippToolCatalog.homePreviewTools.forEach { tool ->
+            composeTestRule.onNodeWithTag("tool_card_${tool.screenKey}").assertExists()
+            composeTestRule.onNodeWithTag("tool_icon_badge_${tool.screenKey}", useUnmergedTree = true)
+                .assertExists()
+                .assertWidthIsEqualTo(56.dp)
+                .assertHeightIsEqualTo(56.dp)
+        }
 
         // Privacy Guarantee Banner
         composeTestRule.onNodeWithTag("home_privacy_banner")
@@ -92,6 +98,10 @@ class CandyBrutalismHomeShellTest {
         composeTestRule.onNodeWithTag("tools_search_input").performTextInput("Unlock")
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("directory_tool_unlock_pdf").assertExists()
+        composeTestRule.onNodeWithTag("directory_tool_icon_badge_unlock_pdf", useUnmergedTree = true)
+            .assertExists()
+            .assertWidthIsEqualTo(56.dp)
+            .assertHeightIsEqualTo(56.dp)
 
         // Switch to Files tab (Stitch My Files)
         composeTestRule.onNodeWithTag("bottom_nav_files").performClick()

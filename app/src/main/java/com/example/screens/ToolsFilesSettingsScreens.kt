@@ -11,6 +11,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -73,6 +77,7 @@ import com.example.ui.components.CandyIcons
 import com.example.ui.components.CandyPillButton
 import com.example.ui.components.CandySearchBar
 import com.example.ui.components.CandyShadowSurface
+import com.example.ui.components.ToolIconBadge
 import com.example.ui.components.elasticHorizontalScroll
 import com.example.ui.components.elasticVerticalScroll
 import com.example.ui.theme.AppThemeMode
@@ -315,6 +320,10 @@ private fun DirectoryToolCard(
     modifier: Modifier = Modifier
 ) {
     val colors = FlippTheme.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val isFocused by interactionSource.collectIsFocusedAsState()
+
     CandyShadowSurface(
         modifier = modifier,
         containerColor = colors.surfaceContainerLowest,
@@ -322,6 +331,7 @@ private fun DirectoryToolCard(
         shadowColor = colors.shadowPink,
         shadowOffset = FlippShadow.Pink,
         shape = RoundedCornerShape(FlippRadius.Xl),
+        interactionSource = interactionSource,
         onClick = onClick,
         onClickLabel = "Open ${tool.title} tool",
         testTag = "directory_tool_${tool.screenKey}"
@@ -334,44 +344,33 @@ private fun DirectoryToolCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                ToolIconBadge(
+                    iconRes = tool.iconRes,
+                    isActivated = isPressed || isFocused,
+                    testTag = "directory_tool_icon_badge_${tool.screenKey}"
+                )
+                Spacer(modifier = Modifier.width(8.dp))
                 Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(tool.candyColor)
-                        .border(FlippBorders.Ui, InkColor, CircleShape),
-                    contentAlignment = Alignment.Center
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterEnd
                 ) {
-                    if (tool.monogram != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.surfaceContainerLow)
+                            .border(FlippBorders.Compact, InkColor, CircleShape)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
                         Text(
-                            text = tool.monogram,
-                            style = FlippTheme.typography.titleLg.copy(fontWeight = FontWeight.ExtraBold),
-                            color = InkColor
-                        )
-                    } else {
-                        Icon(
-                            imageVector = tool.icon,
-                            contentDescription = null,
-                            tint = InkColor,
-                            modifier = Modifier.size(20.dp)
+                            text = tool.badge,
+                            style = FlippTheme.typography.monoSm,
+                            color = InkColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(colors.surfaceContainerLow)
-                        .border(FlippBorders.Compact, InkColor, CircleShape)
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = tool.badge,
-                        style = FlippTheme.typography.monoSm,
-                        color = InkColor
-                    )
                 }
             }
 

@@ -10,6 +10,8 @@ import androidx.compose.ui.graphics.Color
 // Structural Ink & Signature Hard-Offset Shadow Colors
 val InkColor = Color(0xFF111111)
 val ShadowPinkColor = Color(0xFFFF4D94)
+val ToolIconBadgeBg = Color(0xFF0D0D0D)
+val ToolIconBadgeBorder = Color(0x1AFFFFFF)
 
 // Candy Solids (Ungradiented, High-Contrast Fills)
 val CandyYellow = Color(0xFFFFE01B)
