@@ -330,7 +330,7 @@ private fun DirectoryToolCard(
         borderColor = MaterialTheme.colorScheme.outline,
         shadowColor = colors.shadowPink,
         shadowOffset = FlippShadow.Pink,
-        shape = RoundedCornerShape(FlippRadius.Xl),
+        shape = RoundedCornerShape(FlippRadius.Sm),
         interactionSource = interactionSource,
         onClick = onClick,
         onClickLabel = "Open ${tool.title} tool",
