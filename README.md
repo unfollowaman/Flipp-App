@@ -56,7 +56,6 @@ Most mobile document utilities route sensitive PDFs, receipts, contracts, and id
 | [DESIGN.md](DESIGN.md) | Historical Neobrutalist design language and accessibility guidelines |
 | [PRODUCT.md](PRODUCT.md) | Product vision, target personas, and strategic opportunities |
 | [REPORT.md](REPORT.md) | Historical security cleanup report |
-| [release-audit/POST_REMEDIATION_VERIFICATION.md](release-audit/POST_REMEDIATION_VERIFICATION.md) | Historical verification audit snapshot prior to subsequent remediations |
 
 ---
 
@@ -310,8 +309,7 @@ Flipp/
 │       │       └── xml/                     # file_paths.xml, backup_rules.xml, data_extraction_rules.xml
 │       ├── test/java/com/example/           # 36 unit, Robolectric, Compose UI, & Roborazzi test files (234 tests)
 │       └── androidTest/java/com/example/    # Instrumented test scaffold
-├── store-assets/                            # Play Store icon (512px), feature graphic (1024x500), copy, static privacy-policy.html
-├── release-audit/                           # Audit, engine feasibility, and remediation verification reports
+├── store-assets/                            # Play Store icon (512px), feature graphic (1024x500), screenshots, copy, privacy-policy.html
 ├── LICENSE                                  # Verbatim GNU Affero General Public License v3.0
 ├── THIRD_PARTY_NOTICES.md                   # Complete dependency audit & third-party license texts
 ├── CHANGELOG.md / CODE_OF_CONDUCT.md / CONTRIBUTING.md / SECURITY.md
@@ -523,7 +521,7 @@ Based on direct code inspection:
 
 ## 17. Roadmap
 
-- **PDF Engine Modernization (Future Phase):** Evaluating migration from AGPL-3.0 `itextg:5.5.10` + legacy SpongyCastle `1.47.0.2` (tracked in `release-audit/PDF Engine Feasibility.md` and `release-audit/Hybrid Engine Technical Validation.md`).
+- **PDF Engine Modernization (Future Phase):** Evaluating migration from AGPL-3.0 `itextg:5.5.10` + legacy SpongyCastle `1.47.0.2` via isolated `PdfEnginePilotFlags`.
 - **Compress PDF Enhancements:** Optional lossy image downsampling presets and isolating `PdfReader.unethicalreading` usage.
 - **Offline On-Device OCR (Future):** Optional local text recognition for scanned documents without cloud uploads.
 - **Tool Chaining (Future):** Passing outputs directly between Flipp utilities without intermediate user save/re-pick steps.
