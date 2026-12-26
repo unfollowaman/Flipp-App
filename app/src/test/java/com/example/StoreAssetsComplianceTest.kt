@@ -30,8 +30,12 @@ class StoreAssetsComplianceTest {
         assertTrue("Expected tool count $expectedToolCount in full description", fullDesc.contains("$expectedToolCount tools"))
         assertTrue("Full description must disclose PDF Scanner", fullDesc.contains("PDF Scanner"))
         assertTrue("Full description must disclose optional camera permission", fullDesc.contains("Optional camera permission", ignoreCase = true))
-        assertTrue("Full description must state text watermarks accurately", fullDesc.contains("text watermarks", ignoreCase = true))
-        assertFalse("Full description must not claim image watermarks", fullDesc.contains("image watermarks", ignoreCase = true))
+        assertTrue("Full description must state PDF text watermarks accurately", fullDesc.contains("text watermarks", ignoreCase = true))
+        assertTrue("Full description must disclose image logo watermarks", fullDesc.contains("image logo watermarks", ignoreCase = true))
+        assertTrue("Full description must disclose draw, type, and upload signature modes", fullDesc.contains("uploading a signature image", ignoreCase = true))
+        assertTrue("Full description must disclose Balanced, Maximum, and Lossless compression", fullDesc.contains("Balanced", ignoreCase = false) && fullDesc.contains("Maximum", ignoreCase = false) && fullDesc.contains("Lossless", ignoreCase = false))
+        assertTrue("Full description must disclose overlay annotations accurately", fullDesc.contains("overlay annotations", ignoreCase = true))
+        assertFalse("Full description must not claim lossless-only PDF compression", fullDesc.contains("Optimize PDF streams losslessly", ignoreCase = true))
         assertFalse("Full description must not contain banned buzzwords", Regex("\\b(#1|best app|top rated)\\b", RegexOption.IGNORE_CASE).containsMatchIn(fullDesc))
     }
 

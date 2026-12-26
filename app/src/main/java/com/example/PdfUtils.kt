@@ -60,6 +60,80 @@ object PdfUtils {
 
     private const val MAX_RENDER_EDGE = 4096
     private const val MAX_IMAGE_EMBED_EDGE = 2400
+    private const val LIBERATION_SANS_ASSET = "com/tom_roush/pdfbox/resources/ttf/LiberationSans-Regular.ttf"
+
+    private data class FontCandidate(
+        val cacheName: String,
+        val bytes: ByteArray
+    )
+
+    private val fontBytesCache = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+
+    private fun readFontBytes(cacheKey: String, loader: () -> ByteArray?): ByteArray? {
+        fontBytesCache[cacheKey]?.let { return it }
+        val loaded = runCatching(loader).getOrNull() ?: return null
+        fontBytesCache.putIfAbsent(cacheKey, loaded)
+        return fontBytesCache[cacheKey] ?: loaded
+    }
+
+    @android.annotation.SuppressLint("ResourceType") // openRawResource supports font TTFs at runtime, though its SDK annotation only lists @RawRes
+    private fun openFontResourceBytes(context: Context, @androidx.annotation.FontRes fontRes: Int): ByteArray =
+        context.resources.openRawResource(fontRes).use { it.readBytes() }
+
+    internal fun resolvePdfBaseFont(
+        context: Context,
+        textSample: String,
+        bold: Boolean
+    ): BaseFont {
+        val needsUnicode = textSample.any { ch ->
+            ch.code > 0x7E && ch != '\n' && ch != '\r' && ch != '\t'
+        }
+        if (needsUnicode) {
+            val candidates = buildList {
+                val bricolageRes = if (bold) R.font.bricolage_grotesque_bold else R.font.bricolage_grotesque_regular
+                val bricolageKey = if (bold) "flipp_bricolage_bold.ttf" else "flipp_bricolage_reg.ttf"
+                readFontBytes(bricolageKey) {
+                    openFontResourceBytes(context, bricolageRes)
+                }?.let { add(FontCandidate(bricolageKey, it)) }
+
+                readFontBytes("flipp_liberation_sans.ttf") {
+                    context.assets.open(LIBERATION_SANS_ASSET).use { it.readBytes() }
+                }?.let { add(FontCandidate("flipp_liberation_sans.ttf", it)) }
+            }
+
+            val nonWhitespace = textSample.filterNot { it.isWhitespace() }
+            var bestFont: BaseFont? = null
+            var bestSupported = -1
+            for (candidate in candidates) {
+                val font = runCatching {
+                    BaseFont.createFont(
+                        candidate.cacheName,
+                        BaseFont.IDENTITY_H,
+                        BaseFont.EMBEDDED,
+                        true,
+                        candidate.bytes,
+                        null
+                    )
+                }.getOrNull() ?: continue
+                if (nonWhitespace.isEmpty()) {
+                    bestFont = font
+                    break
+                }
+                val supported = nonWhitespace.count { ch -> font.charExists(ch.code) }
+                if (supported == nonWhitespace.length) {
+                    bestFont = font
+                    break
+                }
+                if (supported > bestSupported) {
+                    bestSupported = supported
+                    bestFont = font
+                }
+            }
+            if (bestFont != null) return bestFont
+        }
+        val builtInName = if (bold) BaseFont.HELVETICA_BOLD else BaseFont.HELVETICA
+        return BaseFont.createFont(builtInName, BaseFont.WINANSI, BaseFont.NOT_EMBEDDED)
+    }
 
     private fun computeBoundedSize(pageWidth: Int, pageHeight: Int, scale: Int, maxEdge: Int = MAX_RENDER_EDGE): Pair<Int, Int> {
         val rawW = (pageWidth * scale).coerceAtLeast(1)
@@ -354,7 +428,7 @@ object PdfUtils {
                 val bufferedOut = outputStream.buffered()
                 val stamper = PdfStamper(reader, bufferedOut)
                 try {
-                    val baseFont = BaseFont.createFont(BaseFont.HELVETICA_BOLD, BaseFont.WINANSI, BaseFont.EMBEDDED)
+                    val baseFont = resolvePdfBaseFont(context, startNumber.toString(), bold = true)
 
                     val fontSize = 11f
                     val margin = 36f
@@ -432,7 +506,7 @@ object PdfUtils {
 
         doc.open()
         try {
-            val baseFont = BaseFont.createFont(BaseFont.HELVETICA, BaseFont.WINANSI, BaseFont.EMBEDDED)
+            val baseFont = resolvePdfBaseFont(context, text, bold = false)
             val font = Font(baseFont, fontSize)
             val resolvedAlign = when (alignment.lowercase()) {
                 "left" -> Element.ALIGN_LEFT
@@ -757,26 +831,56 @@ object PdfUtils {
             try {
                 val bufferedOut = outputStream.buffered()
                 val stamper = PdfStamper(reader, bufferedOut)
+                stamper.isRotateContents = false
                 try {
                     val targetPage = if (pageIndex in 1..reader.numberOfPages) pageIndex else 1
                     val overContent = stamper.getOverContent(targetPage)
-                    val pageSize = reader.getPageSize(targetPage)
+                    val pageBox = reader.getCropBox(targetPage) ?: reader.getPageSize(targetPage)
+                    val geometry = PdfPageGeometry(
+                        left = pageBox.left,
+                        bottom = pageBox.bottom,
+                        width = pageBox.width,
+                        height = pageBox.height,
+                        rotation = reader.getPageRotation(targetPage)
+                    )
 
                     onProgress(0.38f, "Encoding signature...")
                     val streamBytes = ByteArrayOutputStream()
                     signatureBitmap.compress(Bitmap.CompressFormat.PNG, 100, streamBytes)
                     val image = Image.getInstance(streamBytes.toByteArray())
 
-                    val targetWidth = pageSize.width * widthRatio.coerceIn(0.1f, 0.9f)
+                    val targetWidth = geometry.displayWidth * widthRatio.coerceIn(0.1f, 0.9f)
                     val targetHeight = (targetWidth / signatureBitmap.width) * signatureBitmap.height
-                    image.scaleToFit(targetWidth, targetHeight)
 
-                    val x = (pageSize.width * xRatio).coerceIn(0f, (pageSize.width - targetWidth).coerceAtLeast(0f))
-                    val y = (pageSize.height * (1f - yRatio) - targetHeight).coerceIn(0f, (pageSize.height - targetHeight).coerceAtLeast(0f))
+                    val clampedLeft = (geometry.displayWidth * xRatio.coerceIn(0f, 1f))
+                        .coerceIn(0f, (geometry.displayWidth - targetWidth).coerceAtLeast(0f))
+                    val clampedTop = (geometry.displayHeight * yRatio.coerceIn(0f, 1f))
+                        .coerceIn(0f, (geometry.displayHeight - targetHeight).coerceAtLeast(0f))
+
+                    val u0 = (clampedLeft / geometry.displayWidth.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    val u1 = ((clampedLeft + targetWidth) / geometry.displayWidth.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    val vTop = (clampedTop / geometry.displayHeight.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    val vBottom = ((clampedTop + targetHeight) / geometry.displayHeight.coerceAtLeast(1f)).coerceIn(0f, 1f)
+
+                    val pOrigin = geometry.toPdfPoint(PagePoint(u0, vBottom))
+                    val pRight = geometry.toPdfPoint(PagePoint(u1, vBottom))
+                    val pTop = geometry.toPdfPoint(PagePoint(u0, vTop))
 
                     onProgress(0.68f, "Applying signature to page $targetPage...")
-                    image.setAbsolutePosition(x, y)
-                    overContent.addImage(image)
+                    overContent.saveState()
+                    overContent.rectangle(pageBox.left, pageBox.bottom, pageBox.width, pageBox.height)
+                    overContent.clip()
+                    overContent.newPath()
+                    overContent.addImage(
+                        image,
+                        pRight.x - pOrigin.x,
+                        pRight.y - pOrigin.y,
+                        pTop.x - pOrigin.x,
+                        pTop.y - pOrigin.y,
+                        pOrigin.x,
+                        pOrigin.y
+                    )
+                    overContent.restoreState()
                 } finally {
                     stamper.close()
                 }
@@ -1039,7 +1143,7 @@ object PdfUtils {
                 val bufferedOut = outputStream.buffered()
                 val stamper = PdfStamper(reader, bufferedOut)
                 try {
-                    val baseFont = BaseFont.createFont(BaseFont.HELVETICA_BOLD, BaseFont.WINANSI, BaseFont.EMBEDDED)
+                    val baseFont = resolvePdfBaseFont(context, watermarkText, bold = true)
                     val gState = com.itextpdf.text.pdf.PdfGState()
                     gState.setFillOpacity(opacity.coerceIn(0.05f, 1f))
 
@@ -1200,11 +1304,6 @@ object PdfUtils {
                 // Coordinates are mapped explicitly into raw PDF user space via PdfPageGeometry.
                 stamper.isRotateContents = false
                 try {
-                    val boldFont = BaseFont.createFont(
-                        BaseFont.HELVETICA_BOLD,
-                        BaseFont.WINANSI,
-                        BaseFont.NOT_EMBEDDED
-                    )
                     val totalAnnotated = nonEmptyPages.size.coerceAtLeast(1)
                     var processed = 0
                     for ((pageNumber, annotations) in nonEmptyPages) {
@@ -1229,7 +1328,8 @@ object PdfUtils {
                             drawPdfShape(content, geometry, shape)
                         }
                         annotations.text?.takeIf { it.text.isNotBlank() }?.let { text ->
-                            drawPdfText(content, geometry, boldFont, text)
+                            val textFont = resolvePdfBaseFont(context, text.text, bold = true)
+                            drawPdfText(content, geometry, textFont, text)
                         }
 
                         content.restoreState()

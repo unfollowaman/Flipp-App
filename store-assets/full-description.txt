@@ -2,13 +2,13 @@ Flipp brings 17 tools for PDFs, images, and document scanning to one offline And
 
 PDF, IMAGE, AND SCANNER TOOLS
 • PDF Scanner: Capture paper pages with your camera or import existing PDFs and images, detect document edges, enhance contrast, and export A4 PDFs.
-• Compress PDF: Optimize PDF streams losslessly on your device and review actual size savings.
-• PDF to Images & Images to PDF: Export PDF pages as crisp PNG or JPG images at 1x, 2x, or 3x resolution, or combine multiple photos into one PDF.
+• Compress PDF: Choose Balanced or Maximum image compression, or optional Lossless stream cleanup, and review actual size savings on your device.
+• PDF to Images & Images to PDF: Export PDF pages as crisp PNG or JPG images at 1x, 2x, or 3x resolution (with automatic edge capping for oversized pages), or combine multiple photos into one PDF.
 • PDF to Word & PDF to Text: Extract selectable PDF text into an editable Word (.docx) file or plain text.
 • Text to PDF: Turn typed or pasted text into a cleanly formatted PDF.
 • Organize PDFs: Merge multiple PDFs in custom order, split or extract page ranges, rearrange pages visually, or delete unwanted pages.
-• Annotate & Sign: Edit PDF pages with freehand drawing, highlighter strokes, shapes (box, circle, line), and draggable text notes; sign PDFs by drawing or typing a signature; add page numbers.
-• Watermark & Security: Stamp custom text watermarks onto PDF pages or image files; protect PDFs with AES-256 encryption or unlock a password-protected PDF when you know its password.
+• Annotate & Sign: Add overlay annotations to PDF pages with freehand drawing, highlighter strokes, shapes (box, circle, line), and draggable text notes; sign PDFs by drawing, typing, or uploading a signature image; add page numbers.
+• Watermark & Security: Stamp custom text watermarks onto PDF pages and text or image logo watermarks onto images; protect PDFs with AES-256 encryption or unlock a password-protected PDF when you know its password.
 
 PRIVACY BY DESIGN
 • 100% offline processing: Flipp declares zero network permissions and never uploads your files, passwords, signatures, or scans.

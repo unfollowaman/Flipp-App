@@ -1272,8 +1272,8 @@ fun saveScratchArtifactToUri(
             onSuccess()
         } catch (e: Exception) {
             AppLogger.e("ToolChrome", "Unable to export scratch artifact", e)
-            val detail = e.localizedMessage ?: "Write error"
-            Toast.makeText(context, "$failureToastPrefix: $detail", Toast.LENGTH_SHORT).show()
+            val detail = "Check available storage or write permissions and retry."
+            Toast.makeText(context, "$failureToastPrefix. $detail", Toast.LENGTH_SHORT).show()
             onFailure(detail)
         }
     }

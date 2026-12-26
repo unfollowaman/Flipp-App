@@ -54,4 +54,67 @@ class AndroidManifestTest {
     assertNotNull(ContextCompat.getDrawable(context, R.drawable.flipp_logo))
     assertNotNull(ContextCompat.getDrawable(context, R.drawable.flipp_logo_small))
   }
+
+  @Test
+  fun `fileProvider restricts shared cache paths to flipp_scratch_v1`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val scratchDir = java.io.File(context.cacheDir, ScratchFileManager.SCRATCH_ROOT_NAME).apply { mkdirs() }
+    val allowedFile = java.io.File(scratchDir, "allowed_share.pdf").apply { writeText("ok") }
+    val forbiddenRootFile = java.io.File(context.cacheDir, "outside_scratch.tmp").apply { writeText("nope") }
+
+    val uri = androidx.core.content.FileProvider.getUriForFile(
+      context,
+      "${context.packageName}.fileprovider",
+      allowedFile
+    )
+    assertTrue(uri.toString().contains("shared_files"))
+
+    var rejected = false
+    try {
+      androidx.core.content.FileProvider.getUriForFile(
+        context,
+        "${context.packageName}.fileprovider",
+        forbiddenRootFile
+      )
+    } catch (_: IllegalArgumentException) {
+      rejected = true
+    }
+    assertTrue("FileProvider must reject cacheDir files outside flipp_scratch_v1/", rejected)
+    allowedFile.delete()
+    forbiddenRootFile.delete()
+  }
+
+  @Test
+  fun `monochrome adaptive launcher icon contains internal transparent cutouts`() {
+    val densities = listOf("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi")
+    densities.forEach { density ->
+      val candidates = listOf(
+        java.io.File("app/src/main/res/mipmap-$density/ic_launcher_monochrome.png"),
+        java.io.File("src/main/res/mipmap-$density/ic_launcher_monochrome.png")
+      )
+      val file = candidates.firstOrNull { it.exists() }
+      assertTrue("Missing ic_launcher_monochrome.png for $density", file != null)
+      val bmp = android.graphics.BitmapFactory.decodeFile(file!!.absolutePath)
+      assertNotNull("Failed decoding $density monochrome icon", bmp)
+      val w = bmp.width
+      val h = bmp.height
+      var opaqueCount = 0
+      var transparentCount = 0
+      var interiorCutoutCount = 0
+      for (y in 0 until h) {
+        for (x in 0 until w) {
+          val alpha = (bmp.getPixel(x, y) ushr 24) and 0xFF
+          if (alpha >= 200) opaqueCount++
+          if (alpha <= 15) transparentCount++
+          if (x in (w * 35 / 100)..(w * 65 / 100) && y in (h * 35 / 100)..(h * 65 / 100) && alpha <= 15) {
+            interiorCutoutCount++
+          }
+        }
+      }
+      bmp.recycle()
+      assertTrue("$density monochrome icon must have crisp opaque ink pixels", opaqueCount > 50)
+      assertTrue("$density monochrome icon must have transparent background pixels", transparentCount > opaqueCount)
+      assertTrue("$density monochrome icon must preserve internal mascot cutouts rather than a solid silhouette blob", interiorCutoutCount > 20)
+    }
+  }
 }

@@ -261,9 +261,13 @@ fun RearrangePdfScreen(
                         throw e
                     } catch (e: Exception) {
                         AppLogger.e("RearrangePdfScreen", "Error opening PDF for rearrange", e)
+                        val mapped = PdfErrorMapper.fromThrowable(e).toUserMessage(
+                            passwordLockedMessage = "This PDF is password protected. Unlock it first before rearranging pages.",
+                            fallbackMessage = "Could not open this PDF. It may be invalid, damaged, or unreadable."
+                        )
                         withContext(Dispatchers.Main) {
                             if (pickToken != activeRunToken) return@withContext
-                            errorMessage = "Could not open PDF: ${e.message ?: "Invalid or protected file"}"
+                            errorMessage = mapped
                             stage = 5
                         }
                     }

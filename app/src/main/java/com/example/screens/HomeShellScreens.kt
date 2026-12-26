@@ -1278,8 +1278,6 @@ fun CandyBottomSheet(
 @Composable
 fun FlippQuickMenuSheet(
     visible: Boolean,
-    themeMode: AppThemeMode,
-    onThemeModeChange: (AppThemeMode) -> Unit,
     onNavigateTab: (RootTab) -> Unit,
     onOpenTool: (String) -> Unit,
     onDismiss: () -> Unit

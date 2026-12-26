@@ -88,14 +88,14 @@ class AppLoggerTest {
     }
 
     @Test
-    fun `release mode suppresses debug info and raw throwable stacktraces`() {
+    fun `release mode suppresses debug info raw messages and throwable stacktraces`() {
         AppLogger.debugLoggingEnabled = false
         val exception = IllegalStateException("/data/user/0/secret/file.pdf")
 
         AppLogger.d("REL_TAG", "debug hidden")
         AppLogger.i("REL_TAG", "info hidden")
-        AppLogger.w("REL_TAG", "sanitized warning", exception)
-        AppLogger.e("REL_TAG", "sanitized error", exception)
+        AppLogger.w("REL_TAG", "raw warning /data/user/0/secret/doc.pdf", exception)
+        AppLogger.e("REL_TAG", "raw error /data/user/0/secret/doc.pdf", exception)
 
         val logs = ShadowLog.getLogs().filter { it.tag == "REL_TAG" }
         assertNull(logs.find { it.type == Log.DEBUG })
@@ -103,12 +103,12 @@ class AppLoggerTest {
 
         val warnLog = logs.find { it.type == Log.WARN }
         assertNotNull(warnLog)
-        assertEquals("sanitized warning", warnLog?.msg)
+        assertEquals("Operation warning", warnLog?.msg)
         assertNull("Release warning must omit raw throwable", warnLog?.throwable)
 
         val errorLog = logs.find { it.type == Log.ERROR }
         assertNotNull(errorLog)
-        assertEquals("sanitized error", errorLog?.msg)
+        assertEquals("Operation error", errorLog?.msg)
         assertNull("Release error must omit raw throwable", errorLog?.throwable)
     }
 }

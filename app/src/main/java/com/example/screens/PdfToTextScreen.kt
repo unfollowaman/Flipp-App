@@ -172,7 +172,11 @@ fun PdfToTextScreen(
                     } catch (e: Exception) {
                         AppLogger.e("PdfToTextScreen", "Error saving extracted text", e)
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(context, "Error saving: ${e.message ?: "Write error"}", Toast.LENGTH_LONG).show()
+                            Toast.makeText(
+                                context,
+                                "Could not save text file. Check available storage and retry.",
+                                Toast.LENGTH_LONG
+                            ).show()
                         }
                     }
                 }

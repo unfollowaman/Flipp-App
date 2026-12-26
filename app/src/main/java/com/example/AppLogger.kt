@@ -12,8 +12,13 @@ object AppLogger {
     @Volatile
     internal var debugLoggingEnabled: Boolean = BuildConfig.DEBUG
 
+    private const val RELEASE_ERROR_MARKER = "Operation error"
+    private const val RELEASE_WARNING_MARKER = "Operation warning"
+
     fun e(tag: String, message: String, throwable: Throwable? = null) {
-        if (debugLoggingEnabled && throwable != null) {
+        if (!debugLoggingEnabled) {
+            Log.e(tag, RELEASE_ERROR_MARKER)
+        } else if (throwable != null) {
             Log.e(tag, message, throwable)
         } else {
             Log.e(tag, message)
@@ -33,10 +38,10 @@ object AppLogger {
     }
 
     fun w(tag: String, message: String, throwable: Throwable? = null) {
-        if (debugLoggingEnabled && throwable != null) {
+        if (!debugLoggingEnabled) {
+            Log.w(tag, RELEASE_WARNING_MARKER)
+        } else if (throwable != null) {
             Log.w(tag, message, throwable)
-        } else if (debugLoggingEnabled) {
-            Log.w(tag, message)
         } else {
             Log.w(tag, message)
         }

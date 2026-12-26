@@ -377,7 +377,8 @@ private fun ScannerCameraActiveViewport(
             onCreateCaptureFile()
         } catch (e: Exception) {
             captureInFlight.set(false)
-            latestOnCaptureError(e.message ?: "Unable to prepare temporary file for capture.")
+            AppLogger.e("ScannerCameraView", "Failed creating capture file", e)
+            latestOnCaptureError("Unable to prepare temporary file for capture.")
             return
         }
 
@@ -402,7 +403,7 @@ private fun ScannerCameraActiveViewport(
                     captureInFlight.set(false)
                     outputFile.delete()
                     AppLogger.e("ScannerCameraView", "Photo capture failed", exception)
-                    latestOnCaptureError("Capture failed: ${exception.message ?: "please try again"}")
+                    latestOnCaptureError("Capture failed. Please hold steady and try again.")
                 }
             }
         )

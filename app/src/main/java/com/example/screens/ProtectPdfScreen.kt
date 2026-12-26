@@ -199,7 +199,7 @@ fun ProtectPdfScreen(
                         val pages = try {
                             PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
                         } catch (e: Exception) {
-                            AppLogger.w("ProtectPdfScreen", "Could not read preview metadata for PDF: ${e.message}")
+                            AppLogger.w("ProtectPdfScreen", "Could not read preview metadata for PDF", e)
                             1
                         }
                         withContext(Dispatchers.Main) {
@@ -213,7 +213,7 @@ fun ProtectPdfScreen(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        AppLogger.w("ProtectPdfScreen", "Error reading selected PDF: ${e.message}")
+                        AppLogger.w("ProtectPdfScreen", "Error reading selected PDF", e)
                     }
                 }
             }

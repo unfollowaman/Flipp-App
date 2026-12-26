@@ -15,6 +15,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.ui.theme.MyApplicationTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -33,8 +35,19 @@ class PrivacySettingsComplianceTest {
     @Test
     fun settingsExposesAccessiblePrivacyPolicyReaderAndHttpsLink() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        val repoUrl = context.getString(R.string.flipp_source_repository_url)
         val policyUrl = context.getString(R.string.flipp_privacy_policy_url)
+        assertEquals("https://github.com/unfollowaman/Flipp-App", repoUrl)
+        assertEquals("https://unfollowaman.github.io/Flipp-App/privacy-policy.html", policyUrl)
         assertTrue("Privacy policy URL must use HTTPS", policyUrl.startsWith("https://"))
+        assertFalse("Privacy policy URL must not serve raw GitHub blob HTML", policyUrl.contains("/blob/"))
+        assertFalse("URLs must not keep placeholder flipp-app domain", policyUrl.contains("flipp-app"))
+
+        val pagesWorkflow = listOf(
+            File(".github/workflows/pages.yml"),
+            File("../.github/workflows/pages.yml")
+        ).firstOrNull { it.exists() }
+        assertTrue("GitHub Pages deployment workflow must exist", pagesWorkflow != null)
 
         composeTestRule.setContent {
             MyApplicationTheme(darkTheme = false) {

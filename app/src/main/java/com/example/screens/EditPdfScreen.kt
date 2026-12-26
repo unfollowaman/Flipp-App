@@ -179,6 +179,10 @@ fun EditPdfScreen(
     var highlightColorArgb by rememberSaveable { mutableIntStateOf(Color(0x73FFE01B).toArgb()) }
     var shapeColorArgb by rememberSaveable { mutableIntStateOf(Color(0xFFD92D20).toArgb()) }
     var textNoteColorArgb by rememberSaveable { mutableIntStateOf(Color(0xFFD92D20).toArgb()) }
+    var strokeTier by rememberSaveable { mutableIntStateOf(1) } // 0 = Fine, 1 = Medium, 2 = Bold
+    val drawStrokePx = when (strokeTier) { 0 -> 4f; 2 -> 14f; else -> 8f }
+    val highlightStrokePx = when (strokeTier) { 0 -> 16f; 2 -> 34f; else -> 24f }
+    val shapeStrokePx = when (strokeTier) { 0 -> 3.5f; 2 -> 11f; else -> 6f }
 
     val progressController = rememberToolProgressController()
     var activeRunToken by remember { mutableIntStateOf(0) }
@@ -272,7 +276,11 @@ fun EditPdfScreen(
         } catch (error: Exception) {
             AppLogger.e("EditPdfScreen", "Error rendering PDF page", error)
             withContext(Dispatchers.Main) {
-                Toast.makeText(context, "Error rendering PDF page: ${error.message}", Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    context,
+                    "Could not render this PDF page. Please try another page or file.",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
@@ -630,7 +638,8 @@ fun EditPdfScreen(
                                             bitmap.height,
                                             drawColorArgb,
                                             highlightColorArgb,
-                                            shapeColorArgb
+                                            shapeColorArgb,
+                                            strokeTier
                                         ) {
                                             val viewport = PageViewport.fit(
                                                 containerWidth = size.width.toFloat(),
@@ -642,7 +651,7 @@ fun EditPdfScreen(
                                                 EditToolMode.DRAW, EditToolMode.HIGHLIGHT -> {
                                                     val isHighlight = editorMode == EditToolMode.HIGHLIGHT
                                                     val strokeArgb = if (isHighlight) highlightColorArgb else drawColorArgb
-                                                    val strokePx = if (isHighlight) 24f else 8f
+                                                    val strokePx = if (isHighlight) highlightStrokePx else drawStrokePx
                                                     detectDragGestures(
                                                         onDragStart = { offset ->
                                                             currentStrokePoints.clear()
@@ -703,7 +712,7 @@ fun EditPdfScreen(
                                                                     start = s,
                                                                     end = e,
                                                                     colorArgb = shapeColorArgb,
-                                                                    strokeWidth = viewport.normalizedStrokeWidth(6f)
+                                                                    strokeWidth = viewport.normalizedStrokeWidth(shapeStrokePx)
                                                                 )
                                                                 annotationState.updatePage(currentPageIndex, recordHistory = true) { page ->
                                                                     page.copy(shapes = page.shapes + shape)
@@ -746,7 +755,7 @@ fun EditPdfScreen(
                                                     start = s,
                                                     end = e,
                                                     colorArgb = shapeColorArgb,
-                                                    strokeWidth = viewport.normalizedStrokeWidth(6f)
+                                                    strokeWidth = viewport.normalizedStrokeWidth(shapeStrokePx)
                                                 ),
                                                 viewport
                                             )
@@ -934,6 +943,10 @@ fun EditPdfScreen(
                                     selectedArgb = highlightColorArgb,
                                     onSelect = { highlightColorArgb = it }
                                 )
+                                StrokeWidthSelectorRow(
+                                    selectedTier = strokeTier,
+                                    onSelectTier = { strokeTier = it }
+                                )
                             }
 
                             EditToolMode.DRAW -> {
@@ -947,6 +960,10 @@ fun EditPdfScreen(
                                     ),
                                     selectedArgb = drawColorArgb,
                                     onSelect = { drawColorArgb = it }
+                                )
+                                StrokeWidthSelectorRow(
+                                    selectedTier = strokeTier,
+                                    onSelectTier = { strokeTier = it }
                                 )
                             }
 
@@ -992,6 +1009,10 @@ fun EditPdfScreen(
                                     ),
                                     selectedArgb = shapeColorArgb,
                                     onSelect = { shapeColorArgb = it }
+                                )
+                                StrokeWidthSelectorRow(
+                                    selectedTier = strokeTier,
+                                    onSelectTier = { strokeTier = it }
                                 )
                             }
                         }
@@ -1173,6 +1194,51 @@ internal fun SwatchPickerRow(
                             )
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StrokeWidthSelectorRow(
+    selectedTier: Int,
+    onSelectTier: (Int) -> Unit
+) {
+    val tiers = listOf("Fine", "Medium", "Bold")
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Stroke",
+            style = FlippTheme.typography.labelMd,
+            color = InkColor
+        )
+        tiers.forEachIndexed { tier, label ->
+            val selected = selectedTier == tier
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = FlippSpacing.MinTouchTarget)
+                    .clip(CircleShape)
+                    .background(if (selected) CandyYellow else LightSurfaceContainerLow)
+                    .border(FlippBorders.Ui, InkColor, CircleShape)
+                    .selectable(
+                        selected = selected,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.RadioButton,
+                        onClick = { onSelectTier(tier) }
+                    )
+                    .testTag("edit_stroke_${label.lowercase()}"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    style = FlippTheme.typography.labelSm,
+                    color = InkColor
+                )
             }
         }
     }

@@ -196,7 +196,7 @@ class PdfScannerViewModel(
                     it.copy(
                         isBusy = false,
                         busyMessage = "",
-                        errorMessage = e.message ?: "Unable to process captured photo."
+                        errorMessage = "Unable to process captured photo. Please try again."
                     )
                 }
             }
@@ -290,7 +290,7 @@ class PdfScannerViewModel(
                             throw ce
                         } catch (itemError: Exception) {
                             AppLogger.w(TAG, "Skipped unreadable imported file", itemError)
-                            warnings.add(itemError.message ?: "Could not import '$displayName'.")
+                            warnings.add("Could not import '$displayName'.")
                         }
 
                         val ratio = ((idx + 1).toFloat() / uris.size.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
@@ -377,7 +377,7 @@ class PdfScannerViewModel(
                         isBusy = false,
                         busyMessage = "",
                         progressFraction = null,
-                        errorMessage = e.message ?: "Import failed. Please try again."
+                        errorMessage = "Import failed. Check that the selected files are readable images or PDFs."
                     )
                 }
             }
@@ -815,7 +815,7 @@ class PdfScannerViewModel(
                         isBusy = false,
                         busyMessage = "",
                         progressFraction = null,
-                        errorMessage = e.message ?: "Export failed. Check available storage and retry."
+                        errorMessage = "Export failed. Check available storage and retry."
                     )
                 }
             }
@@ -858,7 +858,7 @@ class PdfScannerViewModel(
                     it.copy(
                         isBusy = false,
                         busyMessage = "",
-                        errorMessage = e.message ?: "Could not prepare page image."
+                        errorMessage = "Could not prepare page image. Please try again."
                     )
                 }
             }
@@ -905,7 +905,7 @@ class PdfScannerViewModel(
                     it.copy(
                         isBusy = false,
                         busyMessage = "",
-                        errorMessage = e.message ?: "Could not save file. Check storage space and retry."
+                        errorMessage = "Could not save file. Check storage space and retry."
                     )
                 }
             }

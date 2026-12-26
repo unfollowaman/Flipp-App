@@ -134,9 +134,13 @@ fun PdfToWordScreen(
                         throw e
                     } catch (e: Exception) {
                         AppLogger.e("PdfToWordScreen", "Error opening PDF", e)
+                        val mapped = PdfErrorMapper.fromThrowable(e).toUserMessage(
+                            passwordLockedMessage = "This PDF is password protected. Unlock it first, then try converting again.",
+                            fallbackMessage = "Could not open this PDF. It may be invalid, damaged, or unreadable."
+                        )
                         withContext(Dispatchers.Main) {
                             if (pickToken != activeRunToken) return@withContext
-                            errorMessage = "Could not open PDF: ${e.message ?: "Invalid or protected document"}"
+                            errorMessage = mapped
                             stage = 5
                         }
                     }

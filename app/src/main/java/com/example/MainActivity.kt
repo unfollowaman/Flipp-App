@@ -46,7 +46,6 @@ import com.example.screens.ToolsDirectoryScreen
 import com.example.ui.components.elasticVerticalScroll
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.Dispatchers
@@ -99,20 +98,14 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             MyApplicationTheme(darkTheme = false) {
-                MainApp(
-                    themeMode = AppThemeMode.LIGHT,
-                    onThemeModeChange = {}
-                )
+                MainApp()
             }
         }
     }
 }
 
 @Composable
-fun MainApp(
-    themeMode: AppThemeMode = AppThemeMode.LIGHT,
-    onThemeModeChange: (AppThemeMode) -> Unit = {}
-) {
+fun MainApp() {
     var selectedTab by rememberSaveable { mutableStateOf(RootTab.HOME) }
     var activeToolScreen by rememberSaveable { mutableStateOf<String?>(null) }
     var showMenuSheet by rememberSaveable { mutableStateOf(false) }
@@ -234,8 +227,6 @@ fun MainApp(
                         contentPadding = innerPadding
                     )
                     RootTab.SETTINGS -> SettingsScreen(
-                        themeMode = themeMode,
-                        onThemeModeChange = onThemeModeChange,
                         onOpenLicenses = { activeToolScreen = "open_source_licenses" },
                         contentPadding = innerPadding
                     )
@@ -244,8 +235,6 @@ fun MainApp(
         }
         FlippQuickMenuSheet(
             visible = showMenuSheet,
-            themeMode = themeMode,
-            onThemeModeChange = onThemeModeChange,
             onNavigateTab = { selectedTab = it },
             onOpenTool = openTool,
             onDismiss = { showMenuSheet = false }

@@ -160,7 +160,7 @@ fun WatermarkLivePreviewCard(
                         maxDimension = 320
                     )
                 } catch (e: Exception) {
-                    AppLogger.w("WatermarkPreviewCard", "Failed to decode watermark logo preview: ${e.message}")
+                    AppLogger.w("WatermarkPreviewCard", "Failed to decode watermark logo preview", e)
                     null
                 }
             }
@@ -768,7 +768,7 @@ private fun loadPdfWatermarkPreviewSurface(
             }
         }
     } catch (e: Exception) {
-        AppLogger.w("WatermarkPreviewCard", "Failed rendering PDF watermark preview: ${e.message}")
+        AppLogger.w("WatermarkPreviewCard", "Failed rendering PDF watermark preview", e)
         null
     }
 }
@@ -786,7 +786,7 @@ private fun loadImageWatermarkPreviewSurface(
             heightPt = bitmap.height.toFloat().coerceAtLeast(100f)
         )
     } catch (e: Exception) {
-        AppLogger.w("WatermarkPreviewCard", "Failed decoding image watermark preview: ${e.message}")
+        AppLogger.w("WatermarkPreviewCard", "Failed decoding image watermark preview", e)
         null
     }
 }

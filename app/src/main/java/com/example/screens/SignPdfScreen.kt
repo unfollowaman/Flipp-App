@@ -23,9 +23,11 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
@@ -236,7 +238,7 @@ fun SignPdfScreen(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            AppLogger.w("SignPdfScreen", "Could not render page preview: ${e.message}")
+            AppLogger.w("SignPdfScreen", "Could not render page preview", e)
         }
     }
 
@@ -963,6 +965,16 @@ fun SignPdfScreen(
                             val latestY by rememberUpdatedState(sigPosY)
 
                             val bmp = pageThumb?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+                            val viewport = if (bmp != null) {
+                                PageViewport.fit(
+                                    containerWidth = boxWidthPx,
+                                    containerHeight = boxHeightPx,
+                                    pageWidth = bmp.width.toFloat(),
+                                    pageHeight = bmp.height.toFloat()
+                                )
+                            } else {
+                                PageViewport(0f, 0f, boxWidthPx, boxHeightPx)
+                            }
                             if (bmp != null) {
                                 Image(
                                     bitmap = bmp.asImageBitmap(),
@@ -983,49 +995,126 @@ fun SignPdfScreen(
                                 }
                             }
 
+                            val viewportWidthDp = with(density) { viewport.width.toDp() }
+                            val viewportHeightDp = with(density) { viewport.height.toDp() }
+                            val overlayWidthDp = with(density) { (viewport.width * 0.34f).coerceAtLeast(88f * density.density).toDp() }
+                            val uploadedPreview = uploadedSignatureBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+
                             Box(
                                 modifier = Modifier
                                     .offset {
                                         IntOffset(
-                                            (sigPosX * boxWidthPx).roundToInt(),
-                                            (sigPosY * boxHeightPx).roundToInt()
+                                            viewport.left.roundToInt(),
+                                            viewport.top.roundToInt()
                                         )
                                     }
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(FlippTheme.colors.surfaceContainerLowest.copy(alpha = 0.92f))
-                                    .border(2.dp, activeInkColor, RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                                    .testTag("sign_draggable_overlay")
-                                    .semantics { contentDescription = "Draggable signature preview" }
-                                    .pointerInput(boxWidthPx, boxHeightPx) {
-                                        var startX = latestX
-                                        var startY = latestY
-                                        var accDx = 0f
-                                        var accDy = 0f
-                                        detectDragGestures(
-                                            onDragStart = {
-                                                startX = latestX
-                                                startY = latestY
-                                                accDx = 0f
-                                                accDy = 0f
-                                            },
-                                            onDrag = { change, dragAmount ->
-                                                change.consume()
-                                                accDx += dragAmount.x
-                                                accDy += dragAmount.y
-                                                sigPosX = (startX + accDx / boxWidthPx).coerceIn(0.05f, 0.65f)
-                                                sigPosY = (startY + accDy / boxHeightPx).coerceIn(0.05f, 0.82f)
-                                            }
-                                        )
-                                    }
+                                    .size(viewportWidthDp, viewportHeightDp)
                             ) {
-                                Text(
-                                    text = if (signMode == "TYPE") typedName.ifBlank { "Alex Morgan" } else "Signature",
-                                    fontSize = 16.sp,
-                                    fontStyle = FontStyle.Italic,
-                                    fontWeight = FontWeight.Bold,
-                                    color = activeInkColor
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .offset {
+                                            IntOffset(
+                                                (sigPosX * viewport.width).roundToInt(),
+                                                (sigPosY * viewport.height).roundToInt()
+                                            )
+                                        }
+                                        .width(overlayWidthDp)
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(FlippTheme.colors.surfaceContainerLowest.copy(alpha = 0.92f))
+                                        .border(2.dp, activeInkColor, RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                        .testTag("sign_draggable_overlay")
+                                        .semantics { contentDescription = "Draggable signature preview" }
+                                        .pointerInput(viewport) {
+                                            var startX = latestX
+                                            var startY = latestY
+                                            var accDx = 0f
+                                            var accDy = 0f
+                                            val pageW = viewport.width.coerceAtLeast(1f)
+                                            val pageH = viewport.height.coerceAtLeast(1f)
+                                            detectDragGestures(
+                                                onDragStart = {
+                                                    startX = latestX
+                                                    startY = latestY
+                                                    accDx = 0f
+                                                    accDy = 0f
+                                                },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    accDx += dragAmount.x
+                                                    accDy += dragAmount.y
+                                                    sigPosX = (startX + accDx / pageW).coerceIn(0.05f, 0.65f)
+                                                    sigPosY = (startY + accDy / pageH).coerceIn(0.05f, 0.82f)
+                                                }
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    when {
+                                        signMode == "DRAW" && drawPaths.isNotEmpty() -> {
+                                            val padW = drawPadSize.width.coerceAtLeast(1).toFloat()
+                                            val padH = drawPadSize.height.coerceAtLeast(1).toFloat()
+                                            ComposeCanvas(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(36.dp)
+                                            ) {
+                                                val scaleX = size.width / padW
+                                                val scaleY = size.height / padH
+                                                drawPaths.forEach { stroke ->
+                                                    for (i in 0 until stroke.size - 1) {
+                                                        drawLine(
+                                                            color = activeInkColor,
+                                                            start = Offset(stroke[i].x * scaleX, stroke[i].y * scaleY),
+                                                            end = Offset(stroke[i + 1].x * scaleX, stroke[i + 1].y * scaleY),
+                                                            strokeWidth = 3f,
+                                                            cap = StrokeCap.Round
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        signMode == "UPLOAD" && uploadedPreview != null -> {
+                                            Image(
+                                                bitmap = uploadedPreview.asImageBitmap(),
+                                                contentDescription = "Uploaded signature preview",
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(36.dp),
+                                                contentScale = ContentScale.Fit
+                                            )
+                                        }
+                                        signMode == "UPLOAD" -> {
+                                            Text(
+                                                text = "Upload sig",
+                                                fontSize = 13.sp,
+                                                fontStyle = FontStyle.Italic,
+                                                fontWeight = FontWeight.Bold,
+                                                color = activeInkColor
+                                            )
+                                        }
+                                        signMode == "DRAW" -> {
+                                            Text(
+                                                text = "Draw above",
+                                                fontSize = 13.sp,
+                                                fontStyle = FontStyle.Italic,
+                                                fontWeight = FontWeight.Bold,
+                                                color = activeInkColor
+                                            )
+                                        }
+                                        else -> {
+                                            Text(
+                                                text = typedName.ifBlank { "Alex Morgan" },
+                                                fontSize = 16.sp,
+                                                fontStyle = FontStyle.Italic,
+                                                fontWeight = FontWeight.Bold,
+                                                color = activeInkColor,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

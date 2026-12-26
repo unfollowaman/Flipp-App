@@ -286,4 +286,110 @@ class PdfUtilsAnnotationsTest {
         canvas.stroke()
         canvas.restoreState()
     }
+
+    @Test
+    fun signPdfPlacesUprightRotatedMatrixOnRotatedAndCroppedPages() {
+        val context = RuntimeEnvironment.getApplication()
+        val source = createRotatedThreePagePdf()
+        val signature = android.graphics.Bitmap.createBitmap(120, 40, android.graphics.Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.BLACK)
+        }
+        val output = ByteArrayOutputStream()
+
+        try {
+            PdfUtils.signPdf(
+                context = context,
+                pdfUri = Uri.fromFile(source),
+                signatureBitmap = signature,
+                pageIndex = 2, // rotated 90 degrees clockwise
+                xRatio = 0.25f,
+                yRatio = 0.30f,
+                widthRatio = 0.34f,
+                heightRatio = 0.14f,
+                outputStream = output
+            )
+        } finally {
+            signature.recycle()
+        }
+
+        val signedReader = PdfReader(output.toByteArray())
+        try {
+            assertEquals(3, signedReader.numberOfPages)
+            assertEquals(90, signedReader.getPageRotation(2))
+            assertEquals(792f, signedReader.getPageSizeWithRotation(2).width, 0.01f)
+            assertEquals(612f, signedReader.getPageSizeWithRotation(2).height, 0.01f)
+            val content = String(signedReader.getPageContent(2), Charsets.ISO_8859_1)
+            assertTrue("Rotated signPdf must stamp image XObject onto page 2", content.contains(" Do"))
+            assertTrue("Rotated signPdf must emit an affine cm transform", content.contains(" cm"))
+        } finally {
+            signedReader.close()
+        }
+    }
+
+    @Test
+    fun unicodeCharactersSurvivePdfTextExportAcrossTextToPdfWatermarkAndAnnotations() {
+        val context = RuntimeEnvironment.getApplication()
+        val source = createRotatedThreePagePdf()
+
+        val textPdfOut = ByteArrayOutputStream()
+        PdfUtils.textToPdf(
+            context = context,
+            text = "Résumé €45 — π Δ Д",
+            pageSizeOption = "A4",
+            fontSize = 14f,
+            margin = 36f,
+            alignment = "left",
+            outputStream = textPdfOut
+        )
+        val textReader = PdfReader(textPdfOut.toByteArray())
+        try {
+            val extracted = PdfTextExtractor.getTextFromPage(textReader, 1)
+            assertTrue("Expected accented text, got: $extracted", extracted.contains("Résumé"))
+            assertTrue("Expected Euro sign, got: $extracted", extracted.contains("€45"))
+            assertTrue("Expected em-dash and Cyrillic, got: $extracted", extracted.contains("Д"))
+        } finally {
+            textReader.close()
+        }
+
+        val watermarkOut = ByteArrayOutputStream()
+        PdfUtils.addWatermarkToPdf(
+            context = context,
+            pdfUri = Uri.fromFile(source),
+            watermarkText = "CONFIDÉNTIAL €2026",
+            opacity = 0.35f,
+            rotation = 30f,
+            fontSize = 36f,
+            outputStream = watermarkOut,
+            tiled = false
+        )
+        val watermarkReader = PdfReader(watermarkOut.toByteArray())
+        try {
+            val wmText = PdfTextExtractor.getTextFromPage(watermarkReader, 1)
+            assertTrue("Expected accented watermark, got: $wmText", wmText.contains("CONFIDÉNTIAL"))
+            assertTrue("Expected Euro watermark symbol, got: $wmText", wmText.contains("€2026"))
+        } finally {
+            watermarkReader.close()
+        }
+
+        val annotatedOut = ByteArrayOutputStream()
+        PdfUtils.stampAnnotationsOnPdfPages(
+            context = context,
+            pdfUri = Uri.fromFile(source),
+            annotationsByPage = mapOf(
+                1 to PageAnnotationSet(
+                    text = PdfTextAnnotation("Café — ₹500 & €10", PagePoint(0.15f, 0.25f), Color.BLACK, 0.04f)
+                )
+            ),
+            outputStream = annotatedOut
+        )
+        val annotatedReader = PdfReader(annotatedOut.toByteArray())
+        try {
+            val noteText = PdfTextExtractor.getTextFromPage(annotatedReader, 1)
+            assertTrue("Expected Café note, got: $noteText", noteText.contains("Café"))
+            assertTrue("Expected Rupee symbol, got: $noteText", noteText.contains("₹500"))
+            assertTrue("Expected Euro symbol, got: $noteText", noteText.contains("€10"))
+        } finally {
+            annotatedReader.close()
+        }
+    }
 }

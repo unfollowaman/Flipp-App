@@ -203,7 +203,7 @@ fun AddWatermarkScreen(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        AppLogger.w("AddWatermarkScreen", "Failed reading file metadata: ${e.message}")
+                        AppLogger.w("AddWatermarkScreen", "Failed reading file metadata", e)
                         1
                     }
                     withContext(Dispatchers.Main) {

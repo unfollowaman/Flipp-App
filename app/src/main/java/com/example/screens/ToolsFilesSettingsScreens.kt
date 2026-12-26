@@ -439,7 +439,10 @@ fun FilesHubScreen(
     val pickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null) {
+            activeFilter = FilesFilterTab.SESSION
+            return@rememberLauncherForActivityResult
+        }
         isInspecting = true
         scope.launch {
             val inspected = withContext(Dispatchers.IO) {
@@ -541,7 +544,6 @@ fun FilesHubScreen(
                         label = "On Device",
                         selected = activeFilter == FilesFilterTab.ON_DEVICE,
                         onClick = {
-                            activeFilter = FilesFilterTab.ON_DEVICE
                             pickerLauncher.launch(arrayOf("application/pdf", "image/*"))
                         },
                         testTag = "files_filter_device"
@@ -859,8 +861,6 @@ private fun SessionFileCard(
  */
 @Composable
 fun SettingsScreen(
-    themeMode: AppThemeMode,
-    onThemeModeChange: (AppThemeMode) -> Unit,
     onOpenLicenses: () -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(0.dp)
 ) {

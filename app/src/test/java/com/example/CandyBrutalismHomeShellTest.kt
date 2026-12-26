@@ -14,9 +14,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.unit.dp
 import com.example.screens.FlippToolCatalog
-import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.MyApplicationTheme
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -147,7 +151,7 @@ class CandyBrutalismHomeShellTest {
     fun quickMenuNavigatesToPdfScannerAndBack() {
         composeTestRule.setContent {
             MyApplicationTheme(darkTheme = false) {
-                MainApp(themeMode = AppThemeMode.LIGHT)
+                MainApp()
             }
         }
         composeTestRule.waitForIdle()
@@ -179,5 +183,41 @@ class CandyBrutalismHomeShellTest {
         composeTestRule.onNodeWithTag("quick_menu_all_tools").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("All 17 Tools").assertExists()
+    }
+
+    @Test
+    fun filesHubResetsOnDeviceFilterToSessionWhenDocumentPickerCancels() {
+        composeTestRule.setContent {
+            MyApplicationTheme(darkTheme = false) {
+                com.example.screens.FilesHubScreen(
+                    sessionFiles = emptyList(),
+                    onFileInspected = {},
+                    onRemoveFile = {},
+                    onToolClick = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("files_filter_session").assertIsSelected()
+        composeTestRule.onNodeWithTag("files_filter_device").performClick()
+        composeTestRule.waitForIdle()
+        // Under Robolectric without a returning document activity result, cancelling resets selection cleanly
+        composeTestRule.onNodeWithTag("files_filter_session").assertIsSelected()
+        composeTestRule.onNodeWithTag("files_filter_device").assertIsNotSelected()
+    }
+
+    @Test
+    fun editPdfStrokeSelectorMeetsMinimum48dpAndUpdatesSelection() {
+        composeTestRule.setContent {
+            MyApplicationTheme(darkTheme = false) {
+                var tier by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(1) }
+                StrokeWidthSelectorRow(selectedTier = tier, onSelectTier = { tier = it })
+            }
+        }
+        composeTestRule.onNodeWithTag("edit_stroke_medium").assertIsSelected().assertHeightIsAtLeast(48.dp)
+        composeTestRule.onNodeWithTag("edit_stroke_bold").assertHeightIsAtLeast(48.dp).performClick()
+        composeTestRule.onNodeWithTag("edit_stroke_bold").assertIsSelected()
+        composeTestRule.onNodeWithTag("edit_stroke_medium").assertIsNotSelected()
     }
 }
