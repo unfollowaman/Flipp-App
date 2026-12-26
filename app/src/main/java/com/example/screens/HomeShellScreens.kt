@@ -264,17 +264,6 @@ fun FlippBottomNavBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(top = 4.dp)
-            .drawBehind {
-                // Stitch signature pink offset accent behind top rounded edge (.cb-shadow-nav)
-                drawRoundRect(
-                    color = colors.shadowPink,
-                    topLeft = Offset(0f, (-4).dp.toPx()),
-                    size = size,
-                    cornerRadius = CornerRadius(FlippRadius.Xl.toPx(), FlippRadius.Xl.toPx())
-                )
-            }
             .clip(navShape)
             .background(colors.surfaceContainerLowest, navShape)
             .border(FlippBorders.Ui, outlineColor, navShape)
@@ -568,7 +557,7 @@ fun CandyHomeScreen(
                     start = FlippSpacing.PageMargin,
                     end = FlippSpacing.PageMargin,
                     top = FlippSpacing.GutterXs,
-                    bottom = 24.dp
+                    bottom = 32.dp
                 ),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -727,46 +716,43 @@ fun CandyHomeScreen(
                 onClickLabel = "Open privacy and offline guarantee details",
                 testTag = "home_privacy_banner"
             ) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Row(
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = FlippSpacing.GutterLg, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                ) {
+                    CandyYellowShieldIcon(modifier = Modifier.size(40.dp))
+
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = FlippSpacing.GutterLg, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                            .width(2.dp)
+                            .height(38.dp)
+                            .background(InkColor)
+                    )
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        CandyYellowShieldIcon(modifier = Modifier.size(40.dp))
-
-                        Box(
-                            modifier = Modifier
-                                .width(2.dp)
-                                .height(38.dp)
-                                .background(InkColor)
+                        Text(
+                            text = "Your Files Stay on Your Device.",
+                            style = FlippTheme.typography.titleMd.copy(fontWeight = FontWeight.ExtraBold),
+                            color = colors.onCandyLavender
                         )
-
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = "Your Files Stay on Your Device.",
-                                style = FlippTheme.typography.titleMd.copy(fontWeight = FontWeight.ExtraBold),
-                                color = colors.onCandyLavender
-                            )
-                            Text(
-                                text = "No uploads • No account • 100% private",
-                                style = FlippTheme.typography.bodyMd,
-                                color = colors.onCandyLavender
-                            )
-                        }
+                        Text(
+                            text = "No uploads • No account • 100% private",
+                            style = FlippTheme.typography.bodyMd,
+                            color = colors.onCandyLavender
+                        )
                     }
-                    CandyComicSpark(
-                        color = InkColor,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 10.dp, end = 10.dp)
+
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = colors.onCandyLavender,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
@@ -888,23 +874,31 @@ private fun PreviewToolTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 96.dp)
-                .padding(FlippSpacing.GutterSm),
+                .padding(horizontal = FlippSpacing.GutterSm, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm, Alignment.CenterVertically)
+            verticalArrangement = Arrangement.Top
         ) {
             ToolIconBadge(
                 iconRes = tool.iconRes,
                 isActivated = isPressed || isFocused,
                 testTag = "tool_icon_badge_${tool.screenKey}"
             )
-            Text(
-                text = tool.shortTitle,
-                style = FlippTheme.typography.labelSm.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            Spacer(modifier = Modifier.height(FlippSpacing.GutterSm))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = tool.shortTitle,
+                    style = FlippTheme.typography.labelSm.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

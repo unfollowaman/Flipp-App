@@ -1,0 +1,60 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+
+    <!-- Rounded edit frame with open top-right corner for the pencil -->
+    <path
+        android:pathData="M24,10 L12,10 C8.69,10 6,12.69 6,16 L6,36 C6,39.31 8.69,42 12,42 L32,42 C35.31,42 38,39.31 38,36 L38,24"
+        android:strokeWidth="4.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="8"
+                android:startY="10"
+                android:endX="36"
+                android:endY="42"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#D6D6D6" />
+                <item android:offset="0.55" android:color="#9A9A9A" />
+                <item android:offset="1.0" android:color="#747474" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Chunky diagonal pencil tip & barrel -->
+    <path
+        android:pathData="M16.2,31.8 C15.8,32.2 15.5,31.9 15.6,31.4 L17.3,24.4 C17.5,23.8 17.8,23.3 18.3,22.8 L28.4,12.7 L35.3,19.6 L25.2,29.7 C24.7,30.2 24.2,30.5 23.6,30.7 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="17"
+                android:startY="13"
+                android:endX="34"
+                android:endY="31"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#EDEDED" />
+                <item android:offset="0.5" android:color="#B8B8B8" />
+                <item android:offset="1.0" android:color="#868686" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Rounded eraser cap separated cleanly by a small gap -->
+    <path
+        android:pathData="M30.0,11.1 L32.2,8.9 C33.9,7.2 36.7,7.2 38.4,8.9 L39.1,9.6 C40.8,11.3 40.8,14.1 39.1,15.8 L36.9,18.0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="30"
+                android:startY="8"
+                android:endX="40"
+                android:endY="18"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#F4F4F4" />
+                <item android:offset="1.0" android:color="#A8A8A8" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

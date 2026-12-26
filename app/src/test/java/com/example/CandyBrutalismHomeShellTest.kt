@@ -18,11 +18,14 @@ import androidx.compose.ui.unit.dp
 import com.example.screens.FlippToolCatalog
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.MyApplicationTheme
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -70,11 +73,33 @@ class CandyBrutalismHomeShellTest {
                 .assertHeightIsEqualTo(45.dp)
         }
 
-        // Privacy Guarantee Banner
+        // All 4 icon badges in each 4x2 preview row share an identical top baseline
+        FlippToolCatalog.homePreviewTools.chunked(4).forEach { rowTools ->
+            val tops = rowTools.map { tool ->
+                composeTestRule
+                    .onNodeWithTag("tool_icon_badge_${tool.screenKey}", useUnmergedTree = true)
+                    .fetchSemanticsNode()
+                    .boundsInRoot
+                    .top
+            }
+            val referenceTop = tops.first()
+            tops.forEach { top ->
+                assertTrue(
+                    "Expected preview badges in row to share top baseline (tops=$tops)",
+                    abs(top - referenceTop) < 1f
+                )
+            }
+        }
+        assertNotEquals(FlippToolCatalog.editPdf.iconRes, FlippToolCatalog.signPdf.iconRes)
+
+        // Privacy Guarantee Banner navigates to Settings when tapped
         composeTestRule.onNodeWithTag("home_privacy_banner")
             .performScrollTo()
             .assertExists()
         composeTestRule.onNodeWithText("Your Files Stay on Your Device.").assertExists()
+        composeTestRule.onNodeWithTag("home_privacy_banner").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Settings & Privacy").assertExists()
     }
 
     @Test

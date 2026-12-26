@@ -173,7 +173,7 @@ object FlippToolCatalog {
         badge = "EDIT",
         candyColor = CandyLavender,
         icon = Icons.Rounded.Edit,
-        iconRes = R.drawable.ic_tool_sign_edit,
+        iconRes = R.drawable.ic_tool_edit,
         category = ToolCategory.EDIT
     )
 
