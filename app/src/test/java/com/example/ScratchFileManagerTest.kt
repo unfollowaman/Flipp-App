@@ -291,6 +291,24 @@ class ScratchFileManagerTest {
         assertEquals("outside scratch", target.readText())
     }
 
+    @Test
+    fun calculateScratchBytesSumsNestedScratchArtifactsAndIgnoresSymlinks() {
+        val cache = cacheDir
+        val nestedDir = File(File(cache, ScratchFileManager.SCRATCH_ROOT_NAME), "operation-abc").apply { mkdirs() }
+        File(nestedDir, "draft.pdf").writeBytes(ByteArray(1234))
+        File(cache, "top.tmp").writeBytes(ByteArray(266))
+
+        val externalDir = temporaryFolder.newFolder("external-bytes")
+        val externalFile = File(externalDir, "huge.bin").apply { writeBytes(ByteArray(5000)) }
+        val symlink = File(nestedDir, "external-link.bin")
+        try {
+            Files.createSymbolicLink(symlink.toPath(), externalFile.toPath())
+        } catch (_: Exception) {
+        }
+
+        assertEquals(1500L, com.example.screens.calculateScratchBytes(cache))
+    }
+
     private fun assertScratchRootEmpty(cache: File) {
         val scratchRoot = File(cache, "flipp_scratch_v1")
         assertTrue(!scratchRoot.exists() || scratchRoot.listFiles().isNullOrEmpty())

@@ -22,7 +22,7 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "My Application"
+rootProject.name = "Flipp"
 
 include(":app")
 include(":pdf-engine-prototype")

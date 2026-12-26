@@ -1345,19 +1345,26 @@ object PdfUtils {
         annotation: PdfTextAnnotation
     ) {
         val fontSize = (annotation.fontSize * geometry.displayWidth).coerceAtLeast(0.1f)
-        val baseline = PagePoint(
-            x = annotation.position.x,
-            y = annotation.position.y + fontSize / geometry.displayHeight
-        )
-        val matrix = geometry.textMatrixFor(baseline)
+        val safeDisplayHeight = geometry.displayHeight.coerceAtLeast(1f)
+        val lineStepNorm = (fontSize * 1.25f) / safeDisplayHeight
+        val lines = annotation.text.split(Regex("\\r\\n|\\n|\\r"))
         val color = annotation.colorArgb
         content.saveState()
         content.setGState(PdfGState().apply { setFillOpacity((Color.alpha(color) / 255f).coerceIn(0f, 1f)) })
         content.beginText()
         content.setFontAndSize(font, fontSize)
         content.setColorFill(colorFromArgb(color))
-        content.setTextMatrix(matrix.a, matrix.b, matrix.c, matrix.d, matrix.x, matrix.y)
-        content.showText(annotation.text)
+        lines.forEachIndexed { lineIndex, line ->
+            val baseline = PagePoint(
+                x = annotation.position.x,
+                y = (annotation.position.y + fontSize / safeDisplayHeight + lineIndex * lineStepNorm).coerceIn(0f, 1f)
+            )
+            val matrix = geometry.textMatrixFor(baseline)
+            content.setTextMatrix(matrix.a, matrix.b, matrix.c, matrix.d, matrix.x, matrix.y)
+            if (line.isNotEmpty()) {
+                content.showText(line)
+            }
+        }
         content.endText()
         content.restoreState()
     }

@@ -190,6 +190,39 @@ class PdfUtilsAnnotationsTest {
     }
 
     @Test
+    fun multilineTextAnnotationRendersDistinctLinesOnRotatedAndUprightPages() {
+        val context = RuntimeEnvironment.getApplication()
+        val source = createRotatedThreePagePdf()
+        val annotations = mapOf(
+            1 to PageAnnotationSet(
+                text = PdfTextAnnotation("Line One\nLine Two", PagePoint(0.15f, 0.2f), Color.BLACK, 0.04f)
+            ),
+            2 to PageAnnotationSet(
+                text = PdfTextAnnotation("Rot Line A\r\nRot Line B", PagePoint(0.2f, 0.2f), Color.BLUE, 0.04f)
+            )
+        )
+        val output = ByteArrayOutputStream()
+
+        PdfUtils.stampAnnotationsOnPdfPages(context, Uri.fromFile(source), annotations, output)
+
+        val reader = PdfReader(output.toByteArray())
+        try {
+            val page1Text = PdfTextExtractor.getTextFromPage(reader, 1)
+            val page2Text = PdfTextExtractor.getTextFromPage(reader, 2)
+            assertTrue(page1Text.contains("Line One"))
+            assertTrue(page1Text.contains("Line Two"))
+            assertTrue(page2Text.contains("Rot Line A"))
+            assertTrue(page2Text.contains("Rot Line B"))
+
+            val p2Stream = String(reader.getPageContent(2), Charsets.ISO_8859_1)
+            val tmMatches = Regex("0 1 -1 0 [0-9.]+ [0-9.]+ Tm").findAll(p2Stream).count()
+            assertEquals("Expected two separate line text matrices on rotated page 2", 2, tmMatches)
+        } finally {
+            reader.close()
+        }
+    }
+
+    @Test
     fun annotationExportRejectsAnInvalidPageNumber() {
         val context = RuntimeEnvironment.getApplication()
         val source = createRotatedThreePagePdf()

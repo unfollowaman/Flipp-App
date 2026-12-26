@@ -1,0 +1,30 @@
+FLIPP ANDROID PRIVACY POLICY
+Effective date: December 26, 2026
+
+This policy describes how the Flipp Android app handles information when you use its PDF, image, and document scanning tools. It does not govern Android OS features, a third-party document provider, or another app you choose when importing or sharing files.
+
+1. INFORMATION FLIPP PROCESSES
+When you open a file or scan pages, Flipp processes only the document content, images, and parameters needed for the selected tool. Depending on the tool, you may provide text, page ranges, formatting preferences, a PDF password, a drawn or typed signature, or a watermark image. All conversion, editing, signing, encryption, decryption, and page-boundary detection execute locally on your device.
+
+Flipp does not require an account and maintains no persistent document history or database of your files. Flipp declares no INTERNET, ACCESS_NETWORK_STATE, READ_MEDIA_IMAGES, READ_MEDIA_VIDEO, or broad storage permissions. Selected files, passwords, camera captures, signatures, and extracted text are never transmitted to Flipp or any server.
+
+2. CAMERA PERMISSION (OPTIONAL, PDF SCANNER ONLY)
+Flipp declares the Android CAMERA permission (with hardware camera marked optional) solely for its on-device PDF Scanner tool. Camera access is requested at runtime only when you open PDF Scanner and tap to allow access after viewing an on-screen explanation. Captured pages stay in Flipp's temporary app-private cache during your active scan session until exported or discarded. If you decline camera permission, you can still use all other tools and import PDFs or images via Android's document picker.
+
+3. FILE SELECTION, SAVING & SHARING
+Flipp uses Android's Storage Access Framework (system document picker) so you choose input files and output destinations. When you tap Share, Flipp grants temporary read-only access via its non-exported FileProvider to the app you select. Cloud or third-party document providers you pick handle transfers under their own privacy policies.
+
+4. TEMPORARY FILES, RETENTION & DELETION
+Temporary results remain in Flipp's app-private cache (isolated per operation) until saved, discarded, cleared in Settings, or swept on the next app launch if interrupted. Android backup and device-transfer rules are disabled (android:allowBackup="false").
+
+5. CLIPBOARD
+PDF to Text copies extracted text to the Android clipboard only when you tap Copy Text.
+
+6. DIAGNOSTICS & BUNDLED LIBRARIES
+Release builds suppress debug/info logs and raw exception stack traces in Android logs. Flipp declares zero network permissions and includes no analytics, advertising, or telemetry SDKs. Local libraries bundled: AndroidX & Jetpack Compose, CameraX (1.4.2), ExifInterface (1.3.7), Kotlin Coroutines, iTextG (5.5.10), SpongyCastle (1.47.0.2), PdfBox-Android (2.0.27.0), and Bouncy Castle (1.87).
+
+7. SECURITY
+Passwords entered in Protect PDF and Unlock PDF remain only in volatile memory during active operations and are never persisted to disk or saved instance state.
+
+8. CONTACT
+For questions about this policy, contact the developer using the Developer Contact email listed on Flipp's Google Play Store listing.

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -885,8 +886,9 @@ fun EditPdfScreen(
                                             style = FlippTheme.typography.bodyLg
                                         )
                                     },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(999.dp),
+                                    singleLine = false,
+                                    maxLines = 4,
+                                    shape = RoundedCornerShape(FlippRadius.Xl),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("edit_pdf_text_note_input")
@@ -1109,9 +1111,10 @@ internal fun DraggableTextNoteOverlay(
                     )
                 }
         ) {
+            val baseSp = (annotation.fontSize * viewport.width / density.density).coerceIn(11f, 24f)
             Text(
                 text = annotation.text,
-                fontSize = (annotation.fontSize * viewport.width / density.density).coerceIn(11f, 24f).sp,
+                fontSize = (baseSp / density.fontScale.coerceAtLeast(0.5f)).sp,
                 fontWeight = FontWeight.Bold,
                 color = Color(annotation.colorArgb)
             )
@@ -1120,7 +1123,7 @@ internal fun DraggableTextNoteOverlay(
 }
 
 @Composable
-private fun SwatchPickerRow(
+internal fun SwatchPickerRow(
     label: String,
     swatches: List<Pair<String, Color>>,
     selectedArgb: Int,
@@ -1136,20 +1139,18 @@ private fun SwatchPickerRow(
             style = FlippTheme.typography.labelMd,
             color = InkColor
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             swatches.forEach { (name, color) ->
                 val argb = color.toArgb()
                 val isSelected = selectedArgb == argb
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(color, CircleShape)
-                        .border(
-                            width = if (isSelected) 3.dp else 1.5.dp,
-                            color = InkColor,
-                            shape = CircleShape
+                        .sizeIn(
+                            minWidth = FlippSpacing.MinTouchTarget,
+                            minHeight = FlippSpacing.MinTouchTarget
                         )
+                        .clip(CircleShape)
+                        .testTag("edit_swatch_${name.lowercase()}")
                         .selectable(
                             selected = isSelected,
                             interactionSource = remember { MutableInteractionSource() },
@@ -1157,8 +1158,21 @@ private fun SwatchPickerRow(
                             role = Role.RadioButton,
                             onClick = { onSelect(argb) }
                         )
-                        .semantics { contentDescription = "$label $name" }
-                )
+                        .semantics { contentDescription = "$label $name" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(color, CircleShape)
+                            .border(
+                                width = if (isSelected) 3.dp else 1.5.dp,
+                                color = InkColor,
+                                shape = CircleShape
+                            )
+                    )
+                }
             }
         }
     }

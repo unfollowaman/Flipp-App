@@ -38,3 +38,11 @@
 # - Do NOT add blanket com.tom_roush.pdfbox.** or org.bouncycastle.** keeps, and do NOT add
 #   QPDF rules until native QPDF enters :app (Phase 5).
 
+# Strip debug/info/verbose logging calls in R8 release builds
+-assumenosideeffects class android.util.Log {
+    public static int d(...);
+    public static int i(...);
+    public static int v(...);
+}
+
+

@@ -1,9 +1,11 @@
 package com.example
 
 import android.util.Log
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -13,6 +15,17 @@ import org.robolectric.shadows.ShadowLog
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AppLoggerTest {
+
+    @Before
+    fun setUp() {
+        ShadowLog.clear()
+        AppLogger.debugLoggingEnabled = true
+    }
+
+    @After
+    fun tearDown() {
+        AppLogger.debugLoggingEnabled = BuildConfig.DEBUG
+    }
 
     @Test
     fun `test e without throwable`() {
@@ -25,7 +38,7 @@ class AppLoggerTest {
     }
 
     @Test
-    fun `test e with throwable`() {
+    fun `test e with throwable in debug mode`() {
         val exception = RuntimeException("something went wrong")
         AppLogger.e("TEST_TAG", "error message with exception", exception)
         val logs = ShadowLog.getLogs()
@@ -64,7 +77,7 @@ class AppLoggerTest {
     }
 
     @Test
-    fun `test w with throwable`() {
+    fun `test w with throwable in debug mode`() {
         val exception = IllegalArgumentException("invalid argument")
         AppLogger.w("TEST_TAG", "warning message with exception", exception)
         val logs = ShadowLog.getLogs()
@@ -72,5 +85,30 @@ class AppLoggerTest {
         assertNotNull(log)
         assertEquals(Log.WARN, log?.type)
         assertEquals(exception, log?.throwable)
+    }
+
+    @Test
+    fun `release mode suppresses debug info and raw throwable stacktraces`() {
+        AppLogger.debugLoggingEnabled = false
+        val exception = IllegalStateException("/data/user/0/secret/file.pdf")
+
+        AppLogger.d("REL_TAG", "debug hidden")
+        AppLogger.i("REL_TAG", "info hidden")
+        AppLogger.w("REL_TAG", "sanitized warning", exception)
+        AppLogger.e("REL_TAG", "sanitized error", exception)
+
+        val logs = ShadowLog.getLogs().filter { it.tag == "REL_TAG" }
+        assertNull(logs.find { it.type == Log.DEBUG })
+        assertNull(logs.find { it.type == Log.INFO })
+
+        val warnLog = logs.find { it.type == Log.WARN }
+        assertNotNull(warnLog)
+        assertEquals("sanitized warning", warnLog?.msg)
+        assertNull("Release warning must omit raw throwable", warnLog?.throwable)
+
+        val errorLog = logs.find { it.type == Log.ERROR }
+        assertNotNull(errorLog)
+        assertEquals("sanitized error", errorLog?.msg)
+        assertNull("Release error must omit raw throwable", errorLog?.throwable)
     }
 }

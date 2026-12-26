@@ -52,10 +52,11 @@ object ScannerShareHelper {
         files.forEach { file ->
             val uri = getShareUri(context, file)
             uris.add(uri)
-            if (clip == null) {
+            val existingClip = clip
+            if (existingClip == null) {
                 clip = ClipData.newUri(context.contentResolver, file.name, uri)
             } else {
-                clip?.addItem(ClipData.Item(uri))
+                existingClip.addItem(ClipData.Item(uri))
             }
         }
         val sendIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {

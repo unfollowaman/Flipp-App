@@ -256,8 +256,9 @@ fun CompressPdfScreen(
                 tempCompressedFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
-                    if (originalSizeBytes <= 0L && metrics != null) {
-                        originalSizeBytes = metrics!!.originalBytes
+                    val resolvedMetrics = metrics
+                    if (originalSizeBytes <= 0L && resolvedMetrics != null) {
+                        originalSizeBytes = resolvedMetrics.originalBytes
                     }
                     compressedSizeBytes = newSize
                     optimizedImageCount = metrics?.imagesOptimized ?: 0

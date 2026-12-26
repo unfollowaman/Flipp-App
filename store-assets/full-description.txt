@@ -1,15 +1,18 @@
-Flipp brings 16 tools for PDFs and images to one Android app. Select a file, choose a tool, and save the result to a location you choose.
+Flipp brings 17 tools for PDFs, images, and document scanning to one offline Android app. Pick a file or scan a page, adjust your options, and save the output wherever you choose.
 
-PDF AND IMAGE TOOLS
-• Convert PDF pages to PNG images in a ZIP archive.
-• Create PDFs from images or text.
-• Merge PDFs, extract a page range, rearrange pages, or delete pages.
-• Add page numbers or edit PDF pages with text and drawings.
-• Sign PDFs by drawing, typing, or placing a signature.
-• Protect PDFs with a password or unlock a PDF when you know its password.
-• Convert PDFs to text or Word (.docx), and compress PDFs.
-• Add text or image watermarks to images.
+PDF, IMAGE, AND SCANNER TOOLS
+• PDF Scanner: Capture paper pages with your camera or import existing PDFs and images, detect document edges, enhance contrast, and export A4 PDFs.
+• Compress PDF: Optimize PDF streams losslessly on your device and review actual size savings.
+• PDF to Images & Images to PDF: Export PDF pages as crisp PNG or JPG images at 1x, 2x, or 3x resolution, or combine multiple photos into one PDF.
+• PDF to Word & PDF to Text: Extract selectable PDF text into an editable Word (.docx) file or plain text.
+• Text to PDF: Turn typed or pasted text into a cleanly formatted PDF.
+• Organize PDFs: Merge multiple PDFs in custom order, split or extract page ranges, rearrange pages visually, or delete unwanted pages.
+• Annotate & Sign: Edit PDF pages with freehand drawing, highlighter strokes, shapes (box, circle, line), and draggable text notes; sign PDFs by drawing or typing a signature; add page numbers.
+• Watermark & Security: Stamp custom text watermarks onto PDF pages or image files; protect PDFs with AES-256 encryption or unlock a password-protected PDF when you know its password.
 
-Flipp processes selected files on your Android device and declares no INTERNET permission. Choose inputs and output destinations with Android's document picker. Temporary results stay in Flipp's private cache while you review them, then are removed when you save or discard them. If Flipp is interrupted, the next launch removes abandoned scratch files. If you select a cloud or third-party file provider, that provider may handle transfers under its own privacy policy.
+PRIVACY BY DESIGN
+• 100% offline processing: Flipp declares zero network permissions and never uploads your files, passwords, signatures, or scans.
+• Optional camera permission: Camera access is requested only if you choose live camera scanning inside PDF Scanner; you can still use all other tools and import files without granting camera access.
+• User-controlled storage: Choose inputs and save locations through Android's system document picker, with temporary scratch files cleared automatically.
 
-PDF-to-text extracts text already embedded in a document. Scanned pages that contain only images may not have text to extract.
+PDF to Text and PDF to Word extract text already embedded in a document. Scanned image-only pages without embedded text may require OCR outside Flipp.

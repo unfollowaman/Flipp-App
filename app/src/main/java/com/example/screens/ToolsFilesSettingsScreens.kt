@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -1131,7 +1134,20 @@ fun SettingsScreen(
 
 @Composable
 fun CandyPrivacyDetailsSection() {
+    val context = LocalContext.current
     val colors = FlippTheme.colors
+    val privacyPolicyUrl = stringResource(R.string.flipp_privacy_policy_url)
+    var showPrivacyDialog by rememberSaveable { mutableStateOf(false) }
+    var privacyPolicyChunks by remember { mutableStateOf<List<String>?>(null) }
+
+    LaunchedEffect(Unit) {
+        if (privacyPolicyChunks == null) {
+            privacyPolicyChunks = withContext(Dispatchers.IO) {
+                loadRawTextChunks(context, R.raw.privacy_policy)
+            }
+        }
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)) {
         CandyShadowSurface(
             modifier = Modifier.fillMaxWidth(),
@@ -1177,6 +1193,11 @@ fun CandyPrivacyDetailsSection() {
             accent = colors.candyYellow
         )
         PrivacyDetailCard(
+            title = "Optional Camera Permission (Scanner Only)",
+            body = "Camera access is requested only when you tap to enable it inside PDF Scanner. You can also import images or PDFs via Android's document picker without granting camera access.",
+            accent = colors.candyCyan
+        )
+        PrivacyDetailCard(
             title = "Temporary Private Cache",
             body = "Working outputs stay in Flipp's private cache while you review them and are cleaned up on save, discard, or next launch.",
             accent = colors.candyBlue
@@ -1190,6 +1211,160 @@ fun CandyPrivacyDetailsSection() {
             title = "No Analytics or Telemetry",
             body = "No ads, no analytics SDKs, and no accounts. Flipp is free software licensed under GNU AGPL-3.0 so you can verify every line of code.",
             accent = colors.candyMint
+        )
+
+        CandyShadowSurface(
+            modifier = Modifier.fillMaxWidth(),
+            containerColor = colors.surfaceContainerLowest,
+            borderColor = MaterialTheme.colorScheme.outline,
+            shadowColor = colors.shadow,
+            shadowOffset = FlippShadow.Sm,
+            shape = RoundedCornerShape(FlippRadius.Xl)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(FlippSpacing.GutterLg),
+                verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+            ) {
+                Text(
+                    text = "Privacy Policy",
+                    style = FlippTheme.typography.titleMd,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Read the complete privacy policy offline in-app or open the hosted HTTPS link in your browser.",
+                    style = FlippTheme.typography.bodyMd,
+                    color = colors.onSurfaceVariant
+                )
+                Text(
+                    text = privacyPolicyUrl,
+                    style = FlippTheme.typography.monoSm,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                CandyPillButton(
+                    text = "Read Full Privacy Policy",
+                    leadingIcon = CandyIcons.Description,
+                    onClick = { showPrivacyDialog = true },
+                    containerColor = colors.candyLavender,
+                    contentColor = InkColor,
+                    shadowOffset = FlippShadow.Sm,
+                    visualHeight = 44.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "settings_read_privacy_policy_button"
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                ) {
+                    CandyPillButton(
+                        text = "Privacy Policy URL",
+                        leadingIcon = CandyIcons.ShieldCheck,
+                        onClick = { openExternalRepositoryUrl(context, privacyPolicyUrl) },
+                        containerColor = colors.surfaceContainerLow,
+                        contentColor = InkColor,
+                        shadowOffset = FlippShadow.Sm,
+                        visualHeight = 44.dp,
+                        modifier = Modifier.weight(1f),
+                        testTag = "settings_privacy_policy_url_button"
+                    )
+                    CandyPillButton(
+                        text = "Copy URL",
+                        leadingIcon = CandyIcons.ContentCopy,
+                        onClick = {
+                            copyPlainText(
+                                context = context,
+                                label = "Flipp Privacy Policy URL",
+                                text = privacyPolicyUrl,
+                                toastMessage = "Privacy Policy URL copied"
+                            )
+                        },
+                        containerColor = colors.candyBlue,
+                        contentColor = InkColor,
+                        shadowOffset = FlippShadow.Sm,
+                        visualHeight = 44.dp,
+                        testTag = "settings_copy_privacy_url_button"
+                    )
+                }
+            }
+        }
+    }
+
+    if (showPrivacyDialog) {
+        AlertDialog(
+            onDismissRequest = { showPrivacyDialog = false },
+            containerColor = colors.surfaceContainerLowest,
+            titleContentColor = InkColor,
+            textContentColor = InkColor,
+            modifier = Modifier.testTag("privacy_policy_dialog"),
+            title = {
+                Text(
+                    text = "Flipp Privacy Policy",
+                    style = FlippTheme.typography.headlineMd,
+                    color = InkColor
+                )
+            },
+            text = {
+                val chunks = privacyPolicyChunks
+                if (chunks == null) {
+                    Text(
+                        text = "Loading privacy policy...",
+                        style = FlippTheme.typography.bodyMd,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(340.dp)
+                            .testTag("privacy_policy_dialog_list"),
+                        verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                    ) {
+                        itemsIndexed(chunks) { _, block ->
+                            Text(
+                                text = block,
+                                style = FlippTheme.typography.bodyMd,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                CandyPillButton(
+                    text = "Close",
+                    onClick = { showPrivacyDialog = false },
+                    containerColor = colors.candyYellow,
+                    contentColor = InkColor,
+                    shadowOffset = FlippShadow.Sm,
+                    visualHeight = 40.dp,
+                    testTag = "privacy_policy_dialog_close_button"
+                )
+            },
+            dismissButton = {
+                CandyPillButton(
+                    text = "Copy Policy",
+                    leadingIcon = CandyIcons.ContentCopy,
+                    onClick = {
+                        val content = privacyPolicyChunks?.joinToString("\n\n").orEmpty()
+                        if (content.isNotBlank()) {
+                            copyPlainText(
+                                context = context,
+                                label = "Flipp Privacy Policy",
+                                text = content,
+                                toastMessage = "Privacy Policy copied"
+                            )
+                        }
+                    },
+                    containerColor = colors.candyBlue,
+                    contentColor = InkColor,
+                    shadowOffset = FlippShadow.Sm,
+                    visualHeight = 40.dp,
+                    testTag = "privacy_policy_dialog_copy_button"
+                )
+            }
         )
     }
 }
@@ -1250,7 +1425,22 @@ private fun PrivacyDetailCard(
     }
 }
 
-private fun calculateScratchBytes(cacheDir: java.io.File): Long {
-    val files = cacheDir.listFiles() ?: return 0L
-    return files.filter { it.isFile }.sumOf { it.length() }
+internal fun calculateScratchBytes(cacheDir: java.io.File): Long {
+    if (!cacheDir.exists() || java.nio.file.Files.isSymbolicLink(cacheDir.toPath())) return 0L
+    var total = 0L
+    val pending = ArrayDeque<java.io.File>()
+    pending.add(cacheDir)
+    while (pending.isNotEmpty()) {
+        val current = pending.removeFirst()
+        val children = current.listFiles() ?: continue
+        for (child in children) {
+            if (java.nio.file.Files.isSymbolicLink(child.toPath())) continue
+            if (child.isDirectory) {
+                pending.add(child)
+            } else if (child.isFile) {
+                total += child.length()
+            }
+        }
+    }
+    return total
 }

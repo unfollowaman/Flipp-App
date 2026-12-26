@@ -21,35 +21,38 @@
 <body>
 <main>
   <h1>Flipp Android Privacy Policy</h1>
-  <p class="date">Effective date: November 29, 2026</p>
-  <p>This policy describes how the Flipp Android app handles information when you use its PDF and image tools. It applies to the app named Flipp. It does not describe Android, a document provider, or another service that you choose to use with your files.</p>
+  <p class="date">Effective date: December 26, 2026</p>
+  <p>This policy describes how the Flipp Android app handles information when you use its PDF, image, and document scanning tools. It applies to the Android app named Flipp. It does not govern Android OS features, a third-party document provider, or another app you choose when importing or sharing files.</p>
 
   <h2>Information Flipp processes</h2>
-  <p>When you choose a file, Flipp reads the file content needed for the tool you selected. The app may also read the selected file's display name and size to show it in the interface. Depending on the tool, you may enter text, page ranges, formatting choices, a PDF password, or a signature, or choose an image to use as a signature or watermark. Flipp processes these items locally to create the result you request.</p>
-  <p>Flipp does not require an account and does not keep a document history or a database of your files. The app's source manifest requests no permissions. The merged release manifest includes an app-scoped signature permission contributed by AndroidX Core, but no INTERNET or broad storage permission. Android's document picker grants access to the files you select. The app does not transmit selected file contents, passwords, signatures, or extracted text to Flipp or to a Flipp server.</p>
+  <p>When you open a file or scan pages, Flipp processes only the document content, images, and parameters needed for the selected tool. Depending on the tool, you may provide text, page ranges, formatting preferences, a PDF password, a drawn or typed signature, or a watermark image. All document conversion, editing, signing, encryption, decryption, and page-boundary detection execute locally on your device.</p>
+  <p>Flipp does not require an account and maintains no persistent document history or database of your files. The app declares no INTERNET, ACCESS_NETWORK_STATE, READ_MEDIA_IMAGES, READ_MEDIA_VIDEO, or broad storage permissions. Selected file contents, passwords, camera captures, signatures, and extracted text are never transmitted to Flipp or any remote server.</p>
 
-  <h2>File selection and saving</h2>
-  <p>Flipp uses Android's Storage Access Framework and system document picker for you to select input files and choose where to save outputs. The app receives access to the files you select for the requested operation. If you select a file from, or save a result through, a cloud or other third-party document provider, that provider may transfer, store, or otherwise process the file under its own privacy policy and settings. Those provider practices are separate from Flipp.</p>
+  <h2>Camera permission (optional, PDF Scanner only)</h2>
+  <p>Flipp declares the standard Android <code>CAMERA</code> permission (with hardware camera marked optional) solely for its on-device PDF Scanner tool. Camera access is requested at runtime only when you open the PDF Scanner and tap to allow camera access after viewing an on-screen explanation. Captured pages are stored only in Flipp's temporary app-private cache during your active scan session until exported or discarded. If you decline camera permission, you can still use all other tools and import existing PDFs or images into the PDF Scanner through Android's document picker.</p>
+
+  <h2>File selection, saving, and sharing</h2>
+  <p>Flipp uses Android's Storage Access Framework (system document picker) so you explicitly choose which input files to open and where to save output files. When you tap Share, Flipp provides a temporary, read-only URI via Android's non-exported FileProvider to the target app you select. If you open from or save to a cloud or third-party document provider, that provider processes the transfer under its own privacy policy and settings.</p>
 
   <h2>Temporary files, retention, and deletion</h2>
-  <p>Some tools need temporary output and intermediate files in Flipp's app-private cache so you can review a result before exporting it. A completed result remains there until you save it successfully through Android's document picker, discard it, or leave the tool screen; the app removes the working files when that operation is closed. If Flipp is interrupted before cleanup completes, the next app launch removes abandoned Flipp scratch operations. Cleanup is best-effort if the operating system denies file deletion, so an item that cannot be removed may remain until a later launch or until you clear Flipp's app storage. Saving creates a separate file at the destination you selected; that exported file is controlled by you and the destination provider, and is not removed when Flipp cleans its cache.</p>
-  <p>Android backup is disabled for Flipp, and the app's backup and device-transfer rules exclude app data. Files that you save through a document provider are subject to the retention and deletion controls of the destination you chose.</p>
+  <p>To display previews and allow saving or sharing before leaving a tool, completed and intermediate files remain in Flipp's app-private cache (isolated per operation) until you save/share and exit, discard them, or clear cache in Settings. If Flipp is interrupted unexpectedly, the next app launch deletes abandoned scratch operations. Exported files saved through Android's document picker reside outside Flipp's cache under your control and the destination provider's retention rules.</p>
+  <p>Android cloud backup and device-to-device data extraction are disabled for Flipp (<code>android:allowBackup="false"</code> with explicit exclusion rules).</p>
 
   <h2>Clipboard</h2>
-  <p>The PDF-to-text tool can copy extracted text to the Android system clipboard when you tap its copy action. The text remains subject to Android's clipboard behavior and your device settings; other apps may be able to access clipboard content as allowed by Android.</p>
+  <p>The PDF-to-text tool copies extracted text to the Android system clipboard only when you tap its Copy Text action. Clipboard entries follow Android OS behavior and may be readable by other apps as permitted by your device settings.</p>
 
-  <h2>Diagnostics and third-party code</h2>
-  <p>Flipp uses Android system logging for diagnostic messages and exceptions. A log entry may include technical error details or a stack trace. The app has no INTERNET permission with which to send these logs. Android or device-maker diagnostic features are controlled separately by your device and its settings.</p>
-  <p>The app's Gradle dependency declarations include AndroidX, Kotlin coroutines, iTextG, and SpongyCastle for the interface, local processing, PDF handling, and encryption. Those declarations do not list an analytics, advertising, or crash-reporting SDK.</p>
+  <h2>Diagnostics and bundled libraries</h2>
+  <p>Release builds suppress verbose debug and info logs as well as raw exception stack traces in Android system logs, emitting only non-personal error tags locally on-device. Because Flipp declares zero network permissions, diagnostic logs cannot be uploaded by the app.</p>
+  <p>Flipp bundles only local UI, camera, and PDF/cryptography libraries: AndroidX &amp; Jetpack Compose, CameraX (1.4.2), AndroidX ExifInterface (1.3.7), Kotlin Coroutines, iTextG (5.5.10), SpongyCastle (1.47.0.2), PdfBox-Android (2.0.27.0), and Bouncy Castle (1.87). Flipp includes zero advertising, analytics, telemetry, or crash-reporting SDKs.</p>
 
   <h2>Security</h2>
-  <p>File processing happens on your device. App-private cache files are protected by Android's app storage boundaries, but device access, Android settings, and any document provider you choose affect the security of files outside Flipp. The password-protection tool creates a password-protected PDF locally; keep your password safe because Flipp does not keep a copy for recovery.</p>
+  <p>All file processing and AES-256 PDF password protection run locally in memory and app-private storage boundaries. Keep PDF passwords safe: Flipp holds passwords only in volatile memory during active unlock/protect operations and never writes or stores them on disk or in saved instance state.</p>
 
   <h2>Changes to this policy</h2>
-  <p>If Flipp's data handling changes, this policy will be updated to describe the new behavior. Check the effective date above when reviewing this page.</p>
+  <p>If Flipp's data handling, permissions, or libraries change, this policy will be updated and the effective date above revised prior to release.</p>
 
   <h2>Contact</h2>
-  <p>For questions about this policy or Flipp's privacy practices, contact the app developer using the contact details shown in the Developer contact section of Flipp's Google Play listing.</p>
+  <p>For questions about this privacy policy or Flipp's privacy practices, contact the developer using the Developer Contact email shown on Flipp's Google Play Store listing.</p>
 </main>
 </body>
 </html>
