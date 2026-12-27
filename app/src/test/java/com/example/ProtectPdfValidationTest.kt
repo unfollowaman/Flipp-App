@@ -3,11 +3,13 @@ package com.example
 import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
-import com.itextpdf.text.Document
-import com.itextpdf.text.Paragraph
-import com.itextpdf.text.pdf.PdfReader
-import com.itextpdf.text.pdf.PdfWriter
-import com.itextpdf.text.pdf.parser.PdfTextExtractor
+import com.example.pdfengine.PdfBoxDocumentEngine
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -18,7 +20,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -59,13 +60,21 @@ class ProtectPdfValidationTest {
     @Test
     fun addWatermarkToPdfSupportsDiagonalAndTiledModes() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        PdfBoxDocumentEngine.ensureInitialized(context)
         val sourceFile = File(context.cacheDir, "wm_source.pdf")
         try {
-            val doc = Document()
-            PdfWriter.getInstance(doc, FileOutputStream(sourceFile))
-            doc.open()
-            doc.add(Paragraph("Base page content"))
-            doc.close()
+            PDDocument().use { doc ->
+                val page = PDPage(PDRectangle.A4)
+                doc.addPage(page)
+                PDPageContentStream(doc, page).use { cs ->
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 12f)
+                    cs.newLineAtOffset(50f, 750f)
+                    cs.showText("Base page content")
+                    cs.endText()
+                }
+                doc.save(sourceFile)
+            }
 
             val uri = Uri.fromFile(sourceFile)
             val diagonalOut = ByteArrayOutputStream()
@@ -91,16 +100,22 @@ class ProtectPdfValidationTest {
                 tiled = true
             )
 
-            val diagReader = PdfReader(diagonalOut.toByteArray())
-            val diagText = PdfTextExtractor.getTextFromPage(diagReader, 1)
-            diagReader.close()
-            assertTrue("Diagonal PDF should contain CONFIDENTIAL", diagText.contains("CONFIDENTIAL"))
+            PDDocument.load(diagonalOut.toByteArray()).use { diagDoc ->
+                val diagText = PDFTextStripper().getText(diagDoc)
+                val compact = diagText.replace(Regex("\\s+"), "")
+                assertTrue(
+                    "Diagonal PDF should contain CONFIDENTIAL, got: $diagText",
+                    diagText.contains("CONFIDENTIAL") || compact.contains("CONFIDENTIAL")
+                )
+            }
 
-            val tiledReader = PdfReader(tiledOut.toByteArray())
-            val tiledText = PdfTextExtractor.getTextFromPage(tiledReader, 1)
-            tiledReader.close()
-            val draftOccurrences = "DRAFT".toRegex().findAll(tiledText).count()
-            assertTrue("Tiled watermark should stamp multiple tiles, found $draftOccurrences", draftOccurrences >= 4)
+            PDDocument.load(tiledOut.toByteArray()).use { tiledDoc ->
+                val tiledText = PDFTextStripper().getText(tiledDoc)
+                val directOccurrences = "DRAFT".toRegex().findAll(tiledText).count()
+                val collapsedOccurrences = "DRAFT".toRegex().findAll(tiledText.replace(Regex("\\s+"), "")).count()
+                val maxFound = maxOf(directOccurrences, collapsedOccurrences)
+                assertTrue("Tiled watermark should stamp multiple tiles, found $maxFound", maxFound >= 4)
+            }
         } finally {
             sourceFile.delete()
         }

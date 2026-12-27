@@ -19,12 +19,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.test.core.app.ApplicationProvider
 import com.example.ui.theme.MyApplicationTheme
-import com.itextpdf.text.Document
-import com.itextpdf.text.PageSize
-import com.itextpdf.text.Paragraph
-import com.itextpdf.text.Rectangle
-import com.itextpdf.text.pdf.PdfReader
-import com.itextpdf.text.pdf.PdfWriter
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -67,15 +68,17 @@ class PdfToImagesAndPreviewStripTest {
 
         @Implementation
         fun __constructor__(input: ParcelFileDescriptor) {
-            val reader = PdfReader(FileInputStream(input.fileDescriptor))
+            PDFBoxResourceLoader.init(ApplicationProvider.getApplicationContext())
             try {
-                if (reader.isEncrypted) throw SecurityException("Encrypted PDF")
-                pages = reader.numberOfPages.coerceAtLeast(1)
-                val rect = reader.getPageSize(1)
-                pageW = rect.width.toInt().coerceAtLeast(100)
-                pageH = rect.height.toInt().coerceAtLeast(100)
-            } finally {
-                reader.close()
+                PDDocument.load(FileInputStream(input.fileDescriptor)).use { doc ->
+                    if (doc.isEncrypted) throw SecurityException("Encrypted PDF")
+                    pages = doc.numberOfPages.coerceAtLeast(1)
+                    val rect = doc.getPage(0).mediaBox
+                    pageW = rect.width.toInt().coerceAtLeast(100)
+                    pageH = rect.height.toInt().coerceAtLeast(100)
+                }
+            } catch (_: InvalidPasswordException) {
+                throw SecurityException("Encrypted PDF")
             }
         }
 
@@ -141,17 +144,22 @@ class PdfToImagesAndPreviewStripTest {
         File(context.cacheDir, "flipp_scratch_v1").deleteRecursively()
     }
 
-    private fun createPdf(name: String, pages: Int, pageSize: Rectangle = PageSize.A4): File {
+    private fun createPdf(name: String, pages: Int, pageSize: PDRectangle = PDRectangle(595f, 842f)): File {
+        PDFBoxResourceLoader.init(context)
         val file = File(workDir, name)
-        FileOutputStream(file).use { fos ->
-            val doc = Document(pageSize)
-            PdfWriter.getInstance(doc, fos)
-            doc.open()
+        PDDocument().use { doc ->
             for (i in 1..pages) {
-                if (i > 1) doc.newPage()
-                doc.add(Paragraph("Document Page $i of $pages"))
+                val page = PDPage(pageSize)
+                doc.addPage(page)
+                PDPageContentStream(doc, page).use { cs ->
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 12f)
+                    cs.newLineAtOffset(48f, pageSize.height - 60f)
+                    cs.showText("Document Page $i of $pages")
+                    cs.endText()
+                }
             }
-            doc.close()
+            doc.save(file)
         }
         return file
     }
@@ -240,7 +248,7 @@ class PdfToImagesAndPreviewStripTest {
 
     @Test
     fun exportPdfToImagesZip_oversizedScanMediaBox_boundsResolutionCleanly() {
-        val giantPdf = createPdf("giant_scan.pdf", pages = 2, pageSize = Rectangle(2400f, 3200f))
+        val giantPdf = createPdf("giant_scan.pdf", pages = 2, pageSize = PDRectangle(2400f, 3200f))
         val zipOut = File(workDir, "giant_out.zip")
 
         FileOutputStream(zipOut).use { fos ->

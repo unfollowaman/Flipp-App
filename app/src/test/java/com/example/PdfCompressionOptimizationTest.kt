@@ -17,16 +17,18 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.test.core.app.ApplicationProvider
+import com.example.pdfengine.PdfPasswordException
 import com.example.ui.theme.MyApplicationTheme
-import com.itextpdf.text.Document
-import com.itextpdf.text.Image as ItextImage
-import com.itextpdf.text.PageSize
-import com.itextpdf.text.Paragraph
-import com.itextpdf.text.exceptions.BadPasswordException
-import com.itextpdf.text.pdf.PdfReader
-import com.itextpdf.text.pdf.PdfWriter
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
+import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -68,12 +70,14 @@ class PdfCompressionOptimizationTest {
 
         @Implementation
         fun __constructor__(input: ParcelFileDescriptor) {
-            val reader = PdfReader(FileInputStream(input.fileDescriptor))
+            PDFBoxResourceLoader.init(ApplicationProvider.getApplicationContext())
             try {
-                if (reader.isEncrypted) throw SecurityException("Encrypted PDF")
-                pages = reader.numberOfPages.coerceAtLeast(1)
-            } finally {
-                reader.close()
+                PDDocument.load(FileInputStream(input.fileDescriptor)).use { doc ->
+                    if (doc.isEncrypted) throw SecurityException("Encrypted PDF")
+                    pages = doc.numberOfPages.coerceAtLeast(1)
+                }
+            } catch (_: InvalidPasswordException) {
+                throw SecurityException("Encrypted PDF")
             }
         }
 
@@ -119,6 +123,7 @@ class PdfCompressionOptimizationTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        PDFBoxResourceLoader.init(context)
         workDir = Files.createTempDirectory("flipp_comp_opt_test_").toFile()
     }
 
@@ -128,8 +133,8 @@ class PdfCompressionOptimizationTest {
         File(context.cacheDir, "flipp_scratch_v1").deleteRecursively()
     }
 
-    private fun createDetailedBitmap(width: Int, height: Int, seedOffset: Int): Bitmap {
-        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    private fun createDetailedBitmap(width: Int, height: Int, seedOffset: Int, config: Bitmap.Config = Bitmap.Config.ARGB_8888): Bitmap {
+        val bmp = Bitmap.createBitmap(width, height, config)
         val canvas = Canvas(bmp)
         canvas.drawColor(Color.rgb(240, 244, 248))
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -155,24 +160,27 @@ class PdfCompressionOptimizationTest {
         imageHeight: Int = 1600,
         jpegQuality: Int = 96
     ): File {
-        FileOutputStream(target).use { out ->
-            val doc = Document(PageSize.A4)
-            PdfWriter.getInstance(doc, out)
-            doc.open()
+        PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { doc ->
             for (p in 1..pageCount) {
-                if (p > 1) doc.newPage()
-                doc.add(Paragraph("Flipp Benchmark Document - Page $p"))
+                val page = PDPage(PDRectangle.A4)
+                doc.addPage(page)
                 val bmp = createDetailedBitmap(imageWidth, imageHeight, seedOffset = p)
                 val imgBytes = ByteArrayOutputStream().use { baos ->
                     bmp.compress(Bitmap.CompressFormat.JPEG, jpegQuality, baos)
                     bmp.recycle()
                     baos.toByteArray()
                 }
-                val img = ItextImage.getInstance(imgBytes)
-                img.scaleToFit(500f, 650f)
-                doc.add(img)
+                val pdImg = JPEGFactory.createFromByteArray(doc, imgBytes)
+                PDPageContentStream(doc, page).use { cs ->
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 12f)
+                    cs.newLineAtOffset(48f, 780f)
+                    cs.showText("Flipp Benchmark Document - Page $p")
+                    cs.endText()
+                    cs.drawImage(pdImg, 48f, 380f, 500f, 360f)
+                }
             }
-            doc.close()
+            doc.save(target)
         }
         return target
     }
@@ -180,43 +188,57 @@ class PdfCompressionOptimizationTest {
     private fun buildRawBitmapPdf(target: File, pageCount: Int): File {
         val w = 2400
         val h = 1800
-        FileOutputStream(target).use { out ->
-            val doc = Document(PageSize.A4)
-            PdfWriter.getInstance(doc, out)
-            doc.open()
+        PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { doc ->
+            val pixels = IntArray(w * h)
             for (p in 1..pageCount) {
-                if (p > 1) doc.newPage()
-                doc.add(Paragraph("Scanned Raw Bitmap Page $p"))
-                val rawRgb = ByteArray(w * h * 3)
+                val page = PDPage(PDRectangle.A4)
+                doc.addPage(page)
                 var o = 0
                 for (y in 0 until h) {
                     val rowSeed = y * 3 + p * 29
                     for (x in 0 until w) {
                         val grain = ((x * 17 xor (y * 31 + p)) and 0x1F)
-                        rawRgb[o++] = ((x + rowSeed + grain) and 0xFF).toByte()
-                        rawRgb[o++] = (((y * 2) + x / 3 + grain) and 0xFF).toByte()
-                        rawRgb[o++] = (((x xor y) + p * 19 + grain) and 0xFF).toByte()
+                        val r = (x + rowSeed + grain) and 0xFF
+                        val g = ((y * 2) + x / 3 + grain) and 0xFF
+                        val b = ((x xor y) + p * 19 + grain) and 0xFF
+                        pixels[o++] = Color.rgb(r, g, b)
                     }
                 }
-                val img = ItextImage.getInstance(w, h, 3, 8, rawRgb)
-                img.scaleToFit(500f, 650f)
-                doc.add(img)
+                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
+                bmp.setPixels(pixels, 0, w, 0, 0, w, h)
+                val pdImg = try {
+                    LosslessFactory.createFromImage(doc, bmp)
+                } finally {
+                    bmp.recycle()
+                }
+                PDPageContentStream(doc, page).use { cs ->
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 12f)
+                    cs.newLineAtOffset(48f, 780f)
+                    cs.showText("Scanned Raw Bitmap Page $p")
+                    cs.endText()
+                    cs.drawImage(pdImg, 48f, 380f, 500f, 375f)
+                }
             }
-            doc.close()
+            doc.save(target)
         }
         return target
     }
 
     private fun buildCompactTextPdf(target: File, pageCount: Int): File {
-        FileOutputStream(target).use { out ->
-            val doc = Document(PageSize.A4)
-            PdfWriter.getInstance(doc, out)
-            doc.open()
+        PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { doc ->
             for (p in 1..pageCount) {
-                if (p > 1) doc.newPage()
-                doc.add(Paragraph("Clean text-only PDF page $p"))
+                val page = PDPage(PDRectangle.A4)
+                doc.addPage(page)
+                PDPageContentStream(doc, page).use { cs ->
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 12f)
+                    cs.newLineAtOffset(48f, 760f)
+                    cs.showText("Clean text-only PDF page $p")
+                    cs.endText()
+                }
             }
-            doc.close()
+            doc.save(target)
         }
         return target
     }
@@ -297,18 +319,9 @@ class PdfCompressionOptimizationTest {
             losslessFile.length() <= inputSize
         )
 
-        // Verify structural validity with both iTextG and PdfBox-Android
-        PDFBoxResourceLoader.init(context)
         listOf(recommendedFile, maximumFile, losslessFile).forEach { out ->
-            val reader = PdfReader(out.absolutePath)
-            try {
-                assertEquals(8, reader.numberOfPages)
-                assertFalse(reader.isEncrypted)
-            } finally {
-                reader.close()
-            }
-
             PDDocument.load(out).use { pd ->
+                assertFalse(pd.isEncrypted)
                 assertEquals(8, pd.numberOfPages)
                 val extracted = PDFTextStripper().getText(pd)
                 assertTrue(extracted.contains("Page 1"))
@@ -342,11 +355,8 @@ class PdfCompressionOptimizationTest {
             outFile.length() < (inputSize * 0.60).toLong()
         )
 
-        val reader = PdfReader(outFile.absolutePath)
-        try {
-            assertEquals(4, reader.numberOfPages)
-        } finally {
-            reader.close()
+        PDDocument.load(outFile).use { pd ->
+            assertEquals(4, pd.numberOfPages)
         }
     }
 
@@ -372,7 +382,7 @@ class PdfCompressionOptimizationTest {
     }
 
     @Test
-    fun compressPdf_encryptedPdf_rejectsWithBadPasswordAndKeepsUnethicalReadingFalse() {
+    fun compressPdf_encryptedPdf_rejectsWithPdfPasswordException() {
         val source = buildCompactTextPdf(File(workDir, "plain_src.pdf"), pageCount = 2)
         val locked = File(workDir, "locked.pdf")
         PdfUtils.protectPdf(
@@ -387,43 +397,42 @@ class PdfCompressionOptimizationTest {
             FileOutputStream(outFile).use { fos ->
                 PdfUtils.compressPdf(context, Uri.fromFile(locked), outputStream = fos)
             }
-            fail("Expected BadPasswordException on encrypted PDF")
-        } catch (_: BadPasswordException) {
+            fail("Expected PdfPasswordException on encrypted PDF")
+        } catch (_: PdfPasswordException) {
             // Expected
         }
-        assertFalse(PdfReader.unethicalreading)
     }
 
     @Test
     fun compressPdf_preservesSmallAndTransparentMaskedImages() {
-        val smallBmp = createDetailedBitmap(80, 80, seedOffset = 9)
-        val smallBytes = ByteArrayOutputStream().use {
-            smallBmp.compress(Bitmap.CompressFormat.PNG, 100, it)
-            smallBmp.recycle()
-            it.toByteArray()
+        val smallBmp = Bitmap.createBitmap(80, 80, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.argb(128, 30, 80, 200))
         }
 
         val inputFile = File(workDir, "masked_icon.pdf")
-        FileOutputStream(inputFile).use { out ->
-            val doc = Document(PageSize.A4)
-            PdfWriter.getInstance(doc, out)
-            doc.open()
-            doc.add(Paragraph("Small icon check"))
-            val img = ItextImage.getInstance(smallBytes)
-            doc.add(img)
-            doc.close()
+        PDDocument().use { doc ->
+            val page = PDPage(PDRectangle.A4)
+            doc.addPage(page)
+            val pdImg = LosslessFactory.createFromImage(doc, smallBmp)
+            PDPageContentStream(doc, page).use { cs ->
+                cs.beginText()
+                cs.setFont(PDType1Font.HELVETICA, 12f)
+                cs.newLineAtOffset(48f, 760f)
+                cs.showText("Small icon check")
+                cs.endText()
+                cs.drawImage(pdImg, 48f, 640f, 80f, 80f)
+            }
+            doc.save(inputFile)
         }
+        smallBmp.recycle()
 
         val outFile = File(workDir, "masked_icon_out.pdf")
         val metrics = FileOutputStream(outFile).use { fos ->
             PdfUtils.compressPdfWithMetrics(context, Uri.fromFile(inputFile), "MAXIMUM", fos)
         }
         assertEquals(0, metrics.imagesOptimized)
-        val reader = PdfReader(outFile.absolutePath)
-        try {
-            assertEquals(1, reader.numberOfPages)
-        } finally {
-            reader.close()
+        PDDocument.load(outFile).use { pd ->
+            assertEquals(1, pd.numberOfPages)
         }
     }
 
@@ -444,7 +453,6 @@ class PdfCompressionOptimizationTest {
             }
         }
 
-        // Wait until background page-count lookup finishes updating the badge from 1 -> 10 pages
         composeTestRule.waitUntil(timeoutMillis = 10_000L) {
             runCatching {
                 composeTestRule.onNodeWithText("All 10 pages").assertExists()
@@ -453,16 +461,13 @@ class PdfCompressionOptimizationTest {
         }
         composeTestRule.onNodeWithText("All 10 pages").assertExists()
 
-        // Scroll horizontal gallery all the way to page 10 (proves the 4-page cap is gone!)
         composeTestRule.onNodeWithTag("compress_pages_preview_list").performScrollToIndex(9)
         composeTestRule.onNodeWithTag("compress_page_preview_10").assertExists()
 
-        // Verify Balanced preset is selected by default, then switch to Maximum
         composeTestRule.onNodeWithTag("compress_preset_RECOMMENDED").assertIsSelected()
         composeTestRule.onNodeWithTag("compress_preset_MAXIMUM").performClick()
         composeTestRule.onNodeWithTag("compress_preset_MAXIMUM").assertIsSelected()
 
-        // Trigger real compression and verify Stage 4 completion UI & non-truncated "New File" button
         composeTestRule.onNodeWithTag("compress_action_button").performClick()
 
         composeTestRule.waitUntil(timeoutMillis = 25_000L) {

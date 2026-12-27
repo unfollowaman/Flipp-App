@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.screens.OpenSourceLicensesScreen
 import com.example.ui.theme.MyApplicationTheme
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -126,8 +127,10 @@ class OpenSourceLicensesTest {
         val notices = context.resources.openRawResource(R.raw.third_party_notices)
             .bufferedReader(Charsets.UTF_8)
             .use { it.readText() }
-        assertTrue(notices.contains("com.itextpdf:itextg:5.5.10"))
-        assertTrue(notices.contains("com.madgag:scprov-jdk15on:1.47.0.2"))
+        assertTrue(notices.contains("com.tom-roush:pdfbox-android:2.0.27.0"))
+        assertTrue(notices.contains("org.bouncycastle:bcprov-jdk15to18:1.87"))
+        assertFalse(notices.contains("itextg"))
+        assertFalse(notices.contains("scprov-jdk15on"))
         assertTrue(notices.contains("androidx.camera:camera-core"))
         assertTrue(notices.contains("Bricolage Grotesque"))
         assertTrue(notices.contains("Red Hat Mono"))

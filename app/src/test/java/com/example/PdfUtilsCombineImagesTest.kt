@@ -2,10 +2,10 @@ package com.example
 
 import android.graphics.Bitmap
 import android.net.Uri
-import com.itextpdf.text.PageSize
-import com.itextpdf.text.pdf.PdfReader
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,6 +34,7 @@ class PdfUtilsCombineImagesTest {
     @Test
     fun testCombineImagesToPdf_A4PageSize() {
         val context = RuntimeEnvironment.getApplication()
+        PDFBoxResourceLoader.init(context)
         val imageFile = createSampleImageFile(200, 300)
         val imageUri = Uri.fromFile(imageFile)
 
@@ -56,19 +57,18 @@ class PdfUtilsCombineImagesTest {
         val pdfBytes = outputStream.toByteArray()
         assertTrue(pdfBytes.isNotEmpty())
 
-        val reader = PdfReader(pdfBytes)
-        assertEquals(1, reader.numberOfPages)
-
-        val pageSize = reader.getPageSize(1)
-        assertEquals(PageSize.A4.width, pageSize.width, 0.1f)
-        assertEquals(PageSize.A4.height, pageSize.height, 0.1f)
-
-        reader.close()
+        PDDocument.load(pdfBytes).use { doc ->
+            assertEquals(1, doc.numberOfPages)
+            val pageSize = doc.getPage(0).mediaBox
+            assertEquals(PDRectangle.A4.width, pageSize.width, 0.1f)
+            assertEquals(PDRectangle.A4.height, pageSize.height, 0.1f)
+        }
     }
 
     @Test
     fun testCombineImagesToPdf_LetterPageSize() {
         val context = RuntimeEnvironment.getApplication()
+        PDFBoxResourceLoader.init(context)
         val imageFile = createSampleImageFile(150, 150)
         val imageUri = Uri.fromFile(imageFile)
 
@@ -82,20 +82,18 @@ class PdfUtilsCombineImagesTest {
             onProgress = { _, _ -> }
         )
 
-        val pdfBytes = outputStream.toByteArray()
-        val reader = PdfReader(pdfBytes)
-        assertEquals(1, reader.numberOfPages)
-
-        val pageSize = reader.getPageSize(1)
-        assertEquals(PageSize.LETTER.width, pageSize.width, 0.1f)
-        assertEquals(PageSize.LETTER.height, pageSize.height, 0.1f)
-
-        reader.close()
+        PDDocument.load(outputStream.toByteArray()).use { doc ->
+            assertEquals(1, doc.numberOfPages)
+            val pageSize = doc.getPage(0).mediaBox
+            assertEquals(PDRectangle.LETTER.width, pageSize.width, 0.1f)
+            assertEquals(PDRectangle.LETTER.height, pageSize.height, 0.1f)
+        }
     }
 
     @Test
     fun testCombineImagesToPdf_AutoPageSize() {
         val context = RuntimeEnvironment.getApplication()
+        PDFBoxResourceLoader.init(context)
         val imageFile = createSampleImageFile(250, 400)
         val imageUri = Uri.fromFile(imageFile)
 
@@ -109,21 +107,18 @@ class PdfUtilsCombineImagesTest {
             onProgress = { _, _ -> }
         )
 
-        val pdfBytes = outputStream.toByteArray()
-        val reader = PdfReader(pdfBytes)
-        assertEquals(1, reader.numberOfPages)
-
-        val pageSize = reader.getPageSize(1)
-        // In AUTO mode, page size matches image dimensions in points
-        assertEquals(250f, pageSize.width, 0.1f)
-        assertEquals(400f, pageSize.height, 0.1f)
-
-        reader.close()
+        PDDocument.load(outputStream.toByteArray()).use { doc ->
+            assertEquals(1, doc.numberOfPages)
+            val pageSize = doc.getPage(0).mediaBox
+            assertEquals(250f, pageSize.width, 0.1f)
+            assertEquals(400f, pageSize.height, 0.1f)
+        }
     }
 
     @Test
     fun testCombineImagesToPdf_multipleImages() {
         val context = RuntimeEnvironment.getApplication()
+        PDFBoxResourceLoader.init(context)
         val imageFile1 = createSampleImageFile(100, 100)
         val imageFile2 = createSampleImageFile(200, 200)
         val imageFile3 = createSampleImageFile(300, 300)
@@ -152,16 +147,15 @@ class PdfUtilsCombineImagesTest {
         assertEquals(Pair(2, 3), progressReports[1])
         assertEquals(Pair(3, 3), progressReports[2])
 
-        val pdfBytes = outputStream.toByteArray()
-        val reader = PdfReader(pdfBytes)
-        assertEquals(3, reader.numberOfPages)
-
-        reader.close()
+        PDDocument.load(outputStream.toByteArray()).use { doc ->
+            assertEquals(3, doc.numberOfPages)
+        }
     }
 
     @Test
     fun testCombineImagesToPdf_caseInsensitivePageSizeAndDefaultFallback() {
         val context = RuntimeEnvironment.getApplication()
+        PDFBoxResourceLoader.init(context)
         val imageFile = createSampleImageFile(100, 100)
         val imageUri = Uri.fromFile(imageFile)
 
@@ -174,9 +168,9 @@ class PdfUtilsCombineImagesTest {
             outputStream = outputStreamLetter,
             onProgress = { _, _ -> }
         )
-        val readerLetter = PdfReader(outputStreamLetter.toByteArray())
-        assertEquals(PageSize.LETTER.width, readerLetter.getPageSize(1).width, 0.1f)
-        readerLetter.close()
+        PDDocument.load(outputStreamLetter.toByteArray()).use { doc ->
+            assertEquals(PDRectangle.LETTER.width, doc.getPage(0).mediaBox.width, 0.1f)
+        }
 
         // Case-insensitive auto
         val outputStreamAuto = ByteArrayOutputStream()
@@ -187,9 +181,9 @@ class PdfUtilsCombineImagesTest {
             outputStream = outputStreamAuto,
             onProgress = { _, _ -> }
         )
-        val readerAuto = PdfReader(outputStreamAuto.toByteArray())
-        assertEquals(100f, readerAuto.getPageSize(1).width, 0.1f)
-        readerAuto.close()
+        PDDocument.load(outputStreamAuto.toByteArray()).use { doc ->
+            assertEquals(100f, doc.getPage(0).mediaBox.width, 0.1f)
+        }
 
         // Unknown page size defaults to A4
         val outputStreamUnknown = ByteArrayOutputStream()
@@ -200,9 +194,9 @@ class PdfUtilsCombineImagesTest {
             outputStream = outputStreamUnknown,
             onProgress = { _, _ -> }
         )
-        val readerUnknown = PdfReader(outputStreamUnknown.toByteArray())
-        assertEquals(PageSize.A4.width, readerUnknown.getPageSize(1).width, 0.1f)
-        readerUnknown.close()
+        PDDocument.load(outputStreamUnknown.toByteArray()).use { doc ->
+            assertEquals(PDRectangle.A4.width, doc.getPage(0).mediaBox.width, 0.1f)
+        }
     }
 
     @Test

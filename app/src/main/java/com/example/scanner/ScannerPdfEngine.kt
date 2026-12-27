@@ -3,22 +3,12 @@ package com.example.scanner
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.net.Uri
 import com.example.PdfStroke
 import com.example.ScratchOperation
-import com.itextpdf.text.BaseColor
-import com.itextpdf.text.Document
-import com.itextpdf.text.Image
-import com.itextpdf.text.PageSize
-import com.itextpdf.text.exceptions.BadPasswordException
-import com.itextpdf.text.pdf.PdfContentByte
-import com.itextpdf.text.pdf.PdfGState
-import com.itextpdf.text.pdf.PdfReader
-import com.itextpdf.text.pdf.PdfWriter
-import java.io.ByteArrayOutputStream
+import com.example.pdfengine.PdfBoxDocumentEngine
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
@@ -27,9 +17,7 @@ import java.util.Locale
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
-import kotlin.math.cos
 import kotlin.math.min
-import kotlin.math.sin
 
 /**
  * Result of exporting individual scanned pages as JPG or PNG files inside an active scratch operation.
@@ -44,7 +32,7 @@ data class ExportedImagePage(
 /**
  * Offline PDF & image export engine for the Flipp PDF Scanner.
  * - Uses fixed A4 page dimensions (595 x 842 pt) with aspect-ratio-preserving fit.
- * - Combines scanned images and imported PDF pages cleanly in arbitrary order.
+ * - Combines scanned images and imported PDF pages cleanly in arbitrary order via [PdfBoxDocumentEngine].
  * - Renders vector freehand pen annotations accurately on top of each page.
  */
 object ScannerPdfEngine {
@@ -106,29 +94,8 @@ object ScannerPdfEngine {
      * Validates an imported PDF file on disk and returns its page count.
      * Throws descriptive [IllegalArgumentException] for encrypted, empty, or corrupted PDFs.
      */
-    fun validateAndCountPdfPages(pdfFile: File): Int {
-        if (!pdfFile.isFile || pdfFile.length() <= 0L) {
-            throw IllegalArgumentException("The selected PDF file is empty or unreadable.")
-        }
-        return try {
-            val reader = PdfReader(pdfFile.absolutePath)
-            try {
-                val count = reader.numberOfPages
-                if (count <= 0) {
-                    throw IllegalArgumentException("The selected PDF contains no pages.")
-                }
-                count
-            } finally {
-                reader.close()
-            }
-        } catch (e: BadPasswordException) {
-            throw IllegalArgumentException("This PDF is password-protected. Unlock it first using Flipp's Unlock PDF tool.", e)
-        } catch (e: IllegalArgumentException) {
-            throw e
-        } catch (e: Exception) {
-            throw IllegalArgumentException("The selected PDF file appears corrupted or unsupported.", e)
-        }
-    }
+    fun validateAndCountPdfPages(pdfFile: File): Int =
+        PdfBoxDocumentEngine.validateAndCountScannerPdfPages(pdfFile)
 
     /**
      * Copies a SAF Uri stream safely into an operation-owned scratch file.
@@ -164,70 +131,12 @@ object ScannerPdfEngine {
         maxImageDimension: Int = DocumentImageProcessor.EXPORT_MAX_DIMENSION,
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ) {
-        require(pages.isNotEmpty()) { "Add at least one page before exporting a PDF." }
-
-        val bufferedOut = outputStream.buffered()
-        val document = Document(PageSize.A4, A4_MARGIN_PT, A4_MARGIN_PT, A4_MARGIN_PT, A4_MARGIN_PT)
-        val writer = PdfWriter.getInstance(document, bufferedOut)
-        document.open()
-
-        val importedReaders = mutableMapOf<String, PdfReader>()
-        try {
-            val total = pages.size
-            pages.forEachIndexed { index, page ->
-                document.setPageSize(PageSize.A4)
-                document.newPage()
-                val cb = writer.directContent
-
-                val fittedRect: FittedRect = if (
-                    page.source is ScannedPageSource.ImportedPdfPage &&
-                    !page.requiresImageRasterization
-                ) {
-                    drawVectorImportedPdfPage(
-                        writer = writer,
-                        cb = cb,
-                        source = page.source,
-                        rotationDegrees = page.normalizedRotation,
-                        readerCache = importedReaders
-                    )
-                } else {
-                    drawRasterizedPageOnA4(
-                        cb = cb,
-                        page = page,
-                        maxImageDimension = maxImageDimension
-                    )
-                }
-
-                if (page.annotations.hasAnnotations) {
-                    drawVectorAnnotations(
-                        cb = cb,
-                        rect = fittedRect,
-                        strokes = page.annotations.strokes
-                    )
-                }
-
-                onProgress(index + 1, total)
-            }
-            document.close()
-            writer.close()
-        } catch (t: Throwable) {
-            try {
-                if (document.isOpen) document.close()
-            } catch (_: Throwable) {
-            }
-            try {
-                writer.close()
-            } catch (_: Throwable) {
-            }
-            throw t
-        } finally {
-            importedReaders.values.forEach { reader ->
-                try {
-                    reader.close()
-                } catch (_: Exception) {
-                }
-            }
-        }
+        PdfBoxDocumentEngine.exportScannerA4Pdf(
+            pages = pages,
+            outputStream = outputStream,
+            maxImageDimension = maxImageDimension,
+            onProgress = onProgress
+        )
     }
 
     /**
@@ -343,133 +252,6 @@ object ScannerPdfEngine {
             }
             zipOut.finish()
         }
-    }
-
-    private fun drawVectorImportedPdfPage(
-        writer: PdfWriter,
-        cb: PdfContentByte,
-        source: ScannedPageSource.ImportedPdfPage,
-        rotationDegrees: Int,
-        readerCache: MutableMap<String, PdfReader>
-    ): FittedRect {
-        val reader = readerCache.getOrPut(source.pdfFile.absolutePath) {
-            PdfReader(source.pdfFile.absolutePath)
-        }
-        val pageNumber = source.pageIndex + 1
-        require(pageNumber in 1..reader.numberOfPages) {
-            "Imported PDF page $pageNumber is out of bounds."
-        }
-        val imported = writer.getImportedPage(reader, pageNumber)
-        val srcBox = reader.getPageSizeWithRotation(pageNumber)
-        val totalRotation = ((rotationDegrees % 360) + 360) % 360
-        val swap = totalRotation == 90 || totalRotation == 270
-        val effectiveW = if (swap) srcBox.height else srcBox.width
-        val effectiveH = if (swap) srcBox.width else srcBox.height
-
-        val fitted = fitContentToA4(effectiveW, effectiveH)
-        val scale = min(fitted.width / effectiveW, fitted.height / effectiveH)
-
-        // Transform template around its center and place centered inside the fitted A4 box
-        val centerDstX = fitted.left + fitted.width / 2f
-        val centerDstY = fitted.bottom + fitted.height / 2f
-        val radians = Math.toRadians((-totalRotation).toDouble())
-        val cosA = (cos(radians) * scale).toFloat()
-        val sinA = (sin(radians) * scale).toFloat()
-
-        val srcCenterX = imported.width / 2f
-        val srcCenterY = imported.height / 2f
-        val tx = centerDstX - (cosA * srcCenterX - sinA * srcCenterY)
-        val ty = centerDstY - (sinA * srcCenterX + cosA * srcCenterY)
-
-        cb.saveState()
-        cb.rectangle(fitted.left, fitted.bottom, fitted.width, fitted.height)
-        cb.clip()
-        cb.newPath()
-        cb.addTemplate(imported, cosA, sinA, -sinA, cosA, tx, ty)
-        cb.restoreState()
-        return fitted
-    }
-
-    private fun drawRasterizedPageOnA4(
-        cb: PdfContentByte,
-        page: ScannedPage,
-        maxImageDimension: Int
-    ): FittedRect {
-        val bitmap = DocumentImageProcessor.renderProcessedPage(page, maxImageDimension)
-            ?: throw IOException("Unable to decode scanned page '${page.sourceLabel}'.")
-        val fitted = fitContentToA4(bitmap.width.toFloat(), bitmap.height.toFloat())
-        val imageBytes = ByteArrayOutputStream()
-        try {
-            val isLosslessBw = page.adjustments.preset == EnhancementPreset.BLACK_WHITE
-            if (isLosslessBw) {
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, imageBytes)
-            } else {
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 90, imageBytes)
-            }
-        } finally {
-            bitmap.recycle()
-        }
-
-        val pdfImage = Image.getInstance(imageBytes.toByteArray())
-        pdfImage.scaleAbsolute(fitted.width, fitted.height)
-        pdfImage.setAbsolutePosition(fitted.left, fitted.bottom)
-        cb.addImage(pdfImage)
-        return fitted
-    }
-
-    private fun drawVectorAnnotations(
-        cb: PdfContentByte,
-        rect: FittedRect,
-        strokes: List<PdfStroke>
-    ) {
-        cb.saveState()
-        cb.rectangle(rect.left, rect.bottom, rect.width, rect.height)
-        cb.clip()
-        cb.newPath()
-
-        strokes.forEach { stroke ->
-            if (stroke.points.isEmpty()) return@forEach
-            val color = stroke.colorArgb
-            val baseColor = BaseColor(Color.red(color), Color.green(color), Color.blue(color))
-            val alpha = (Color.alpha(color) / 255f).coerceIn(0f, 1f)
-            val widthPt = (stroke.width * rect.width).coerceAtLeast(0.5f)
-
-            cb.saveState()
-            cb.setGState(PdfGState().apply {
-                setStrokeOpacity(alpha)
-                setFillOpacity(alpha)
-            })
-            cb.setColorStroke(baseColor)
-            cb.setColorFill(baseColor)
-            cb.setLineWidth(widthPt)
-            cb.setLineCap(PdfContentByte.LINE_CAP_ROUND)
-            cb.setLineJoin(PdfContentByte.LINE_JOIN_ROUND)
-
-            if (stroke.points.size == 1) {
-                val p = stroke.points.first()
-                val px = rect.left + p.x * rect.width
-                val py = rect.bottom + (1f - p.y) * rect.height
-                cb.circle(px, py, widthPt / 2f)
-                cb.fill()
-            } else {
-                val first = stroke.points.first()
-                cb.moveTo(
-                    rect.left + first.x * rect.width,
-                    rect.bottom + (1f - first.y) * rect.height
-                )
-                for (i in 1 until stroke.points.size) {
-                    val p = stroke.points[i]
-                    cb.lineTo(
-                        rect.left + p.x * rect.width,
-                        rect.bottom + (1f - p.y) * rect.height
-                    )
-                }
-                cb.stroke()
-            }
-            cb.restoreState()
-        }
-
-        cb.restoreState()
     }
 
     private fun drawAnnotationsOnBitmap(bitmap: Bitmap, strokes: List<PdfStroke>) {

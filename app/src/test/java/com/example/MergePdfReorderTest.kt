@@ -25,11 +25,14 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.test.core.app.ApplicationProvider
 import com.example.ui.theme.MyApplicationTheme
-import com.itextpdf.text.Document
-import com.itextpdf.text.Paragraph
-import com.itextpdf.text.pdf.PdfReader
-import com.itextpdf.text.pdf.PdfWriter
-import com.itextpdf.text.pdf.parser.PdfTextExtractor
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -69,15 +72,17 @@ class MergePdfReorderTest {
 
         @Implementation
         fun __constructor__(input: ParcelFileDescriptor) {
-            val reader = PdfReader(FileInputStream(input.fileDescriptor))
+            PDFBoxResourceLoader.init(ApplicationProvider.getApplicationContext())
             try {
-                if (reader.isEncrypted) throw SecurityException("Encrypted PDF")
-                pages = reader.numberOfPages.coerceAtLeast(1)
-                val rect = reader.getPageSize(1)
-                pageW = rect.width.toInt().coerceAtLeast(100)
-                pageH = rect.height.toInt().coerceAtLeast(100)
-            } finally {
-                reader.close()
+                PDDocument.load(FileInputStream(input.fileDescriptor)).use { doc ->
+                    if (doc.isEncrypted) throw SecurityException("Encrypted PDF")
+                    pages = doc.numberOfPages.coerceAtLeast(1)
+                    val rect = doc.getPage(0).mediaBox
+                    pageW = rect.width.toInt().coerceAtLeast(100)
+                    pageH = rect.height.toInt().coerceAtLeast(100)
+                }
+            } catch (_: InvalidPasswordException) {
+                throw SecurityException("Encrypted PDF")
             }
         }
 
@@ -144,16 +149,21 @@ class MergePdfReorderTest {
     }
 
     private fun createPdf(name: String, pages: Int, marker: String): Uri {
+        PDFBoxResourceLoader.init(appContext)
         val file = File(tempDir, name)
-        val doc = Document()
-        FileOutputStream(file).use { fos ->
-            PdfWriter.getInstance(doc, fos)
-            doc.open()
-            for (page in 1..pages) {
-                if (page > 1) doc.newPage()
-                doc.add(Paragraph("$marker PAGE_$page"))
+        PDDocument().use { doc ->
+            for (pageNum in 1..pages) {
+                val page = PDPage(PDRectangle.A4)
+                doc.addPage(page)
+                PDPageContentStream(doc, page).use { cs ->
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 12f)
+                    cs.newLineAtOffset(48f, 750f)
+                    cs.showText("$marker PAGE_$pageNum")
+                    cs.endText()
+                }
             }
-            doc.close()
+            doc.save(file)
         }
         return Uri.fromFile(file)
     }
@@ -257,14 +267,15 @@ class MergePdfReorderTest {
             .maxByOrNull { it.lastModified() }
         assertNotNull("Expected merged output artifact in cacheDir", mergedFile)
 
-        val reader = PdfReader(mergedFile!!.absolutePath)
-        try {
-            assertEquals(6, reader.numberOfPages)
-            assertTrue(PdfTextExtractor.getTextFromPage(reader, 1).contains("UNIQUE_BETA"))
-            assertTrue(PdfTextExtractor.getTextFromPage(reader, 3).contains("UNIQUE_GAMMA"))
-            assertTrue(PdfTextExtractor.getTextFromPage(reader, 6).contains("UNIQUE_ALPHA"))
-        } finally {
-            reader.close()
+        PDDocument.load(mergedFile!!).use { doc ->
+            assertEquals(6, doc.numberOfPages)
+            val s = PDFTextStripper()
+            s.startPage = 1; s.endPage = 1
+            assertTrue(s.getText(doc).contains("UNIQUE_BETA"))
+            s.startPage = 3; s.endPage = 3
+            assertTrue(s.getText(doc).contains("UNIQUE_GAMMA"))
+            s.startPage = 6; s.endPage = 6
+            assertTrue(s.getText(doc).contains("UNIQUE_ALPHA"))
         }
     }
 

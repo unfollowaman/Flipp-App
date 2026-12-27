@@ -21,7 +21,7 @@ Temporary results remain in Flipp's app-private cache (isolated per operation) u
 PDF to Text copies extracted text to the Android clipboard only when you tap Copy Text.
 
 6. DIAGNOSTICS & BUNDLED LIBRARIES
-Release builds suppress debug/info logs and raw exception stack traces in Android logs. Flipp declares zero network permissions and includes no analytics, advertising, or telemetry SDKs. Local libraries bundled: AndroidX & Jetpack Compose, CameraX (1.4.2), ExifInterface (1.3.7), Kotlin Coroutines, iTextG (5.5.10), SpongyCastle (1.47.0.2), PdfBox-Android (2.0.27.0), and Bouncy Castle (1.87).
+Release builds suppress debug/info logs and raw exception stack traces in Android logs. Flipp declares zero network permissions and includes no analytics, advertising, or telemetry SDKs. Local libraries bundled: AndroidX & Jetpack Compose, CameraX (1.4.2), ExifInterface (1.3.7), Kotlin Coroutines, PdfBox-Android (2.0.27.0), and Bouncy Castle (1.87).
 
 7. SECURITY
 Passwords entered in Protect PDF and Unlock PDF remain only in volatile memory during active operations and are never persisted to disk or saved instance state.

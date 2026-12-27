@@ -11,6 +11,7 @@ import android.os.ParcelFileDescriptor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,12 +47,6 @@ class PdfUtilsReadBytesTest {
         }
     }
 
-    private fun invokeReadBytesFromUri(context: Context, uri: Uri): ByteArray? {
-        val method = PdfUtils::class.java.getDeclaredMethod("readBytesFromUri", Context::class.java, Uri::class.java)
-        method.isAccessible = true
-        return method.invoke(PdfUtils, context, uri) as ByteArray?
-    }
-
     private fun createSampleImageFile(): File {
         val file = File.createTempFile("sample_image", ".png")
         file.deleteOnExit()
@@ -64,21 +59,7 @@ class PdfUtilsReadBytesTest {
     }
 
     @Test
-    fun testReadBytesFromUri_exceptionPath_returnsNull() {
-        val app = RuntimeEnvironment.getApplication()
-        val provider = ExceptionThrowingProvider()
-        val info = ProviderInfo().apply { authority = "exception.provider" }
-        provider.attachInfo(app, info)
-        ShadowContentResolver.registerProviderInternal("exception.provider", provider)
-
-        val exceptionUri = Uri.parse("content://exception.provider/throw_exception")
-        val result = invokeReadBytesFromUri(app, exceptionUri)
-
-        assertNull(result)
-    }
-
-    @Test
-    fun testReadBytesFromUri_nullInputStream_returnsEmptyByteArray() {
+    fun testDecodeNormalizedBitmap_nullInputStream_returnsNull() {
         val app = RuntimeEnvironment.getApplication()
         val provider = ExceptionThrowingProvider()
         val info = ProviderInfo().apply { authority = "exception.provider" }
@@ -86,26 +67,27 @@ class PdfUtilsReadBytesTest {
         ShadowContentResolver.registerProviderInternal("exception.provider", provider)
 
         val nullUri = Uri.parse("content://exception.provider/null_file")
-        val result = invokeReadBytesFromUri(app, nullUri)
+        val result = ImageUtils.decodeNormalizedBitmap(app, nullUri, 1024)
 
-        assertNotNull(result)
-        assertEquals(0, result?.size)
+        assertNull(result)
     }
 
     @Test
-    fun testReadBytesFromUri_validFile_returnsByteArray() {
+    fun testDecodeNormalizedBitmap_validFile_returnsScaledBitmap() {
         val app = RuntimeEnvironment.getApplication()
         val validImageFile = createSampleImageFile()
         val validUri = Uri.fromFile(validImageFile)
 
-        val result = invokeReadBytesFromUri(app, validUri)
+        val result = ImageUtils.decodeNormalizedBitmap(app, validUri, 1024)
 
         assertNotNull(result)
-        assertTrue(result!!.isNotEmpty())
+        assertEquals(100, result!!.width)
+        assertEquals(100, result.height)
+        result.recycle()
     }
 
     @Test
-    fun testCombineImagesToPdf_skipsInvalidUriWhenReadBytesReturnsNull() {
+    fun testCombineImagesToPdf_skipsInvalidUriAndKeepsValidImage() {
         val app = RuntimeEnvironment.getApplication()
         val provider = ExceptionThrowingProvider()
         val info = ProviderInfo().apply { authority = "exception.provider" }
@@ -115,22 +97,44 @@ class PdfUtilsReadBytesTest {
         val validImageFile = createSampleImageFile()
         val validUri = Uri.fromFile(validImageFile)
         val invalidUri = Uri.parse("content://exception.provider/throw_exception")
+        val nullUri = Uri.parse("content://exception.provider/null_file")
 
         val outputStream = ByteArrayOutputStream()
         var progressCalls = 0
 
         PdfUtils.combineImagesToPdf(
             context = app,
-            imageUris = listOf(validUri, invalidUri),
+            imageUris = listOf(validUri, invalidUri, nullUri),
             pageSizeOption = "LETTER",
             outputStream = outputStream,
             onProgress = { _, _ -> progressCalls++ }
         )
 
-        // Only validUri passes readBytesFromUri and reaches onProgress
+        // Only validUri succeeds; invalidUri and nullUri are skipped cleanly without crashing
         assertEquals(1, progressCalls)
         val resultBytes = outputStream.toByteArray()
         assertNotNull(resultBytes)
         assertTrue(resultBytes.isNotEmpty())
+    }
+
+    @Test
+    fun testCombineImagesToPdf_allInvalidUris_throwsIllegalArgument() {
+        val app = RuntimeEnvironment.getApplication()
+        val provider = ExceptionThrowingProvider()
+        val info = ProviderInfo().apply { authority = "exception.provider" }
+        provider.attachInfo(app, info)
+        ShadowContentResolver.registerProviderInternal("exception.provider", provider)
+
+        val invalidUri = Uri.parse("content://exception.provider/throw_exception")
+        val outputStream = ByteArrayOutputStream()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            PdfUtils.combineImagesToPdf(
+                context = app,
+                imageUris = listOf(invalidUri),
+                pageSizeOption = "LETTER",
+                outputStream = outputStream
+            )
+        }
     }
 }

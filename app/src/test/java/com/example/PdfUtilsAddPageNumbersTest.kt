@@ -1,11 +1,14 @@
 package com.example
 
+import android.content.Context
 import android.net.Uri
-import com.itextpdf.text.Document
-import com.itextpdf.text.Paragraph
-import com.itextpdf.text.pdf.PdfReader
-import com.itextpdf.text.pdf.PdfWriter
-import com.itextpdf.text.pdf.parser.PdfTextExtractor
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -16,33 +19,36 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class PdfUtilsAddPageNumbersTest {
 
-    private fun createPdfWithPages(pageCount: Int): File {
+    private fun createPdfWithPages(context: Context, pageCount: Int): File {
+        PDFBoxResourceLoader.init(context)
         val file = File.createTempFile("add_page_numbers_test", ".pdf")
         file.deleteOnExit()
-        val document = Document()
-        PdfWriter.getInstance(document, FileOutputStream(file))
-        document.open()
-
-        for (i in 1..pageCount) {
-            if (i > 1) {
-                document.newPage()
+        PDDocument().use { doc ->
+            for (i in 1..pageCount) {
+                val page = PDPage(PDRectangle.A4)
+                doc.addPage(page)
+                PDPageContentStream(doc, page).use { cs ->
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 12f)
+                    cs.newLineAtOffset(50f, 750f)
+                    cs.showText("Content on page $i")
+                    cs.endText()
+                }
             }
-            document.add(Paragraph("Content on page $i"))
+            doc.save(file)
         }
-        document.close()
         return file
     }
 
     @Test
     fun testAddPageNumbers_basicMultiPage() {
         val context = RuntimeEnvironment.getApplication()
-        val pdfFile = createPdfWithPages(3)
+        val pdfFile = createPdfWithPages(context, 3)
         val uri = Uri.fromFile(pdfFile)
         val outputStream = ByteArrayOutputStream()
 
@@ -57,22 +63,23 @@ class PdfUtilsAddPageNumbersTest {
         val resultBytes = outputStream.toByteArray()
         assertTrue(resultBytes.isNotEmpty())
 
-        val reader = PdfReader(resultBytes)
-        assertEquals(3, reader.numberOfPages)
-
-        for (i in 1..3) {
-            val extractedText = PdfTextExtractor.getTextFromPage(reader, i)
-            assertTrue(extractedText.contains("Content on page $i"))
-            assertTrue(extractedText.contains(i.toString()))
+        PDDocument.load(resultBytes).use { doc ->
+            assertEquals(3, doc.numberOfPages)
+            val stripper = PDFTextStripper()
+            for (i in 1..3) {
+                stripper.startPage = i
+                stripper.endPage = i
+                val extractedText = stripper.getText(doc)
+                assertTrue(extractedText.contains("Content on page $i"))
+                assertTrue(extractedText.contains(i.toString()))
+            }
         }
-
-        reader.close()
     }
 
     @Test
     fun testAddPageNumbers_customStartNumber() {
         val context = RuntimeEnvironment.getApplication()
-        val pdfFile = createPdfWithPages(2)
+        val pdfFile = createPdfWithPages(context, 2)
         val uri = Uri.fromFile(pdfFile)
         val outputStream = ByteArrayOutputStream()
 
@@ -85,18 +92,16 @@ class PdfUtilsAddPageNumbersTest {
             outputStream = outputStream
         )
 
-        val resultBytes = outputStream.toByteArray()
-        val reader = PdfReader(resultBytes)
-
-        assertEquals(2, reader.numberOfPages)
-
-        val page1Text = PdfTextExtractor.getTextFromPage(reader, 1)
-        val page2Text = PdfTextExtractor.getTextFromPage(reader, 2)
-
-        assertTrue(page1Text.contains("10"))
-        assertTrue(page2Text.contains("11"))
-
-        reader.close()
+        PDDocument.load(outputStream.toByteArray()).use { doc ->
+            assertEquals(2, doc.numberOfPages)
+            val stripper = PDFTextStripper()
+            stripper.startPage = 1
+            stripper.endPage = 1
+            assertTrue(stripper.getText(doc).contains("10"))
+            stripper.startPage = 2
+            stripper.endPage = 2
+            assertTrue(stripper.getText(doc).contains("11"))
+        }
     }
 
     @Test
@@ -111,7 +116,7 @@ class PdfUtilsAddPageNumbersTest {
         )
 
         val context = RuntimeEnvironment.getApplication()
-        val pdfFile = createPdfWithPages(1)
+        val pdfFile = createPdfWithPages(context, 1)
         val uri = Uri.fromFile(pdfFile)
 
         for (pos in positions) {
@@ -124,14 +129,11 @@ class PdfUtilsAddPageNumbersTest {
                 outputStream = outputStream
             )
 
-            val resultBytes = outputStream.toByteArray()
-            val reader = PdfReader(resultBytes)
-            assertEquals(1, reader.numberOfPages)
-
-            val text = PdfTextExtractor.getTextFromPage(reader, 1)
-            assertTrue(text.contains("1"))
-
-            reader.close()
+            PDDocument.load(outputStream.toByteArray()).use { doc ->
+                assertEquals(1, doc.numberOfPages)
+                val text = PDFTextStripper().getText(doc)
+                assertTrue(text.contains("1"))
+            }
         }
     }
 

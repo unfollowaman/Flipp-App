@@ -16,24 +16,28 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.test.core.app.ApplicationProvider
+import com.example.pdfengine.PdfPasswordException
 import com.example.scanner.DocumentEdgeDetector
-import com.example.scanner.DocumentImageProcessor
 import com.example.scanner.EnhancementPreset
 import com.example.scanner.ImageAdjustments
 import com.example.scanner.PdfScannerViewModel
 import com.example.scanner.ScannedPage
 import com.example.scanner.ScannedPageSource
-import com.example.scanner.ScannerStep
 import com.example.scanner.ui.buildLivePreviewColorMatrix
 import com.example.ui.theme.MyApplicationTheme
-import com.itextpdf.text.Document
-import com.itextpdf.text.Image as ItextImage
-import com.itextpdf.text.PageSize
-import com.itextpdf.text.Paragraph
-import com.itextpdf.text.exceptions.BadPasswordException
-import com.itextpdf.text.pdf.PdfReader
-import com.itextpdf.text.pdf.PdfStream
-import com.itextpdf.text.pdf.PdfWriter
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.cos.COSStream
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
+import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -64,7 +68,6 @@ import java.nio.file.Files
 import java.util.Random
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
-import kotlin.math.abs
 import kotlin.system.measureTimeMillis
 
 /**
@@ -96,15 +99,17 @@ class PdfPerformanceOptimizationBenchmarkTest {
 
         @Implementation
         fun __constructor__(input: ParcelFileDescriptor) {
-            val reader = PdfReader(FileInputStream(input.fileDescriptor))
+            PDFBoxResourceLoader.init(ApplicationProvider.getApplicationContext())
             try {
-                if (reader.isEncrypted) throw SecurityException("Encrypted PDF")
-                pages = reader.numberOfPages.coerceAtLeast(1)
-                val rect = reader.getPageSize(1)
-                pageW = rect.width.toInt().coerceAtLeast(100)
-                pageH = rect.height.toInt().coerceAtLeast(100)
-            } finally {
-                reader.close()
+                PDDocument.load(FileInputStream(input.fileDescriptor), MemoryUsageSetting.setupTempFileOnly()).use { doc ->
+                    if (doc.isEncrypted) throw SecurityException("Encrypted PDF")
+                    pages = doc.numberOfPages.coerceAtLeast(1)
+                    val rect = doc.getPage(0).mediaBox
+                    pageW = rect.width.toInt().coerceAtLeast(100)
+                    pageH = rect.height.toInt().coerceAtLeast(100)
+                }
+            } catch (_: InvalidPasswordException) {
+                throw SecurityException("Encrypted PDF")
             }
         }
 
@@ -166,6 +171,7 @@ class PdfPerformanceOptimizationBenchmarkTest {
     @Before
     fun setUp() {
         appContext = ApplicationProvider.getApplicationContext()
+        PDFBoxResourceLoader.init(appContext)
         PdfBitmapCache.clearAll()
         ScratchFileManager.clearStaleScratchFiles(appContext.cacheDir)
         tempDir = Files.createTempDirectory("flipp_perf_bench_").toFile()
@@ -197,7 +203,6 @@ class PdfPerformanceOptimizationBenchmarkTest {
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val pixels = IntArray(width * height)
         for (i in pixels.indices) {
-            // Structured 4px cell noise so JPEG retains substantial size without taking long to generate
             val r = (rng.nextInt() and 0xFF)
             val g = ((r * 3 + i) and 0xFF)
             val b = ((r xor (i shr 2)) and 0xFF)
@@ -216,7 +221,7 @@ class PdfPerformanceOptimizationBenchmarkTest {
 
     /**
      * Streams a genuine multi-page PDF to [targetFile] reaching at least [minBytes] across [pageCount]
-     * pages without holding all pages or payloads simultaneously in memory.
+     * pages using PdfBox temp-file scratch without holding all pages in heap.
      */
     private fun createLargeMultiPagePdf(
         targetFile: File,
@@ -233,34 +238,37 @@ class PdfPerformanceOptimizationBenchmarkTest {
         val padSize = (perPageTarget - baseJpeg.size - 2048L).coerceAtLeast(0L).toInt()
         val padPayload = if (padSize > 0) {
             ByteArray(padSize).also { arr ->
-                val rng = Random(99L)
-                rng.nextBytes(arr)
+                Random(99L).nextBytes(arr)
             }
         } else {
             ByteArray(0)
         }
 
-        val doc = Document(PageSize.A4)
-        BufferedOutputStream(FileOutputStream(targetFile), 64 * 1024).use { bos ->
-            val writer = PdfWriter.getInstance(doc, bos)
-            writer.compressionLevel = 0
-            doc.open()
+        PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { doc ->
             for (p in 1..pageCount) {
-                doc.add(Paragraph("Flipp Benchmark Page $p of $pageCount"))
-                if (includeRealJpegImages) {
-                    val imgBytes = baseJpeg.copyOf()
-                    val img = ItextImage.getInstance(imgBytes)
-                    img.scaleToFit(460f, 340f)
-                    doc.add(img)
+                val page = PDPage(PDRectangle.A4)
+                doc.addPage(page)
+                PDPageContentStream(doc, page).use { cs ->
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 12f)
+                    cs.newLineAtOffset(48f, 770f)
+                    cs.showText("Flipp Benchmark Page $p of $pageCount")
+                    cs.endText()
+                    if (includeRealJpegImages) {
+                        val pdImg = JPEGFactory.createFromByteArray(doc, baseJpeg.copyOf())
+                        cs.drawImage(pdImg, 48f, 400f, 460f, 340f)
+                    }
                 }
                 if (padPayload.isNotEmpty()) {
-                    // Attach non-page compressed-disabled binary stream so iTextG writes real per-page disk bytes
-                    val extra = PdfStream(padPayload)
-                    writer.addToBody(extra)
+                    val padStream = COSStream().apply {
+                        createRawOutputStream().use { it.write(padPayload) }
+                    }
+                    page.cosObject.setItem(COSName.getPDFName("FlippBenchPad"), padStream)
                 }
-                if (p < pageCount) doc.newPage()
             }
-            doc.close()
+            BufferedOutputStream(FileOutputStream(targetFile), 64 * 1024).use { bos ->
+                doc.save(bos)
+            }
         }
         assertTrue(
             "Expected ${targetFile.name} >= $minBytes bytes, actual=${targetFile.length()}",
@@ -270,32 +278,43 @@ class PdfPerformanceOptimizationBenchmarkTest {
     }
 
     private fun createLight100PagePdf(targetFile: File, pageCount: Int = 100): File {
-        val doc = Document(PageSize.A4)
-        BufferedOutputStream(FileOutputStream(targetFile), 32 * 1024).use { bos ->
-            PdfWriter.getInstance(doc, bos)
-            doc.open()
+        PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { doc ->
             for (p in 1..pageCount) {
-                doc.add(Paragraph("Flipp Lightweight Page $p of $pageCount"))
-                if (p < pageCount) doc.newPage()
+                val page = PDPage(PDRectangle.A4)
+                doc.addPage(page)
+                PDPageContentStream(doc, page).use { cs ->
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 12f)
+                    cs.newLineAtOffset(48f, 760f)
+                    cs.showText("Flipp Lightweight Page $p of $pageCount")
+                    cs.endText()
+                }
             }
-            doc.close()
+            BufferedOutputStream(FileOutputStream(targetFile), 32 * 1024).use { bos ->
+                doc.save(bos)
+            }
         }
         return targetFile
     }
 
     private fun createEncryptedPdf(targetFile: File, userPass: String): File {
-        val doc = Document(PageSize.A4)
-        FileOutputStream(targetFile).use { fos ->
-            val writer = PdfWriter.getInstance(doc, fos)
-            writer.setEncryption(
-                userPass.toByteArray(),
-                "owner".toByteArray(),
-                PdfWriter.ALLOW_PRINTING,
-                PdfWriter.ENCRYPTION_AES_256
-            )
-            doc.open()
-            doc.add(Paragraph("Encrypted benchmark page"))
-            doc.close()
+        PDDocument().use { doc ->
+            val page = PDPage(PDRectangle.A4)
+            doc.addPage(page)
+            PDPageContentStream(doc, page).use { cs ->
+                cs.beginText()
+                cs.setFont(PDType1Font.HELVETICA, 12f)
+                cs.newLineAtOffset(48f, 760f)
+                cs.showText("Encrypted benchmark page")
+                cs.endText()
+            }
+            val policy = StandardProtectionPolicy("owner", userPass, AccessPermission().apply {
+                setCanPrint(true)
+            }).apply {
+                encryptionKeyLength = 256
+            }
+            doc.protect(policy)
+            doc.save(targetFile)
         }
         return targetFile
     }
@@ -335,7 +354,6 @@ class PdfPerformanceOptimizationBenchmarkTest {
         val heapAfter100 = forceGcAndReadUsedHeapBytes()
         assertEquals(100, count100)
         val delta100Mb = (heapAfter100 - heapBefore100) / (1024f * 1024f)
-        // Disk-backed PdfReader must not buffer the 100 MB file permanently on the JVM heap.
         assertTrue("100 MB open retained ${delta100Mb} MB unexpectedly", delta100Mb < 45f)
 
         // Split pages 90..100 from the 100 MB PDF
@@ -365,7 +383,7 @@ class PdfPerformanceOptimizationBenchmarkTest {
         }
         assertEquals(200, PdfUtils.getPdfPageCount(appContext, Uri.fromFile(mergeOut)))
 
-        // Compress the 50 MB 100-page real-image PDF using memory-bounded batches (MAX_BATCH_IMAGES = 8)
+        // Compress the 50 MB 100-page real-image PDF using memory-bounded batches
         val compressedOut = File(tempDir, "compressed_50mb_out.pdf")
         val heapBeforeCompress = forceGcAndReadUsedHeapBytes()
         lateinit var metrics: PdfCompressionMetrics
@@ -410,12 +428,10 @@ class PdfPerformanceOptimizationBenchmarkTest {
         val pdf100 = createLight100PagePdf(File(tempDir, "light_100p.pdf"), pageCount = 100)
         val uri = Uri.fromFile(pdf100)
 
-        // 1. Verify adaptive scale computation clamps crisp budget to [1600, 2000] px
         assertEquals(1600, PdfBitmapCache.computeAdaptivePageMaxEdge(800, 1200))
         assertEquals(1840, PdfBitmapCache.computeAdaptivePageMaxEdge(1080, 1600))
         assertEquals(2000, PdfBitmapCache.computeAdaptivePageMaxEdge(2160, 3840))
 
-        // 2. Repeated full-page renders across 35 page flips at adaptive 1800px resolution
         val adaptiveMaxEdge = PdfBitmapCache.computeAdaptivePageMaxEdge(1080, 1565)
         assertTrue(adaptiveMaxEdge in 1600..2000)
 
@@ -424,7 +440,6 @@ class PdfPerformanceOptimizationBenchmarkTest {
                 val bmp = loadPdfPageBitmap(appContext, uri, i, maxPageEdge = adaptiveMaxEdge)
                 assertNotNull("Expected rendered page $i", bmp)
                 assertEquals(adaptiveMaxEdge, maxOf(bmp!!.width, bmp.height))
-                // Corner pixel erased to opaque white before rendering content
                 assertEquals(Color.WHITE, bmp.getPixel(0, 0))
             }
         }
@@ -434,7 +449,6 @@ class PdfPerformanceOptimizationBenchmarkTest {
         )
         assertNotNull(PdfBitmapCache.getCachedPageBitmap(uri, 34, adaptiveMaxEdge))
 
-        // 3. 100-page lazy thumbnail batch sweeping across pages 0..99 with bounded eviction
         val thumbMs = measureTimeMillis {
             var start = 0
             while (start < 100) {
@@ -476,11 +490,9 @@ class PdfPerformanceOptimizationBenchmarkTest {
         }
         composeTestRule.waitForIdle()
 
-        // Scroll virtualized LazyVerticalGrid straight down to page 100 without hitting any 50-page cap
         composeTestRule.onNodeWithTag("delete_pages_grid").performScrollToIndex(99)
         composeTestRule.waitForIdle()
 
-        // Bound check: Lazy grid plus small visible-window cache only kept visible window cached, not all 100 full pages
         assertTrue(
             "Thumbnail cache must remain within bounded ceiling",
             PdfBitmapCache.thumbnailCacheSizeKb() <= PdfBitmapCache.thumbnailCacheMaxKb()
@@ -489,7 +501,6 @@ class PdfPerformanceOptimizationBenchmarkTest {
 
     @Test
     fun benchmarkScannerCameraZeroCopyYPlaneAndGpuEnhancedSliderPipeline() {
-        // 1. 120 simulated 1280x720 CameraX Y-plane frames using ByteBuffer (zero per-frame ByteArray)
         val w = 1280
         val h = 720
         val rowStride = 1344
@@ -519,7 +530,6 @@ class PdfPerformanceOptimizationBenchmarkTest {
         val deltaCameraMb = (heapAfterCamera - heapBeforeCamera) / (1024f * 1024f)
         assertTrue("120 Y-plane detections retained unexpected heap: $deltaCameraMb MB", deltaCameraMb < 10f)
 
-        // 2. Scanner ViewModel GPU slider path: 30 drags produce 1 decode, 1 warp, 0 CPU loops
         val vm = PdfScannerViewModel(
             ioDispatcher = Dispatchers.Unconfined,
             computeDispatcher = Dispatchers.Unconfined,
@@ -563,9 +573,8 @@ class PdfPerformanceOptimizationBenchmarkTest {
             assertEquals("Sliders must never re-decode disk image", 1, vm.previewDiskDecodeCount)
             assertEquals("Sliders must never re-warp cached quad", 1, vm.previewWarpCount)
             assertEquals("GPU ColorMatrix presets must run 0 CPU enhancement loops", 0, vm.previewCpuEnhanceCount)
-            assertNull(vm.uiState.value.thumbnails[page.id]?.takeIf { false }) // sanity check state accessible
+            assertNull(vm.uiState.value.thumbnails[page.id]?.takeIf { false })
 
-            // Verify GPU ColorMatrix matches CPU applyEnhancements coefficient expectations
             val targetAdj = ImageAdjustments(
                 preset = EnhancementPreset.GRAYSCALE,
                 brightness = 0.25f,
@@ -580,7 +589,6 @@ class PdfPerformanceOptimizationBenchmarkTest {
             assertEquals(0.114f * 1.4f, vals[2], 0.001f)
             assertEquals(128f * (1f - 1.4f) + 0.25f * 110f, vals[4], 0.01f)
 
-            // Verify heavy CPU path (DOCUMENT preset / sharpness) uses the cached warped base without re-warping
             vm.updateActivePagePreset(EnhancementPreset.DOCUMENT)
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             assertEquals(1, vm.previewDiskDecodeCount)
@@ -604,7 +612,6 @@ class PdfPerformanceOptimizationBenchmarkTest {
         val corruptPdf = File(tempDir, "corrupt.pdf").apply { writeText("NOT_A_PDF_HEADER") }
         val lockedPdf = createEncryptedPdf(File(tempDir, "locked.pdf"), "secret123")
 
-        // 1. Corrupt PDF in merge/split/compress must throw cleanly and leave 0 scratch operations
         try {
             PdfUtils.splitPdf(appContext, Uri.fromFile(corruptPdf), 1, 1, ByteArrayOutputStream())
             fail("Expected corrupt PDF failure")
@@ -617,26 +624,22 @@ class PdfPerformanceOptimizationBenchmarkTest {
         } catch (_: Throwable) {}
         assertEquals(0, scratchOpDirCount())
 
-        // 2. Encrypted PDF rejected cleanly without leaving scratch directories behind
         try {
             PdfCompressionEngine.compress(appContext, Uri.fromFile(lockedPdf), "RECOMMENDED", ByteArrayOutputStream())
-            fail("Expected BadPasswordException for encrypted PDF")
-        } catch (_: BadPasswordException) {}
+            fail("Expected PdfPasswordException for encrypted PDF")
+        } catch (_: PdfPasswordException) {}
         assertEquals(0, scratchOpDirCount())
 
-        // 3. Cooperative interrupt cancellation cleans up mid-flight staged files
         Thread.currentThread().interrupt()
         try {
             PdfUtils.splitPdf(appContext, Uri.fromFile(validPdf), 1, 10, ByteArrayOutputStream())
             fail("Expected interruption exception")
         } catch (_: Exception) {
-            // Interrupted flag cleared cleanly below
         } finally {
             Thread.interrupted()
         }
         assertEquals(0, scratchOpDirCount())
 
-        // 4. Split-every-N uses uncompressed Zip entries (STORED/NO_COMPRESSION) & cleans scratch cleanly
         repeat(5) {
             val zipFile = File(tempDir, "split_cycle_$it.zip")
             FileOutputStream(zipFile).use { fos ->

@@ -6,23 +6,19 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.PdfOperationError
 import com.example.PdfUtils
-import com.itextpdf.text.Document
-import com.itextpdf.text.PageSize
-import com.itextpdf.text.Paragraph
-import com.itextpdf.text.pdf.PdfArray
-import com.itextpdf.text.pdf.PdfDictionary
-import com.itextpdf.text.pdf.PdfName
-import com.itextpdf.text.pdf.PdfNumber
-import com.itextpdf.text.pdf.PdfReader
-import com.itextpdf.text.pdf.PdfStamper
-import com.itextpdf.text.pdf.PdfStream
-import com.itextpdf.text.pdf.PdfWriter
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.cos.COSStream
 import com.tom_roush.pdfbox.filter.MissingImageReaderException
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.PDResources
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import kotlinx.coroutines.CancellationException
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -43,7 +39,7 @@ import java.io.OutputStream
 import java.nio.file.Files
 
 /**
- * Phase 4B.6 Workstream D: Android ART & SAF instrumentation test suite for the PdfBox pilot.
+ * Android ART & SAF instrumentation test suite for the PdfBox production adapter.
  *
  * NOTE: Compiles cleanly into `:app:assembleDebugAndroidTest`; requires an Android device or
  * emulator (Android ART) to execute. Does not run on the offline host container where ADB devices
@@ -55,11 +51,11 @@ class PdfBoxPilotInstrumentedSafTest {
     private lateinit var context: Context
     private lateinit var workDir: File
     private val pdfBox = PdfBoxProductionAdapter()
-    private val itext = ItextGProductionAdapter()
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        PDFBoxResourceLoader.init(context.applicationContext)
         workDir = Files.createTempDirectory("flipp_art_saf_").toFile()
         InProcessSafDocumentsProvider.clearAll()
     }
@@ -80,12 +76,17 @@ class PdfBoxPilotInstrumentedSafTest {
 
     private fun createPlainPdf(name: String, text: String): File {
         val target = File(workDir, name)
-        FileOutputStream(target).use { out ->
-            val doc = Document(PageSize.A4)
-            PdfWriter.getInstance(doc, out)
-            doc.open()
-            doc.add(Paragraph(text))
-            doc.close()
+        PDDocument().use { doc ->
+            val page = PDPage(PDRectangle.A4)
+            doc.addPage(page)
+            PDPageContentStream(doc, page).use { cs ->
+                cs.beginText()
+                cs.setFont(PDType1Font.HELVETICA, 12f)
+                cs.newLineAtOffset(50f, 750f)
+                cs.showText(text)
+                cs.endText()
+            }
+            doc.save(target)
         }
         return target
     }
@@ -98,34 +99,32 @@ class PdfBoxPilotInstrumentedSafTest {
     )
 
     private fun createJpxPdf(name: String, marker: String): File {
-        val src = createPlainPdf("src_$name", marker)
         val target = File(workDir, name)
-        val reader = PdfReader(src.readBytes())
-        try {
-            FileOutputStream(target).use { out ->
-                val stamper = PdfStamper(reader, out)
-                val stream = PdfStream(sampleJpxBytes()).apply {
-                    put(PdfName.TYPE, PdfName.XOBJECT)
-                    put(PdfName.SUBTYPE, PdfName.IMAGE)
-                    put(PdfName.WIDTH, PdfNumber(4))
-                    put(PdfName.HEIGHT, PdfNumber(4))
-                    put(PdfName.COLORSPACE, PdfName.DEVICERGB)
-                    put(PdfName.BITSPERCOMPONENT, PdfNumber(8))
-                    put(PdfName.FILTER, PdfName.JPXDECODE)
-                }
-                val ref = stamper.writer.addToBody(stream).indirectReference
-                val pageDict = reader.getPageN(1)
-                val res = pageDict.getAsDict(PdfName.RESOURCES) ?: PdfDictionary().also {
-                    pageDict.put(PdfName.RESOURCES, it)
-                }
-                val xObj = res.getAsDict(PdfName.XOBJECT) ?: PdfDictionary().also {
-                    res.put(PdfName.XOBJECT, it)
-                }
-                xObj.put(PdfName("ImJpx"), ref)
-                stamper.close()
+        PDDocument().use { doc ->
+            val page = PDPage(PDRectangle.A4)
+            doc.addPage(page)
+            PDPageContentStream(doc, page).use { cs ->
+                cs.beginText()
+                cs.setFont(PDType1Font.HELVETICA, 12f)
+                cs.newLineAtOffset(50f, 750f)
+                cs.showText(marker)
+                cs.endText()
             }
-        } finally {
-            reader.close()
+            val jpxStream = COSStream().apply {
+                setItem(COSName.TYPE, COSName.XOBJECT)
+                setItem(COSName.SUBTYPE, COSName.IMAGE)
+                setInt(COSName.WIDTH, 4)
+                setInt(COSName.HEIGHT, 4)
+                setItem(COSName.COLORSPACE, COSName.DEVICERGB)
+                setInt(COSName.BITS_PER_COMPONENT, 8)
+                setItem(COSName.FILTER, COSName.JPX_DECODE)
+                createRawOutputStream().use { it.write(sampleJpxBytes()) }
+            }
+            val res = page.resources ?: PDResources().also { page.resources = it }
+            val xObj = res.cosObject.getCOSDictionary(COSName.XOBJECT)
+                ?: COSDictionary().also { res.cosObject.setItem(COSName.XOBJECT, it) }
+            xObj.setItem(COSName.getPDFName("ImJpx"), jpxStream)
+            doc.save(target)
         }
         return target
     }
@@ -152,9 +151,25 @@ class PdfBoxPilotInstrumentedSafTest {
         }
     }
 
+    private fun encryptWithAes128(source: File, name: String, userPw: String, ownerPw: String): File {
+        val target = File(workDir, name)
+        PDDocument.load(source).use { doc ->
+            val policy = StandardProtectionPolicy(ownerPw, userPw, AccessPermission().apply {
+                setCanPrint(false)
+                setCanExtractContent(false)
+                setCanModify(false)
+            }).apply {
+                encryptionKeyLength = 128
+                isPreferAES = true
+            }
+            doc.protect(policy)
+            doc.save(target)
+        }
+        return target
+    }
+
     private fun encryptR6(source: File, name: String, userPw: String, ownerPw: String): File {
         val target = File(workDir, name)
-        PDFBoxResourceLoader.init(context.applicationContext)
         PDDocument.load(source).use { doc ->
             val policy = StandardProtectionPolicy(ownerPw, userPw, AccessPermission().apply {
                 setCanPrint(false)
@@ -168,19 +183,16 @@ class PdfBoxPilotInstrumentedSafTest {
     }
 
     @Test
-    fun safR5AndR6UnlockJpxPreservationAndPilotFlagDefaults() {
-        assertFalse(PdfEnginePilotFlags.DEFAULT_PDFBOX_PILOT_ENABLED)
-        assertFalse(PdfEnginePilotFlags.DEFAULT_PDFBOX_R6_UNLOCK_PILOT_ENABLED)
-
+    fun safAes128AndR6UnlockJpxPreservationAndSafPersistence() {
         val plainJpx = createJpxPdf("art_jpx_base.pdf", "ART_SAF_JPX_MARKER")
-        val r5Single = File(workDir, "art_r5_single.pdf").also { out ->
-            FileOutputStream(out).use { PdfUtils.protectPdf(context, android.net.Uri.fromFile(plainJpx), "ArtSingle#5", it) }
+        val aes128Single = encryptWithAes128(plainJpx, "art_aes128_single.pdf", "ArtSingle#4", "ArtSingle#4")
+        val r6Single = File(workDir, "art_r6_single.pdf").also { out ->
+            FileOutputStream(out).use { PdfUtils.protectPdf(context, android.net.Uri.fromFile(plainJpx), "ArtSingle#6", it) }
         }
-        val r6Single = encryptR6(plainJpx, "art_r6_single.pdf", "ArtSingle#6", "ArtSingle#6")
         val r6Split = encryptR6(plainJpx, "art_r6_split.pdf", "ArtUser6", "ArtOwner6")
 
-        val uriR5 = InProcessSafDocumentsProvider.register(
-            InProcessSafDocumentsProvider.Entry("doc_r5", "single_r5.pdf", "application/pdf", r5Single)
+        val uriAes128 = InProcessSafDocumentsProvider.register(
+            InProcessSafDocumentsProvider.Entry("doc_aes128", "single_aes128.pdf", "application/pdf", aes128Single)
         )
         val uriR6 = InProcessSafDocumentsProvider.register(
             InProcessSafDocumentsProvider.Entry("doc_r6", "single_r6.pdf", "application/pdf", r6Single)
@@ -193,11 +205,11 @@ class PdfBoxPilotInstrumentedSafTest {
             InProcessSafDocumentsProvider.Entry("doc_dest", "unlocked.pdf", "application/pdf", destFile, writeGranted = true)
         )
 
-        // 1. Persisted-grant / R=5 & R=6 single-password unlock via SAF URIs -> writable SAF destination
-        PilotPasswordCredential.fromTempString("ArtSingle#5").use { pw5 ->
-            val out5 = ByteArrayOutputStream()
-            val res5 = pdfBox.unlockPdf(context, uriR5, pw5, out5)
-            assertTrue("ART R=5 unlock failed: $res5", res5 is ProductionPdfResult.Success && out5.size() > 0)
+        // 1. Persisted-grant / AES-128 & R=6 single-password unlock via SAF URIs -> writable SAF destination
+        PilotPasswordCredential.fromTempString("ArtSingle#4").use { pw4 ->
+            val out4 = ByteArrayOutputStream()
+            val res4 = pdfBox.unlockPdf(context, uriAes128, pw4, out4)
+            assertTrue("ART AES-128 unlock failed: $res4", res4 is ProductionPdfResult.Success && out4.size() > 0)
         }
 
         PilotPasswordCredential.fromTempString("ArtSingle#6").use { pw6 ->
@@ -230,17 +242,15 @@ class PdfBoxPilotInstrumentedSafTest {
             assertEquals(0, outUser.size())
         }
 
-        // 3. Default router stays on iTextG (never silent-switches to PdfBox)
-        val defaultRouter = ProductionPdfEngineRouter()
-        val itextRes = PilotPasswordCredential.fromTempString("ArtSingle#6").use { pw6 ->
-            defaultRouter.unlockPdf(context, uriR6, pw6, ByteArrayOutputStream())
+        // 3. Metadata inspection & persisted SAF grants remain active on PDFBOX_ANDROID
+        val metaRes = PilotPasswordCredential.fromTempString("ArtSingle#4").use { pw4 ->
+            pdfBox.inspectMetadata(context, uriAes128, pw4)
         }
-        assertTrue(itextRes is ProductionPdfResult.Failure && itextRes.backend == ProductionPdfBackend.ITEXTG && itextRes.error == PdfOperationError.UnsupportedEncryption)
-        val itextMetaRes = PilotPasswordCredential.fromTempString("ArtSingle#5").use { pw5 ->
-            itext.inspectMetadata(context, uriR5, pw5)
-        }
-        assertTrue("Expected iTextG metadata Success on R=5, got $itextMetaRes", itextMetaRes is ProductionPdfResult.Success && itextMetaRes.backend == ProductionPdfBackend.ITEXTG)
-        assertTrue(InProcessSafDocumentsProvider.isPersisted("doc_r5"))
+        assertTrue(
+            "Expected PDFBOX_ANDROID metadata Success, got $metaRes",
+            metaRes is ProductionPdfResult.Success && metaRes.backend == ProductionPdfBackend.PDFBOX_ANDROID
+        )
+        assertTrue(InProcessSafDocumentsProvider.isPersisted("doc_aes128"))
         assertTrue(InProcessSafDocumentsProvider.isPersisted("doc_r6"))
         assertZeroScratchLeftovers()
     }

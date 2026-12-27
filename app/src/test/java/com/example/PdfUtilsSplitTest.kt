@@ -9,36 +9,44 @@ import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertEquals
-import com.itextpdf.text.Document
-import com.itextpdf.text.Paragraph
-import com.itextpdf.text.pdf.PdfWriter
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import java.io.File
-import java.io.FileOutputStream
 import org.robolectric.RuntimeEnvironment
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class PdfUtilsSplitTest {
 
-    private fun createDummyPdf(): File {
+    private fun createDummyPdf(context: Context): File {
+        PDFBoxResourceLoader.init(context)
         val file = File.createTempFile("dummy", ".pdf")
         file.deleteOnExit()
-        val document = Document()
-        PdfWriter.getInstance(document, FileOutputStream(file))
-        document.open()
-        document.add(Paragraph("Page 1"))
-        document.newPage()
-        document.add(Paragraph("Page 2"))
-        document.newPage()
-        document.add(Paragraph("Page 3"))
-        document.close()
+        PDDocument().use { doc ->
+            listOf("Page 1", "Page 2", "Page 3").forEach { label ->
+                val page = PDPage(PDRectangle.A4)
+                doc.addPage(page)
+                PDPageContentStream(doc, page).use { cs ->
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 12f)
+                    cs.newLineAtOffset(50f, 750f)
+                    cs.showText(label)
+                    cs.endText()
+                }
+            }
+            doc.save(file)
+        }
         return file
     }
 
     @Test
     fun testSplitPdf_invalidRange_startPageLessThanOne() {
         val context = RuntimeEnvironment.getApplication()
-        val pdfFile = createDummyPdf()
+        val pdfFile = createDummyPdf(context)
         val uri = Uri.fromFile(pdfFile)
 
         val outputStream = ByteArrayOutputStream()
@@ -52,7 +60,7 @@ class PdfUtilsSplitTest {
     @Test
     fun testSplitPdf_invalidRange_endPageGreaterThanTotal() {
         val context = RuntimeEnvironment.getApplication()
-        val pdfFile = createDummyPdf()
+        val pdfFile = createDummyPdf(context)
         val uri = Uri.fromFile(pdfFile)
 
         val outputStream = ByteArrayOutputStream()
@@ -66,7 +74,7 @@ class PdfUtilsSplitTest {
     @Test
     fun testSplitPdf_invalidRange_startPageGreaterThanEndPage() {
         val context = RuntimeEnvironment.getApplication()
-        val pdfFile = createDummyPdf()
+        val pdfFile = createDummyPdf(context)
         val uri = Uri.fromFile(pdfFile)
 
         val outputStream = ByteArrayOutputStream()
@@ -80,7 +88,7 @@ class PdfUtilsSplitTest {
     @Test
     fun testSplitPdf_validRange_doesNotThrow() {
         val context = RuntimeEnvironment.getApplication()
-        val pdfFile = createDummyPdf()
+        val pdfFile = createDummyPdf(context)
         val uri = Uri.fromFile(pdfFile)
 
         val outputStream = ByteArrayOutputStream()

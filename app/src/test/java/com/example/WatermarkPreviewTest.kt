@@ -19,10 +19,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.example.ui.theme.MyApplicationTheme
-import com.itextpdf.text.Document
-import com.itextpdf.text.Paragraph
-import com.itextpdf.text.pdf.PdfReader
-import com.itextpdf.text.pdf.PdfWriter
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -60,15 +63,17 @@ class WatermarkPreviewTest {
 
         @Implementation
         fun __constructor__(input: ParcelFileDescriptor) {
-            val reader = PdfReader(FileInputStream(input.fileDescriptor))
+            PDFBoxResourceLoader.init(ApplicationProvider.getApplicationContext())
             try {
-                if (reader.isEncrypted) throw SecurityException("Encrypted PDF")
-                pages = reader.numberOfPages.coerceAtLeast(1)
-                val rect = reader.getPageSize(1)
-                pageW = rect.width.toInt().coerceAtLeast(100)
-                pageH = rect.height.toInt().coerceAtLeast(100)
-            } finally {
-                reader.close()
+                PDDocument.load(FileInputStream(input.fileDescriptor)).use { doc ->
+                    if (doc.isEncrypted) throw SecurityException("Encrypted PDF")
+                    pages = doc.numberOfPages.coerceAtLeast(1)
+                    val rect = doc.getPage(0).mediaBox
+                    pageW = rect.width.toInt().coerceAtLeast(100)
+                    pageH = rect.height.toInt().coerceAtLeast(100)
+                }
+            } catch (_: InvalidPasswordException) {
+                throw SecurityException("Encrypted PDF")
             }
         }
 
@@ -132,16 +137,21 @@ class WatermarkPreviewTest {
     }
 
     private fun createPdf(name: String, pages: Int): Uri {
+        PDFBoxResourceLoader.init(appContext)
         val file = File(tempDir, name)
-        val doc = Document()
-        FileOutputStream(file).use { fos ->
-            PdfWriter.getInstance(doc, fos)
-            doc.open()
-            for (page in 1..pages) {
-                if (page > 1) doc.newPage()
-                doc.add(Paragraph("Flipp Watermark Preview Page $page"))
+        PDDocument().use { doc ->
+            for (pageNum in 1..pages) {
+                val page = PDPage(PDRectangle.A4)
+                doc.addPage(page)
+                PDPageContentStream(doc, page).use { cs ->
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 12f)
+                    cs.newLineAtOffset(48f, 750f)
+                    cs.showText("Flipp Watermark Preview Page $pageNum")
+                    cs.endText()
+                }
             }
-            doc.close()
+            doc.save(file)
         }
         return Uri.fromFile(file)
     }

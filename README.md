@@ -36,7 +36,7 @@ Flipp is a native Android application built with **Kotlin** and **Jetpack Compos
 
 Most mobile document utilities route sensitive PDFs, receipts, contracts, and identity photos through remote web servers or lock basic tasks behind subscriptions and accounts. Flipp reverses that model:
 
-- **Native Android, Not a Web Wrapper:** Every workflow executes natively on Android using `PdfRenderer`, `Bitmap`/`Canvas`, CameraX, ExifInterface, iTextG, and SpongyCastle. Nothing runs in a WebView or requires a browser or backend API.
+- **Native Android, Not a Web Wrapper:** Every workflow executes natively on Android using `PdfRenderer`, `Bitmap`/`Canvas`, CameraX, ExifInterface, PdfBox-Android (`2.0.27.0`), and Bouncy Castle (`1.87`). Nothing runs in a WebView or requires a browser or backend API.
 - **17 Implemented Offline Tools:** Covers document scanning, format conversion, page organization, AES-256 encryption/decryption, digital signatures, watermarks, page numbering, and freehand PDF annotations.
 - **Zero External Services:** No analytics, crash reporters, ad SDKs, remote font downloads, cloud sync, or authentication backends exist anywhere in the codebase.
 - **Candy Brutalism Design System:** High-contrast `2dp` `#111111` ink borders, hard-offset shadows, pastel candy accents, responsive phone/tablet navigation (`BottomNavBar` under `600dp`, `NavigationRail` at `600dp+`), and locally bundled static **Bricolage Grotesque** and **Red Hat Mono** fonts.
@@ -80,8 +80,8 @@ All 17 tools below are registered in `FlippToolCatalog.kt` and routed in `MainAc
 | :--- | :--- | :--- | :--- | :--- |
 | **PDF Scanner** | `pdf_scanner` (`PdfScannerScreen`) | Device camera (CameraX) and/or SAF multi-import (`PDF`, `JPG`, `PNG`, `WEBP`) | Real-time Sobel edge detection (`DocumentEdgeDetector`), optional hands-free stability capture, flash (`Off`/`Auto`/`On`), 4-corner projective homography unwarping (`PerspectiveTransformer`), 90° rotation, EXIF correction, presets (`Original`, `Document`, `Grayscale`, `B&W`), manual sliders (`Brightness`, `Contrast`, `Sharpness`, `Threshold`), multi-page reorder/duplicate/replace/delete, freehand pen/eraser with 40-step undo/redo | Fixed **A4 (`595 × 842 pt`)** `.pdf` (preserving aspect ratio + vector ink), `.jpg`/`.png` single image, or uncompressed `.zip` via SAF or `FileProvider` Share Sheet |
 | **PDF to Images** | `pdf_png` (`PdfToPngScreen`) | Single `.pdf` via SAF | Native `PdfRenderer` rasterization to `PNG` (`Deflater.NO_COMPRESSION`) or `JPG` (`85%` quality) at `1x`, `2x`, or `3x` scale via `PdfUtils.convertPdfToImages` | `.zip` archive of page PNG or JPG images |
-| **Images to PDF** | `image_pdf` (`ImagesToPdfScreen`) | Multiple images via SAF (`OpenMultipleDocuments`) | Reorderable image queue with `A4`, `Letter`, or `Auto` page sizing via iTextG | `.pdf` |
-| **PDF to Word** | `pdf_word` (`PdfToWordScreen`) | Single `.pdf` via SAF | Extracts embedded digital text via `PdfTextExtractor` and builds an offline OOXML ZIP (`[Content_Types].xml`, `_rels/.rels`, `word/document.xml`) | `.docx` (text paragraphs only; no OCR or layout reconstruction) |
+| **Images to PDF** | `image_pdf` (`ImagesToPdfScreen`) | Multiple images via SAF (`OpenMultipleDocuments`) | Reorderable image queue with `A4`, `Letter`, or `Auto` page sizing via PdfBox-Android | `.pdf` |
+| **PDF to Word** | `pdf_word` (`PdfToWordScreen`) | Single `.pdf` via SAF | Extracts embedded digital text via `PDFTextStripper` and builds an offline OOXML ZIP (`[Content_Types].xml`, `_rels/.rels`, `word/document.xml`) | `.docx` (text paragraphs only; no OCR or layout reconstruction) |
 | **PDF to Text** | `pdf_text` (`PdfToTextScreen`) | Single `.pdf` via SAF | Extracts selectable embedded text page-by-page with live preview and clipboard copy; writes directly to SAF with zero temp files | Clipboard text or `.txt` |
 | **Text to PDF** | `text_pdf` (`TextToPdfScreen`) | Typed or pasted text | Configurable page size (`A4`, `Letter`), margins (`Small`, `Normal`, `Large`), font size (`8pt`–`24pt`), and alignment (`Left`, `Center`, `Right`, `Justified`) | `.pdf` |
 
@@ -89,9 +89,9 @@ All 17 tools below are registered in `FlippToolCatalog.kt` and routed in `MainAc
 
 | Tool | Screen Key & Composable | Input | Controls & Processing | Output |
 | :--- | :--- | :--- | :--- | :--- |
-| **Compress PDF** | `compress_pdf` (`CompressPdfScreen`) | Single `.pdf` via SAF | Applies iTextG full object-stream compression (`PdfStamper.setFullCompression()`, `compressionLevel = 9`) and displays before/after file sizes | `.pdf` |
-| **Merge PDFs** | `merge_pdf` (`MergePdfScreen`) | Multiple `.pdf` files (`OpenMultipleDocuments`) | Sequential page merging via `PdfCopy` with explicit `freeReader()` memory release | `.pdf` |
-| **Split PDF** | `split_pdf` (`SplitPdfScreen`) | Single `.pdf` via SAF | Inclusive `startPage..endPage` extraction validated against document page count via `PdfCopy` | `.pdf` |
+| **Compress PDF** | `compress_pdf` (`CompressPdfScreen`) | Single `.pdf` via SAF | Uses `PdfCompressionEngine` to re-encode oversized raster images with adaptive JPEG quality/downsampling and clean compressed PDF streams, displaying before/after file sizes | `.pdf` |
+| **Merge PDFs** | `merge_pdf` (`MergePdfScreen`) | Multiple `.pdf` files (`OpenMultipleDocuments`) | Sequential page merging via `PDFMergerUtility` with temp-file-only paging (`MemoryUsageSetting.setupTempFileOnly`) | `.pdf` |
+| **Split PDF** | `split_pdf` (`SplitPdfScreen`) | Single `.pdf` via SAF | Inclusive `startPage..endPage` extraction validated against document page count via PdfBox `Splitter` / `PDDocument` | `.pdf` |
 | **Rearrange PDF** | `rearrange_pdf` (`RearrangePdfScreen`) | Single `.pdf` via SAF | Visual thumbnail grid for reordering pages before export via `PdfUtils.reorderPdfPages` | `.pdf` |
 | **Delete Pages** | `delete_pdf` (`DeletePdfPagesScreen`) | Single `.pdf` via SAF | Visual thumbnail selection to exclude unwanted pages via `PdfUtils.deletePdfPages` | `.pdf` |
 
@@ -99,7 +99,7 @@ All 17 tools below are registered in `FlippToolCatalog.kt` and routed in `MainAc
 
 | Tool | Screen Key & Composable | Input | Controls & Processing | Output |
 | :--- | :--- | :--- | :--- | :--- |
-| **Protect PDF** | `protect_pdf` (`ProtectPdfScreen`) | Single `.pdf` via SAF | Encrypts with user password using 256-bit AES (`PdfWriter.ENCRYPTION_AES_256`) backed by SpongyCastle (`scprov-jdk15on`, `scpkix-jdk15on`) | Encrypted `.pdf` |
+| **Protect PDF** | `protect_pdf` (`ProtectPdfScreen`) | Single `.pdf` via SAF | Encrypts with user/owner password using AES-256 Revision 6 (`StandardProtectionPolicy`, `encryptionKeyLength = 256`) backed by Bouncy Castle `1.87` | Encrypted `.pdf` |
 | **Unlock PDF** | `unlock_pdf` (`UnlockPdfScreen`) | Password-protected `.pdf` via SAF | Local decryption with user-supplied password via `PdfUtils.unlockPdf` | Unencrypted `.pdf` |
 | **Sign PDF** | `sign_pdf` (`SignPdfScreen`) | Single `.pdf` (+ optional signature image via SAF) | Draw freehand signature, type italic-serif signature, or import a signature image (with session-only saved signatures); select target page and stamp overlay via `PdfUtils.signPdf` | Signed `.pdf` |
 
@@ -184,8 +184,8 @@ All versions are centralized in [`gradle/libs.versions.toml`](gradle/libs.versio
 | `androidx.lifecycle:lifecycle-runtime-ktx` / `runtime-compose` / `viewmodel-compose` | `2.8.7` | Lifecycle-aware state collection and `ViewModel` scoping (`PdfScannerViewModel`, `EditPdfAnnotationViewModel`) |
 | `androidx.core:core-ktx` | `1.18.0` | `FileProvider`, `IntentCompat`, and AndroidX KTX extensions |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-android` / `core` | `1.10.2` | Off-main-thread file I/O, PDF processing, and bitmap rendering (`Dispatchers.IO` / `Dispatchers.Default`) |
-| `com.itextpdf:itextg` | `5.5.10` | PDF creation, merging, splitting, reordering, page deletion, page numbering, text extraction, object-stream compression, vector annotation stamping, and AES-256 encryption |
-| `com.madgag:scprov-jdk15on`, `scpkix-jdk15on` & `sc-light-jdk15on` *(transitive)* | `1.47.0.2` | SpongyCastle JCE/PKIX/lightweight crypto providers required by iTextG for AES-256 PDF protection and decryption |
+| `com.tom-roush:pdfbox-android` | `2.0.27.0` | PDF creation, merging, splitting, reordering, page deletion, page numbering, text extraction, object/image stream compression, vector annotation stamping, and RC4/AES-128/AES-256 (R=5/R=6) decryption & R=6 encryption |
+| `org.bouncycastle:bcprov-jdk15to18` / `bcpkix-jdk15to18` / `bcutil-jdk15to18` | `1.87` | Modern Bouncy Castle JCE/PKIX/ASN.1 providers backing AES-256 R=6 protection and decryption in PdfBox-Android |
 | `androidx.camera:camera-core` / `camera2` / `lifecycle` / `view` | `1.4.2` | Offline CameraX viewfinder (`PreviewView`), still image capture (`ImageCapture`), and live YUV frame analysis (`ImageAnalysis`) for PDF Scanner |
 | `androidx.exifinterface:exifinterface` | `1.3.7` | Reads camera/gallery EXIF orientation tags so scanned and imported images render upright |
 
@@ -222,7 +222,7 @@ flowchart TB
     end
 
     subgraph ENGINE["Offline Processing Engines"]
-        PDF[PdfUtils<br/>iTextG + SpongyCastle + PdfRenderer]
+        PDF[PdfUtils & PdfCompressionEngine<br/>PdfBox-Android + Bouncy Castle + PdfRenderer]
         IMG[ImageUtils<br/>Bitmap + Canvas + Matrix]
         SCANENG[Scanner Engine<br/>DocumentEdgeDetector, PerspectiveTransformer,<br/>DocumentImageProcessor, ScannerPdfEngine, ScannerShareHelper]
         GEO[EditPdfAnnotationGeometry<br/>PageViewport & PdfPageGeometry]
@@ -288,7 +288,7 @@ Flipp/
 │       │   ├── AndroidManifest.xml          # CAMERA (optional), allowBackup=false, FileProvider
 │       │   ├── java/com/example/
 │       │   │   ├── MainActivity.kt          # Entry point, adaptive shell, 17-tool + licenses router
-│       │   │   ├── PdfUtils.kt              # Core iTextG + PdfRenderer PDF engine
+│       │   │   ├── PdfUtils.kt              # Core PdfBox-Android + PdfRenderer PDF engine
 │       │   │   ├── ImageUtils.kt            # Canvas/Matrix image watermarking engine
 │       │   │   ├── FileUtils.kt             # SAF filename and file-size helpers
 │       │   │   ├── ScratchFileManager.kt    # Confined temp file lifecycle & cleanup
@@ -453,7 +453,7 @@ Because Flipp is a native Android application (not a web app), compatibility dep
 
 - **Bounded Bitmap Decoding:** `ImageUtils`, `DocumentImageProcessor`, and thumbnail loaders read image bounds first (`inJustDecodeBounds = true`) and compute power-of-2 `inSampleSize` values before allocating pixel buffers.
 - **Matrix Transformations Over Intermediate Copies:** `ImageUtils` and `PerspectiveTransformer.rotateBitmap` apply `Matrix` transforms directly on `Canvas.drawBitmap` to reduce heap spikes and GC pressure, and recycle transient bitmaps explicitly.
-- **Reader Eviction & Fast ZIP Packaging:** `PdfUtils.mergePdfs` frees each imported `PdfReader` via `copy.freeReader(reader)`. PNG ZIP exports (`PdfUtils.convertPdfToPngZip`, `ScannerPdfEngine`) use `Deflater.NO_COMPRESSION` because PNG streams are already DEFLATE-compressed.
+- **Disk-Staged Paging & Fast ZIP Packaging:** PDF operations use temp-file-only paging (`MemoryUsageSetting.setupTempFileOnly`) inside `ScratchFileManager` rather than holding entire documents in JVM heap. PNG ZIP exports (`PdfUtils.convertPdfToPngZip`, `ScannerPdfEngine`) use `Deflater.NO_COMPRESSION` because PNG streams are already DEFLATE-compressed.
 - **Non-Blocking UI:** Heavy PDF I/O, perspective unwarping, and image enhancement execute on `Dispatchers.IO` / `Dispatchers.Default`, keeping the Compose UI thread responsive.
 - **Safe Logging:** `AppLogger` wraps Android logging and repository policy prohibits logging file contents, passwords, or user file paths.
 
@@ -498,10 +498,10 @@ git push origin v1.0.1
 ## 15. Security Considerations
 
 - **No Network Attack Surface:** With zero internet permissions and zero networking libraries, Flipp cannot exfiltrate user documents over the network.
-- **AES-256 Encryption:** `Protect PDF` uses `PdfWriter.ENCRYPTION_AES_256` via iTextG and SpongyCastle (`1.47.0.2`).
+- **AES-256 R=6 Encryption:** `Protect PDF` uses `StandardProtectionPolicy` with `encryptionKeyLength = 256` (AES-256 Revision 6) via PdfBox-Android (`2.0.27.0`) and Bouncy Castle (`1.87`), enforcing owner-password privileges on unlock and zeroing credential buffers after use.
 - **Path Traversal & Symlink Defense:** `ScratchFileManager` validates filename prefixes/suffixes against strict regex allowlists, verifies canonical parent directory containment (`validateChildPath`), and detects/unlinks symbolic links via `Files.isSymbolicLink` without traversing targets.
-- **Zero Suppressed Crypto Warnings in R8:** `app/proguard-rules.pro` does not suppress missing-class warnings for `org.spongycastle` or `com.itextpdf`.
-- **Important Security Caveat:** `scprov-jdk15on` / `scpkix-jdk15on` `1.47.0.2` and `itextg:5.5.10` are legacy Java libraries no longer receiving upstream security patches. While offline execution eliminates remote network exploitation, untrusted or deliberately malformed local PDFs are parsed by legacy ASN.1/PDF parser code. See [`SECURITY.md`](SECURITY.md) for private vulnerability reporting.
+- **Minimal Codec Rules in R8:** `app/proguard-rules.pro` only ignores optional runtime-guarded `com.gemalto.jp2.JP2Decoder` / `JP2Encoder` classes and does not suppress missing-class warnings for PDF or Bouncy Castle crypto classes.
+- **Local Untrusted Input Boundary:** While offline execution eliminates remote network exploitation, untrusted or malformed local PDFs are parsed locally inside confined scratch directories. See [`SECURITY.md`](SECURITY.md) for private vulnerability reporting.
 
 ---
 
@@ -511,9 +511,9 @@ Based on direct code inspection:
 
 1. **No Optical Character Recognition (OCR):** `PDF to Text`, `PDF to Word`, and `PDF Scanner` do not include OCR. Text extraction works only on PDFs containing embedded digital text streams.
 2. **Edit PDF Is Overlay-Only:** `Edit PDF` adds new freehand strokes, highlights, shapes (`Rectangle`, `Circle`, `Arrow`), and draggable floating text notes with undo/redo on top of pages; it cannot detect or inline-edit pre-existing PDF text streams.
-3. **Compress PDF Compression Scope:** `PdfUtils.compressPdf` applies lossless iTextG level-9 object-stream compression (no lossy image downsampling) and sets global static `PdfReader.unethicalreading = true` in `PdfUtils.kt`.
+3. **Compress PDF Compression Scope:** `PdfCompressionEngine` recompresses eligible oversized raster images and writes cleaned PDF streams while skipping unsupported/encrypted structures safely.
 4. **PDF to Word Scope:** Generates a clean paragraph-only `.docx` from extracted text; tables, multi-column layouts, embedded images, and custom fonts are not reconstructed.
-5. **On-Device Memory Bounds:** Processing very large documents (hundreds of high-DPI pages or many 50MP+ photos) is bounded by device RAM.
+5. **On-Device Memory Bounds:** Processing very large documents (hundreds of high-DPI pages or many 50MP+ photos) is bounded by device RAM, though temp-file-only paging and streaming reduce peak heap pressure for 50–100 MB, 100-page PDFs.
 6. **External Hosting & Play Store Readiness:** `store-assets/` contains a 512×512 icon, 1024×500 feature graphic, listing copy, and static `privacy-policy.html`, but still requires genuine Android phone screenshots, a publicly hosted HTTPS Privacy Policy URL, and maintainer configuration of the live GitHub repository URL (`flipp_source_repository_url` in `strings.xml`) before public store submission.
 7. **Physical Device Verification:** Container/CI verification runs JVM and Robolectric tests only; on-device verification of CameraX, R8 release builds on ART, and OEM SAF providers must be performed on physical devices or emulators.
 
@@ -521,8 +521,6 @@ Based on direct code inspection:
 
 ## 17. Roadmap
 
-- **PDF Engine Modernization (Future Phase):** Evaluating migration from AGPL-3.0 `itextg:5.5.10` + legacy SpongyCastle `1.47.0.2` via isolated `PdfEnginePilotFlags`.
-- **Compress PDF Enhancements:** Optional lossy image downsampling presets and isolating `PdfReader.unethicalreading` usage.
 - **Offline On-Device OCR (Future):** Optional local text recognition for scanned documents without cloud uploads.
 - **Tool Chaining (Future):** Passing outputs directly between Flipp utilities without intermediate user save/re-pick steps.
 
@@ -551,7 +549,7 @@ Flipp is free software licensed under the **GNU Affero General Public License, V
 
 Complete dependency inventories (all 108 release runtime artifacts, native `.so` binaries, test-only dependencies), compatibility notes, and verbatim license texts are maintained in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and bundled inside the app under **Settings → Open-Source Licenses & Notices**. Notable components include:
 
-- **iTextG (`com.itextpdf:itextg:5.5.10`):** **GNU AGPL-3.0** (with Section 7(a) & 7(b) additions; includes embedded `NOTICE.txt` attributions for Adobe XMP, Sun/JAI codecs, LIBTIFF, Unicode Data Files, and Deutsche Bahn).
-- **SpongyCastle (`com.madgag:scprov-jdk15on`, `scpkix-jdk15on`, `sc-light-jdk15on` `1.47.0.2`):** **MIT / Bouncy Castle License**.
+- **PdfBox-Android (`com.tom-roush:pdfbox-android:2.0.27.0`):** **Apache License, Version 2.0**.
+- **Bouncy Castle (`org.bouncycastle:bcprov-jdk15to18`, `bcpkix-jdk15to18`, `bcutil-jdk15to18` `1.87`):** **MIT / Bouncy Castle License**.
 - **AndroidX, Jetpack Compose, Material 3, CameraX (`libimage_processing_util_jni.so`, `libsurface_util_jni.so`), ExifInterface, Graphics-Path (`libandroidx.graphics.path.so`), Kotlin Stdlib & Kotlinx Coroutines:** **Apache License, Version 2.0**.
 - **Bricolage Grotesque & Red Hat Mono Fonts:** Bundled locally as static `.ttf` files under the **SIL Open Font License 1.1** (`Bricolage Grotesque Project Authors`, `Red Hat Project Authors`).

@@ -26,11 +26,14 @@ import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
-import com.itextpdf.text.Document
-import com.itextpdf.text.Font
-import com.itextpdf.text.Paragraph
-import com.itextpdf.text.pdf.PdfReader
-import com.itextpdf.text.pdf.PdfWriter
+import androidx.test.core.app.ApplicationProvider
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -69,15 +72,17 @@ class PlayStoreAssetsCaptureTest {
 
         @Implementation
         fun __constructor__(input: ParcelFileDescriptor) {
-            val reader = PdfReader(FileInputStream(input.fileDescriptor))
+            PDFBoxResourceLoader.init(ApplicationProvider.getApplicationContext())
             try {
-                if (reader.isEncrypted) throw SecurityException("Encrypted PDF")
-                pages = reader.numberOfPages.coerceAtLeast(1)
-                val rect = reader.getPageSize(1)
-                pageW = rect.width.toInt().coerceAtLeast(100)
-                pageH = rect.height.toInt().coerceAtLeast(100)
-            } finally {
-                reader.close()
+                PDDocument.load(FileInputStream(input.fileDescriptor)).use { doc ->
+                    if (doc.isEncrypted) throw SecurityException("Encrypted PDF")
+                    pages = doc.numberOfPages.coerceAtLeast(1)
+                    val rect = doc.getPage(0).mediaBox
+                    pageW = rect.width.toInt().coerceAtLeast(100)
+                    pageH = rect.height.toInt().coerceAtLeast(100)
+                }
+            } catch (_: InvalidPasswordException) {
+                throw SecurityException("Encrypted PDF")
             }
         }
 
@@ -135,20 +140,24 @@ class PlayStoreAssetsCaptureTest {
     val composeTestRule = createComposeRule()
 
     private fun createSamplePdf(name: String, lines: List<String>): Uri {
+        PDFBoxResourceLoader.init(ApplicationProvider.getApplicationContext())
         val dir = File("build/tmp/play_store_sample_pdfs").apply { mkdirs() }
         val file = File(dir, name)
-        val doc = Document()
-        FileOutputStream(file).use { fos ->
-            PdfWriter.getInstance(doc, fos)
-            doc.open()
-            val headingFont = Font(Font.FontFamily.HELVETICA, 18f, Font.BOLD)
-            val bodyFont = Font(Font.FontFamily.HELVETICA, 12f, Font.NORMAL)
-            lines.forEachIndexed { idx, line ->
-                val p = Paragraph(line, if (idx == 0) headingFont else bodyFont)
-                p.spacingAfter = if (idx == 0) 14f else 8f
-                doc.add(p)
+        PDDocument().use { doc ->
+            val page = PDPage(PDRectangle.A4)
+            doc.addPage(page)
+            PDPageContentStream(doc, page).use { cs ->
+                var y = 760f
+                lines.forEachIndexed { idx, line ->
+                    cs.beginText()
+                    cs.setFont(if (idx == 0) PDType1Font.HELVETICA_BOLD else PDType1Font.HELVETICA, if (idx == 0) 18f else 12f)
+                    cs.newLineAtOffset(48f, y)
+                    cs.showText(line)
+                    cs.endText()
+                    y -= if (idx == 0) 32f else 20f
+                }
             }
-            doc.close()
+            doc.save(file)
         }
         return Uri.fromFile(file)
     }

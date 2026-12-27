@@ -1,7 +1,6 @@
 package com.example
 
-import com.itextpdf.text.exceptions.BadPasswordException
-import com.itextpdf.text.exceptions.InvalidPdfException
+import com.example.pdfengine.PdfPasswordException
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,7 +11,7 @@ class UnlockPdfValidationTest {
     @Test
     fun badPasswordWithBlankInputPromptsForOpenPassword() {
         val result = classifyUnlockFailure(
-            throwable = BadPasswordException("Bad user password"),
+            throwable = PdfPasswordException("Bad user password"),
             passwordWasBlank = true
         )
         assertTrue(result.isPasswordError)
@@ -22,7 +21,7 @@ class UnlockPdfValidationTest {
     @Test
     fun badPasswordWithNonBlankInputReportsIncorrectPassword() {
         val result = classifyUnlockFailure(
-            throwable = BadPasswordException("Bad user password"),
+            throwable = PdfPasswordException("Bad user password"),
             passwordWasBlank = false
         )
         assertTrue(result.isPasswordError)
@@ -42,7 +41,7 @@ class UnlockPdfValidationTest {
     @Test
     fun invalidOrCorruptPdfIsNotMisclassifiedAsPasswordError() {
         val invalid = classifyUnlockFailure(
-            throwable = InvalidPdfException("PDF header signature not found."),
+            throwable = IOException("PDF header signature not found."),
             passwordWasBlank = false
         )
         assertFalse(invalid.isPasswordError)

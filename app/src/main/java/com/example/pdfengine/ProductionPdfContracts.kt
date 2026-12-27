@@ -4,27 +4,26 @@ import android.content.Context
 import android.net.Uri
 import com.example.PdfOperationError
 import java.io.Closeable
+import java.io.IOException
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.StandardCharsets
 import java.util.Arrays
 
+class PdfPasswordException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+class PdfUnsupportedEncryptionException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
 /**
- * PDF backend identifiers currently available inside `:app` for the Phase 4B pilot seam.
- *
- * QPDF is intentionally absent until native NDK and 16 KB page-alignment gates pass (Phase 5).
+ * Active PDF engine backend identifier for `:app`.
  */
 enum class ProductionPdfBackend {
-    ITEXTG,
     PDFBOX_ANDROID
 }
 
 /**
- * Narrow set of read-only operations approved for Phase 4B.1 pilot evaluation.
- *
- * Production decryption/unlocking (Phase 4B.3), compression, structural edits,
- * signing, stamping, and authoring are explicitly excluded from Phase 4B.1.
+ * Operations exposed on [PilotPdfEngineAdapter] / [PdfBoxProductionAdapter].
  */
 enum class PilotPdfOperation {
     INSPECT_METADATA,

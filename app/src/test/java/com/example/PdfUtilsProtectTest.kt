@@ -1,13 +1,15 @@
 package com.example
 
 import android.net.Uri
-import com.itextpdf.text.Document
-import com.itextpdf.text.Paragraph
-import com.itextpdf.text.exceptions.BadPasswordException
-import com.itextpdf.text.exceptions.InvalidPdfException
-import com.itextpdf.text.pdf.PdfReader
-import com.itextpdf.text.pdf.PdfWriter
-import com.itextpdf.text.pdf.parser.PdfTextExtractor
+import com.example.pdfengine.PdfBoxDocumentEngine
+import com.example.pdfengine.PdfPasswordException
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -26,18 +28,24 @@ import java.io.FileOutputStream
 class PdfUtilsProtectTest {
 
     private fun createDummyPdf(pages: List<String> = listOf("Page 1: Confidential content", "Page 2: Sensitive financial data")): File {
+        val context = RuntimeEnvironment.getApplication()
+        PdfBoxDocumentEngine.ensureInitialized(context)
         val file = File.createTempFile("dummy_protect", ".pdf")
         file.deleteOnExit()
-        val document = Document()
-        PdfWriter.getInstance(document, FileOutputStream(file))
-        document.open()
-        for ((index, text) in pages.withIndex()) {
-            if (index > 0) {
-                document.newPage()
+        PDDocument().use { document ->
+            for (text in pages) {
+                val page = PDPage(PDRectangle.A4)
+                document.addPage(page)
+                PDPageContentStream(document, page).use { cs ->
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 12f)
+                    cs.newLineAtOffset(50f, 750f)
+                    cs.showText(text)
+                    cs.endText()
+                }
             }
-            document.add(Paragraph(text))
+            document.save(file)
         }
-        document.close()
         return file
     }
 
@@ -48,10 +56,6 @@ class PdfUtilsProtectTest {
         return file
     }
 
-    /**
-     * Requirement 1 & 8: Protect an ordinary PDF with a password and verify resulting PDF
-     * opens with correct password and contains expected pages and text.
-     */
     @Test
     fun test1_protectOrdinaryPdfWithPassword_createsEncryptedPdfWithExpectedPages() {
         val context = RuntimeEnvironment.getApplication()
@@ -75,31 +79,23 @@ class PdfUtilsProtectTest {
 
         assertTrue("Protected file must exist and have non-zero size", outputFile.length() > 0)
 
-        // Attempting to open without password should throw BadPasswordException
-        assertThrows(BadPasswordException::class.java) {
-            PdfReader(outputFile.absolutePath)
+        assertThrows(InvalidPasswordException::class.java) {
+            PDDocument.load(outputFile).close()
         }
 
-        // Opening with correct password should succeed
-        val reader = PdfReader(outputFile.absolutePath, password.toByteArray())
-        try {
-            assertNotNull(reader)
-            assertTrue("PDF must report isEncrypted = true", reader.isEncrypted)
-            assertEquals("Page count must match original", 2, reader.numberOfPages)
+        PDDocument.load(outputFile, password).use { doc ->
+            assertNotNull(doc)
+            assertTrue("PDF must report isEncrypted = true", doc.isEncrypted)
+            assertEquals("Page count must match original", 2, doc.numberOfPages)
 
-            // Requirement 8: Verify content integrity of all pages
-            val page1Text = PdfTextExtractor.getTextFromPage(reader, 1).trim()
-            val page2Text = PdfTextExtractor.getTextFromPage(reader, 2).trim()
-            assertTrue("Page 1 text must match original", page1Text.contains("Page 1: Confidential content"))
-            assertTrue("Page 2 text must match original", page2Text.contains("Page 2: Sensitive financial data"))
-        } finally {
-            reader.close()
+            val stripper = PDFTextStripper()
+            stripper.startPage = 1; stripper.endPage = 1
+            assertTrue("Page 1 text must match original", stripper.getText(doc).contains("Page 1: Confidential content"))
+            stripper.startPage = 2; stripper.endPage = 2
+            assertTrue("Page 2 text must match original", stripper.getText(doc).contains("Page 2: Sensitive financial data"))
         }
     }
 
-    /**
-     * Requirement 2: Open the protected PDF with the correct password.
-     */
     @Test
     fun test2_openProtectedPdfWithCorrectPassword() {
         val context = RuntimeEnvironment.getApplication()
@@ -112,18 +108,12 @@ class PdfUtilsProtectTest {
             PdfUtils.protectPdf(context, Uri.fromFile(inputFile), password, fos)
         }
 
-        val reader = PdfReader(outputFile.absolutePath, password.toByteArray())
-        try {
-            assertTrue(reader.isEncrypted)
-            assertEquals(2, reader.numberOfPages)
-        } finally {
-            reader.close()
+        PDDocument.load(outputFile, password).use { doc ->
+            assertTrue(doc.isEncrypted)
+            assertEquals(2, doc.numberOfPages)
         }
     }
 
-    /**
-     * Requirement 3: Reject an incorrect password gracefully.
-     */
     @Test
     fun test3_rejectIncorrectPasswordGracefully() {
         val context = RuntimeEnvironment.getApplication()
@@ -136,20 +126,15 @@ class PdfUtilsProtectTest {
             PdfUtils.protectPdf(context, Uri.fromFile(inputFile), password, fos)
         }
 
-        // 1. Unsupplied password
-        assertThrows(BadPasswordException::class.java) {
-            PdfReader(outputFile.absolutePath)
+        assertThrows(InvalidPasswordException::class.java) {
+            PDDocument.load(outputFile).close()
         }
 
-        // 2. Incorrect password
-        assertThrows(BadPasswordException::class.java) {
-            PdfReader(outputFile.absolutePath, "WrongPassword".toByteArray())
+        assertThrows(InvalidPasswordException::class.java) {
+            PDDocument.load(outputFile, "WrongPassword").close()
         }
     }
 
-    /**
-     * Requirement 5: Handle an invalid or corrupted PDF gracefully.
-     */
     @Test
     fun test5_handleInvalidOrCorruptedPdf() {
         val context = RuntimeEnvironment.getApplication()
@@ -165,10 +150,6 @@ class PdfUtilsProtectTest {
         }
     }
 
-    /**
-     * Requirement 6: Handle an already encrypted PDF.
-     * Attempting to encrypt an already encrypted PDF with protectPdf throws BadPasswordException.
-     */
     @Test
     fun test6_handleAlreadyEncryptedPdf() {
         val context = RuntimeEnvironment.getApplication()
@@ -184,31 +165,23 @@ class PdfUtilsProtectTest {
         val outputSecondFile = File.createTempFile("second_protected", ".pdf")
         outputSecondFile.deleteOnExit()
 
-        // Calling protectPdf on an already encrypted PDF must fail gracefully with BadPasswordException (or Exception)
-        assertThrows(BadPasswordException::class.java) {
+        assertThrows(PdfPasswordException::class.java) {
             FileOutputStream(outputSecondFile).use { fos ->
                 PdfUtils.protectPdf(context, Uri.fromFile(protectedFile), "second_password_2", fos)
             }
         }
     }
 
-    /**
-     * Requirement 7: Handle unsupported encryption or malformed PDF gracefully without crashing JVM.
-     */
     @Test
     fun test7_handleUnsupportedOrMalformedEncryptionGracefully() {
         val context = RuntimeEnvironment.getApplication()
         val corruptFile = createCorruptedFile()
         val corruptUri = Uri.fromFile(corruptFile)
 
-        // isPdfEncrypted must return false safely without LinkageError or crash
         val isEncrypted = PdfUtils.isPdfEncrypted(context, corruptUri)
         assertFalse("Corrupted file is not a valid encrypted PDF", isEncrypted)
     }
 
-    /**
-     * Validation: Empty password must be rejected.
-     */
     @Test
     fun testProtectPdf_emptyPassword_throwsIllegalArgumentException() {
         val context = RuntimeEnvironment.getApplication()
@@ -223,9 +196,6 @@ class PdfUtilsProtectTest {
         }
     }
 
-    /**
-     * Non-existent file URI handling.
-     */
     @Test
     fun testProtectPdf_nonExistentUri_throwsException() {
         val context = RuntimeEnvironment.getApplication()
@@ -245,9 +215,6 @@ class PdfUtilsProtectTest {
         }
     }
 
-    /**
-     * isPdfEncrypted correctly distinguishes plain vs encrypted PDFs.
-     */
     @Test
     fun testIsPdfEncrypted_detectsEncryptedAndUnencryptedPdfsCorrectly() {
         val context = RuntimeEnvironment.getApplication()

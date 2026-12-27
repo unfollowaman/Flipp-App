@@ -113,6 +113,8 @@ class PrivacySettingsComplianceTest {
         assertTrue(rawPolicy.contains("PdfBox-Android"))
         assertTrue(rawPolicy.contains("CameraX"))
         assertTrue(rawPolicy.contains("Bouncy Castle"))
+        assertFalse(rawPolicy.contains("iTextG"))
+        assertFalse(rawPolicy.contains("SpongyCastle"))
         assertTrue(rawPolicy.contains("zero network permissions", ignoreCase = true))
 
         val repoHtml = listOf(
@@ -125,5 +127,7 @@ class PrivacySettingsComplianceTest {
         assertTrue(htmlText.contains("PdfBox-Android (2.0.27.0)"))
         assertTrue(htmlText.contains("CameraX (1.4.2)"))
         assertTrue(htmlText.contains("Bouncy Castle (1.87)"))
+        assertFalse(htmlText.contains("iTextG"))
+        assertFalse(htmlText.contains("SpongyCastle"))
     }
 }

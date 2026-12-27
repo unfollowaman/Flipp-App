@@ -3,38 +3,26 @@ package com.example
 import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
-import com.example.pdfengine.ItextGProductionAdapter
 import com.example.pdfengine.PdfBoxProductionAdapter
-import com.example.pdfengine.PdfEncryptionScheme
-import com.example.pdfengine.PdfEnginePilotFlags
 import com.example.pdfengine.PilotPasswordCredential
 import com.example.pdfengine.ProductionPdfBackend
-import com.example.pdfengine.ProductionPdfEngineRouter
 import com.example.pdfengine.ProductionPdfResult
-import com.itextpdf.text.Document
-import com.itextpdf.text.PageSize
-import com.itextpdf.text.Paragraph
-import com.itextpdf.text.pdf.PdfArray
-import com.itextpdf.text.pdf.PdfDictionary
-import com.itextpdf.text.pdf.PdfName
-import com.itextpdf.text.pdf.PdfNumber
-import com.itextpdf.text.pdf.PdfReader
-import com.itextpdf.text.pdf.PdfStamper
-import com.itextpdf.text.pdf.PdfStream
-import com.itextpdf.text.pdf.PdfWriter
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.cos.COSArray
 import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.cos.COSStream
 import com.tom_roush.pdfbox.filter.FilterFactory
 import com.tom_roush.pdfbox.filter.MissingImageReaderException
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -65,9 +53,8 @@ import java.util.zip.DeflaterOutputStream
 import kotlin.system.measureNanoTime
 
 /**
- * Phase 4B.6 Workstreams C & F: JPX/JPEG 2000 preservation & decode boundary +
- * repeatable lifecycle, stress, cancellation, large PDF, and concurrent execution verification
- * (host JVM / Robolectric SDK 34 only — NOT Android ART runtime telemetry).
+ * JPX/JPEG 2000 preservation & decode boundary + repeatable lifecycle, stress,
+ * cancellation, large PDF, and concurrent execution verification (host JVM / Robolectric SDK 34).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -75,7 +62,6 @@ class Phase4B6JpxAndStressTest {
 
     private lateinit var context: Context
     private lateinit var workDir: File
-    private val itext = ItextGProductionAdapter()
     private val pdfBox = PdfBoxProductionAdapter()
 
     @Before
@@ -111,52 +97,44 @@ class Phase4B6JpxAndStressTest {
         flateWrapped: Boolean = false
     ): File {
         val target = File(workDir, name)
-        val src = File(workDir, "src_$name").also { out ->
-            FileOutputStream(out).use { fos ->
-                val d = Document(PageSize.A4)
-                PdfWriter.getInstance(d, fos)
-                d.open()
-                d.add(Paragraph(markerText))
-                d.close()
+        PDFBoxResourceLoader.init(context.applicationContext)
+        PDDocument().use { doc ->
+            val page = PDPage(PDRectangle.A4)
+            doc.addPage(page)
+            PDPageContentStream(doc, page).use { cs ->
+                cs.beginText()
+                cs.setFont(PDType1Font.HELVETICA, 12f)
+                cs.newLineAtOffset(48f, 750f)
+                cs.showText(markerText)
+                cs.endText()
             }
-        }
-        val reader = PdfReader(src.readBytes())
-        try {
-            FileOutputStream(target).use { out ->
-                val stamper = PdfStamper(reader, out)
-                val body = if (flateWrapped) {
-                    ByteArrayOutputStream().also { baos ->
-                        DeflaterOutputStream(baos).use { it.write(payload) }
-                    }.toByteArray()
+            val body = if (flateWrapped) {
+                ByteArrayOutputStream().also { baos ->
+                    DeflaterOutputStream(baos).use { it.write(payload) }
+                }.toByteArray()
+            } else {
+                payload
+            }
+            val stream = COSStream().apply {
+                setItem(COSName.TYPE, COSName.XOBJECT)
+                setItem(COSName.SUBTYPE, COSName.IMAGE)
+                setInt(COSName.WIDTH, 4)
+                setInt(COSName.HEIGHT, 4)
+                setItem(COSName.COLORSPACE, COSName.DEVICERGB)
+                setInt(COSName.BITS_PER_COMPONENT, 8)
+                if (flateWrapped) {
+                    setItem(COSName.FILTER, COSArray().apply { add(COSName.FLATE_DECODE); add(COSName.JPX_DECODE) })
                 } else {
-                    payload
+                    setItem(COSName.FILTER, COSName.JPX_DECODE)
                 }
-                val stream = PdfStream(body).apply {
-                    put(PdfName.TYPE, PdfName.XOBJECT)
-                    put(PdfName.SUBTYPE, PdfName.IMAGE)
-                    put(PdfName.WIDTH, PdfNumber(4))
-                    put(PdfName.HEIGHT, PdfNumber(4))
-                    put(PdfName.COLORSPACE, PdfName.DEVICERGB)
-                    put(PdfName.BITSPERCOMPONENT, PdfNumber(8))
-                    if (flateWrapped) {
-                        put(PdfName.FILTER, PdfArray().apply { add(PdfName.FLATEDECODE); add(PdfName.JPXDECODE) })
-                    } else {
-                        put(PdfName.FILTER, PdfName.JPXDECODE)
-                    }
-                }
-                val ref = stamper.writer.addToBody(stream).indirectReference
-                val pageDict = reader.getPageN(1)
-                val resources = pageDict.getAsDict(PdfName.RESOURCES) ?: PdfDictionary().also {
-                    pageDict.put(PdfName.RESOURCES, it)
-                }
-                val xObjects = resources.getAsDict(PdfName.XOBJECT) ?: PdfDictionary().also {
-                    resources.put(PdfName.XOBJECT, it)
-                }
-                xObjects.put(PdfName("ImJpx"), ref)
-                stamper.close()
+                createRawOutputStream().use { it.write(body) }
             }
-        } finally {
-            reader.close()
+            val resources = page.resources ?: PDResources().also { page.resources = it }
+            val xObjects = resources.cosObject.getCOSDictionary(COSName.XOBJECT) ?: COSDictionary().also {
+                resources.cosObject.setItem(COSName.XOBJECT, it)
+            }
+            xObjects.setItem(COSName.getPDFName("ImJpx"), stream)
+            doc.save(target)
         }
         return target
     }
@@ -182,59 +160,28 @@ class Phase4B6JpxAndStressTest {
         }
     }
 
-    private fun encryptAes128(source: File, name: String, pw: String): File {
-        val target = File(workDir, name)
-        val reader = PdfReader(source.readBytes())
-        try {
-            FileOutputStream(target).use { out ->
-                val stamper = PdfStamper(reader, out)
-                stamper.setEncryption(
-                    pw.toByteArray(Charsets.UTF_8),
-                    pw.toByteArray(Charsets.UTF_8),
-                    PdfWriter.ALLOW_PRINTING or PdfWriter.ALLOW_COPY,
-                    PdfWriter.ENCRYPTION_AES_128
-                )
-                stamper.close()
-            }
-        } finally {
-            reader.close()
-        }
-        return target
-    }
-
-    private fun encryptR5(source: File, name: String, pw: String): File {
-        val target = File(workDir, name)
-        val reader = PdfReader(source.readBytes())
-        try {
-            FileOutputStream(target).use { out ->
-                val stamper = PdfStamper(reader, out)
-                stamper.setEncryption(
-                    pw.toByteArray(Charsets.UTF_8),
-                    pw.toByteArray(Charsets.UTF_8),
-                    PdfWriter.ALLOW_PRINTING or PdfWriter.ALLOW_COPY,
-                    PdfWriter.ENCRYPTION_AES_256
-                )
-                stamper.close()
-            }
-        } finally {
-            reader.close()
-        }
-        return target
-    }
-
-    private fun encryptR6(source: File, name: String, pw: String): File {
+    private fun encryptWithPolicy(source: File, name: String, pw: String, keyLength: Int, preferAes: Boolean): File {
         val target = File(workDir, name)
         PDFBoxResourceLoader.init(context.applicationContext)
         PDDocument.load(source).use { doc ->
             val policy = StandardProtectionPolicy(pw, pw, AccessPermission().apply {
                 setCanPrint(true)
                 setCanExtractContent(true)
-            }).apply { encryptionKeyLength = 256 }
+            }).apply {
+                encryptionKeyLength = keyLength
+                isPreferAES = preferAes
+            }
             doc.protect(policy)
             doc.save(target)
         }
         return target
     }
+
+    private fun encryptAes128(source: File, name: String, pw: String): File =
+        encryptWithPolicy(source, name, pw, 128, true)
+
+    private fun encryptR6(source: File, name: String, pw: String): File =
+        encryptWithPolicy(source, name, pw, 256, true)
 
     @Test
     fun workstreamC_jpxPreservationAcrossEncryptionAndDecodeBoundaries() {
@@ -248,7 +195,7 @@ class Phase4B6JpxAndStressTest {
 
         val pw = "JpxStress#4B6"
         val jpxAes128 = encryptAes128(jpxPlain, "jpx_aes128.pdf", pw)
-        val jpxR5 = encryptR5(jpxPlain, "jpx_r5.pdf", pw)
+        val jpxRc4128 = encryptWithPolicy(jpxPlain, "jpx_rc4_128.pdf", pw, 128, false)
         val jpxR6 = encryptR6(jpxPlain, "jpx_r6.pdf", pw)
 
         PilotPasswordCredential.fromTempString(pw).use { cred ->
@@ -256,8 +203,8 @@ class Phase4B6JpxAndStressTest {
                 Triple("plain", jpxPlain, null),
                 Triple("malformed_img_xobj", jpxMalformedImg, null),
                 Triple("multi_flate_jpx", jpxMultiFilter, null),
+                Triple("rc4_128", jpxRc4128, cred),
                 Triple("aes128", jpxAes128, cred),
-                Triple("aes256_r5", jpxR5, cred),
                 Triple("aes256_r6", jpxR6, cred)
             )) {
                 val uri = Uri.fromFile(file)
@@ -293,9 +240,7 @@ class Phase4B6JpxAndStressTest {
             }
         }
 
-        // Actual JPX decode boundary (JPXFilter.decode natively throws MissingImageReaderException:
-        // "Cannot read JPX image: JP2Android is not installed.", and runWithJpxCodecGuard also wraps
-        // any direct NoClassDefFoundError on JP2Decoder/JP2Encoder/JPXFilter into MissingImageReaderException).
+        // Actual JPX decode boundary
         PDFBoxResourceLoader.init(context.applicationContext)
         val jpxFilter = FilterFactory.INSTANCE.getFilter(COSName.JPX_DECODE)
         val directDecodeFailure = runCatching {
@@ -310,7 +255,7 @@ class Phase4B6JpxAndStressTest {
 
         val directEncodeFailure = runCatching {
             pdfBox.runWithJpxCodecGuard {
-                com.tom_roush.pdfbox.cos.COSStream().createOutputStream(COSName.JPX_DECODE).use { out ->
+                COSStream().createOutputStream(COSName.JPX_DECODE).use { out ->
                     out.write(sampleJpxBytes())
                 }
             }
@@ -367,7 +312,6 @@ class Phase4B6JpxAndStressTest {
             val dontwarnLines = proguard.readLines().map { it.trim() }.filter { it.startsWith("-dontwarn") }
             assertEquals(
                 listOf(
-                    "-dontwarn com.itextpdf.license.LicenseKey",
                     "-dontwarn com.gemalto.jp2.JP2Decoder",
                     "-dontwarn com.gemalto.jp2.JP2Encoder"
                 ),
@@ -397,9 +341,9 @@ class Phase4B6JpxAndStressTest {
         }
         val enc80pR6 = encryptR6(plain80p, "stress_80p_r6.pdf", "StressPw#80")
         val jpxR6 = encryptR6(createPdfWithJpx("stress_jpx.pdf", "STRESS_JPX_MARKER"), "stress_jpx_r6.pdf", "StressPw#80")
-        val enc1pR5 = encryptR5(
-            createPdfWithJpx("stress_r5_src.pdf", "STRESS_R5_MARKER"),
-            "stress_r5.pdf",
+        val enc1pAes128 = encryptAes128(
+            createPdfWithJpx("stress_128_src.pdf", "STRESS_128_MARKER"),
+            "stress_128.pdf",
             "StressPw#80"
         )
 
@@ -425,12 +369,12 @@ class Phase4B6JpxAndStressTest {
 
         PilotPasswordCredential.fromTempString("StressPw#80").use { pw ->
             PilotPasswordCredential.fromTempString("WrongStress#").use { wrong ->
-                // 1. 15x repeated R=5 + R=6 unlocks
-                val r5UnlockMs = measureNanoTime {
+                // 1. 15x repeated AES-128 + R=6 unlocks
+                val aes128UnlockMs = measureNanoTime {
                     repeat(15) { i ->
                         val out = ByteArrayOutputStream()
-                        val res = pdfBox.unlockPdf(context, trackedUri("r5_$i", enc1pR5), pw, out)
-                        assertTrue("R=5 iter $i failed: $res", res is ProductionPdfResult.Success && out.size() > 0)
+                        val res = pdfBox.unlockPdf(context, trackedUri("aes128_$i", enc1pAes128), pw, out)
+                        assertTrue("AES-128 iter $i failed: $res", res is ProductionPdfResult.Success && out.size() > 0)
                     }
                 } / 1_000_000L
 
@@ -475,20 +419,16 @@ class Phase4B6JpxAndStressTest {
                     }
                 } / 1_000_000L
 
-                // 4. Concurrent bounded 4-thread execution against ProductionPdfEngineRouter (flag-enabled test instance)
-                val pilotRouter = ProductionPdfEngineRouter(
-                    flags = PdfEnginePilotFlags(pdfBoxPilotEnabled = true, pdfBoxR6UnlockPilotEnabled = true),
-                    pdfBoxAdapter = pdfBox
-                )
+                // 4. Concurrent bounded 4-thread execution against PdfBoxProductionAdapter
                 val pool = Executors.newFixedThreadPool(4)
                 val concurrentMs = measureNanoTime {
                     val futures = (0 until 12).map { idx ->
                         pool.submit(Callable {
                             val u = Uri.fromFile(enc80pR6)
                             when (idx % 3) {
-                                0 -> pilotRouter.inspectMetadata(context, u, pw)
-                                1 -> pilotRouter.extractText(context, Uri.fromFile(jpxR6), pw)
-                                else -> pilotRouter.unlockPdf(context, u, pw, ByteArrayOutputStream())
+                                0 -> pdfBox.inspectMetadata(context, u, pw)
+                                1 -> pdfBox.extractText(context, Uri.fromFile(jpxR6), pw)
+                                else -> pdfBox.unlockPdf(context, u, pw, ByteArrayOutputStream())
                             }
                         })
                     }
@@ -502,14 +442,14 @@ class Phase4B6JpxAndStressTest {
 
                 println(
                     "[4B6_STRESS] host_jvm_only=true " +
-                        "plain80pBytes=${plain80p.length()} r6_80pBytes=${enc80pR6.length()} jpxR6Bytes=${jpxR6.length()} r5Bytes=${enc1pR5.length()} " +
-                        "r5_15x_ms=$r5UnlockMs r6_15x_ms=$r6UnlockMs meta80p_20x_ms=$metaMs text_20x_ms=$textMs " +
+                        "plain80pBytes=${plain80p.length()} r6_80pBytes=${enc80pR6.length()} jpxR6Bytes=${jpxR6.length()} aes128Bytes=${enc1pAes128.length()} " +
+                        "aes128_15x_ms=$aes128UnlockMs r6_15x_ms=$r6UnlockMs meta80p_20x_ms=$metaMs text_20x_ms=$textMs " +
                         "jpx_10x_ms=$jpxMs wrong_15x_ms=$wrongMs concurrent12_4threads_ms=$concurrentMs"
                 )
             }
         }
 
-        // Large 80p unlock verification + zero stream leaks + zero scratch leftovers + unethicalreading untouched
+        // Large 80p unlock verification + zero stream leaks + zero scratch leftovers
         val largeOut = ByteArrayOutputStream()
         PilotPasswordCredential.fromTempString("StressPw#80").use { pw ->
             val bigUnlock = pdfBox.unlockPdf(context, trackedUri("big_80p_unlock", enc80pR6), pw, largeOut)
@@ -518,11 +458,10 @@ class Phase4B6JpxAndStressTest {
         val bigText = PDDocument.load(largeOut.toByteArray()).use { doc ->
             assertFalse(doc.isEncrypted)
             assertEquals(80, doc.numberOfPages)
-            com.tom_roush.pdfbox.text.PDFTextStripper().getText(doc)
+            PDFTextStripper().getText(doc)
         }
         assertTrue(bigText.contains("Stress 80p marker page 80"))
         assertEquals("Every opened stream across stress loops must close", opens.get(), closes.get())
-        assertFalse(PdfReader.unethicalreading)
         assertZeroScratchLeftovers()
     }
 }

@@ -43,7 +43,7 @@
 
   <h2>Diagnostics and bundled libraries</h2>
   <p>Release builds suppress verbose debug and info logs as well as raw exception stack traces in Android system logs, emitting only non-personal error tags locally on-device. Because Flipp declares zero network permissions, diagnostic logs cannot be uploaded by the app.</p>
-  <p>Flipp bundles only local UI, camera, and PDF/cryptography libraries: AndroidX &amp; Jetpack Compose, CameraX (1.4.2), AndroidX ExifInterface (1.3.7), Kotlin Coroutines, iTextG (5.5.10), SpongyCastle (1.47.0.2), PdfBox-Android (2.0.27.0), and Bouncy Castle (1.87). Flipp includes zero advertising, analytics, telemetry, or crash-reporting SDKs.</p>
+  <p>Flipp bundles only local UI, camera, and PDF/cryptography libraries: AndroidX &amp; Jetpack Compose, CameraX (1.4.2), AndroidX ExifInterface (1.3.7), Kotlin Coroutines, PdfBox-Android (2.0.27.0), and Bouncy Castle (1.87). Flipp includes zero advertising, analytics, telemetry, or crash-reporting SDKs.</p>
 
   <h2>Security</h2>
   <p>All file processing and AES-256 PDF password protection run locally in memory and app-private storage boundaries. Keep PDF passwords safe: Flipp holds passwords only in volatile memory during active unlock/protect operations and never writes or stores them on disk or in saved instance state.</p>

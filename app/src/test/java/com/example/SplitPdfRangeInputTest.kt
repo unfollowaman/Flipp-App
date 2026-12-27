@@ -20,11 +20,14 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.ui.theme.MyApplicationTheme
-import com.itextpdf.text.Document
-import com.itextpdf.text.Paragraph
-import com.itextpdf.text.pdf.PdfReader
-import com.itextpdf.text.pdf.PdfWriter
-import com.itextpdf.text.pdf.parser.PdfTextExtractor
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -64,15 +67,17 @@ class SplitPdfRangeInputTest {
 
         @Implementation
         fun __constructor__(input: ParcelFileDescriptor) {
-            val reader = PdfReader(FileInputStream(input.fileDescriptor))
+            PDFBoxResourceLoader.init(ApplicationProvider.getApplicationContext())
             try {
-                if (reader.isEncrypted) throw SecurityException("Encrypted PDF")
-                pages = reader.numberOfPages.coerceAtLeast(1)
-                val rect = reader.getPageSize(1)
-                pageW = rect.width.toInt().coerceAtLeast(100)
-                pageH = rect.height.toInt().coerceAtLeast(100)
-            } finally {
-                reader.close()
+                PDDocument.load(FileInputStream(input.fileDescriptor)).use { doc ->
+                    if (doc.isEncrypted) throw SecurityException("Encrypted PDF")
+                    pages = doc.numberOfPages.coerceAtLeast(1)
+                    val rect = doc.getPage(0).mediaBox
+                    pageW = rect.width.toInt().coerceAtLeast(100)
+                    pageH = rect.height.toInt().coerceAtLeast(100)
+                }
+            } catch (_: InvalidPasswordException) {
+                throw SecurityException("Encrypted PDF")
             }
         }
 
@@ -139,16 +144,21 @@ class SplitPdfRangeInputTest {
     }
 
     private fun createPdf(name: String, pages: Int): Uri {
+        PDFBoxResourceLoader.init(appContext)
         val file = File(tempDir, name)
-        val doc = Document()
-        FileOutputStream(file).use { fos ->
-            PdfWriter.getInstance(doc, fos)
-            doc.open()
-            for (page in 1..pages) {
-                if (page > 1) doc.newPage()
-                doc.add(Paragraph("SPLIT_PAGE_MARKER_$page"))
+        PDDocument().use { doc ->
+            for (pageNum in 1..pages) {
+                val page = PDPage(PDRectangle.A4)
+                doc.addPage(page)
+                PDPageContentStream(doc, page).use { cs ->
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 12f)
+                    cs.newLineAtOffset(48f, 750f)
+                    cs.showText("SPLIT_PAGE_MARKER_$pageNum")
+                    cs.endText()
+                }
             }
-            doc.close()
+            doc.save(file)
         }
         return Uri.fromFile(file)
     }
@@ -201,13 +211,13 @@ class SplitPdfRangeInputTest {
             .maxByOrNull { it.lastModified() }
         assertNotNull("Expected split output artifact in cacheDir", splitFile)
 
-        val reader = PdfReader(splitFile!!.absolutePath)
-        try {
-            assertEquals(3, reader.numberOfPages)
-            assertTrue(PdfTextExtractor.getTextFromPage(reader, 1).contains("SPLIT_PAGE_MARKER_2"))
-            assertTrue(PdfTextExtractor.getTextFromPage(reader, 3).contains("SPLIT_PAGE_MARKER_4"))
-        } finally {
-            reader.close()
+        PDDocument.load(splitFile!!).use { doc ->
+            assertEquals(3, doc.numberOfPages)
+            val s = PDFTextStripper()
+            s.startPage = 1; s.endPage = 1
+            assertTrue(s.getText(doc).contains("SPLIT_PAGE_MARKER_2"))
+            s.startPage = 3; s.endPage = 3
+            assertTrue(s.getText(doc).contains("SPLIT_PAGE_MARKER_4"))
         }
     }
 }

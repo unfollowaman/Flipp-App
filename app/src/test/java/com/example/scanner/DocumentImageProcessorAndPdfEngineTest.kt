@@ -11,11 +11,12 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.PagePoint
 import com.example.PdfStroke
 import com.example.ScratchFileManager
-import com.itextpdf.text.Document
-import com.itextpdf.text.PageSize
-import com.itextpdf.text.Paragraph
-import com.itextpdf.text.pdf.PdfReader
-import com.itextpdf.text.pdf.PdfWriter
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -50,16 +51,21 @@ class DocumentImageProcessorAndPdfEngineTest {
     }
 
     private fun createSamplePdfFile(dir: File, name: String, pageCount: Int = 2): File {
+        PDFBoxResourceLoader.init(ApplicationProvider.getApplicationContext())
         val file = File(dir, name)
-        FileOutputStream(file).use { out ->
-            val doc = Document(PageSize.LETTER)
-            PdfWriter.getInstance(doc, out)
-            doc.open()
+        PDDocument().use { doc ->
             repeat(pageCount) { idx ->
-                if (idx > 0) doc.newPage()
-                doc.add(Paragraph("Imported PDF Page ${idx + 1}"))
+                val page = PDPage(PDRectangle.LETTER)
+                doc.addPage(page)
+                PDPageContentStream(doc, page).use { cs ->
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 12f)
+                    cs.newLineAtOffset(48f, 720f)
+                    cs.showText("Imported PDF Page ${idx + 1}")
+                    cs.endText()
+                }
             }
-            doc.close()
+            doc.save(file)
         }
         return file
     }
@@ -164,16 +170,13 @@ class DocumentImageProcessorAndPdfEngineTest {
 
             assertEquals(listOf(1 to 3, 2 to 3, 3 to 3), progressCalls)
 
-            val reader = PdfReader(pdfBytes.toByteArray())
-            try {
-                assertEquals(3, reader.numberOfPages)
-                for (p in 1..3) {
-                    val box = reader.getPageSize(p)
+            PDDocument.load(pdfBytes.toByteArray()).use { doc ->
+                assertEquals(3, doc.numberOfPages)
+                for (p in 0 until 3) {
+                    val box = doc.getPage(p).mediaBox
                     assertEquals(ScannerPdfEngine.A4_WIDTH_PT, box.width, 0.5f)
                     assertEquals(ScannerPdfEngine.A4_HEIGHT_PT, box.height, 0.5f)
                 }
-            } finally {
-                reader.close()
             }
         } finally {
             op.close()
@@ -192,11 +195,8 @@ class DocumentImageProcessorAndPdfEngineTest {
 
             val pdfOut = ByteArrayOutputStream()
             ScannerPdfEngine.exportToA4Pdf(pages, pdfOut, maxImageDimension = 300)
-            val reader = PdfReader(pdfOut.toByteArray())
-            try {
-                assertEquals(15, reader.numberOfPages)
-            } finally {
-                reader.close()
+            PDDocument.load(pdfOut.toByteArray()).use { doc ->
+                assertEquals(15, doc.numberOfPages)
             }
 
             // Export first 3 pages to individual JPGs and package into ZIP

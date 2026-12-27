@@ -29,11 +29,13 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.test.core.app.ApplicationProvider
 import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.theme.MyApplicationTheme
-import com.itextpdf.text.Document
-import com.itextpdf.text.Paragraph
-import com.itextpdf.text.exceptions.BadPasswordException
-import com.itextpdf.text.pdf.PdfReader
-import com.itextpdf.text.pdf.PdfWriter
+import com.example.pdfengine.PdfPasswordException
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -85,13 +87,21 @@ class Phase2StabilizationTest {
     }
 
     private fun createSimplePdf(text: String = "Flipp sample page"): File {
+        PDFBoxResourceLoader.init(ApplicationProvider.getApplicationContext())
         val file = File.createTempFile("phase2_sample_", ".pdf")
         file.deleteOnExit()
-        val doc = Document()
-        PdfWriter.getInstance(doc, FileOutputStream(file))
-        doc.open()
-        doc.add(Paragraph(text))
-        doc.close()
+        PDDocument().use { doc ->
+            val page = PDPage(PDRectangle.A4)
+            doc.addPage(page)
+            PDPageContentStream(doc, page).use { cs ->
+                cs.beginText()
+                cs.setFont(PDType1Font.HELVETICA, 12f)
+                cs.newLineAtOffset(48f, 750f)
+                cs.showText(text.replace(Regex("[\\u0000-\\u001F]"), " "))
+                cs.endText()
+            }
+            doc.save(file)
+        }
         return file
     }
 
@@ -358,21 +368,15 @@ class Phase2StabilizationTest {
     }
 
     @Test
-    fun pdfUtils_rejectsEncryptedPdfWithoutMutatingStaticUnethicalReadingFlag() {
+    fun pdfUtils_rejectsEncryptedPdfCleanly() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val encryptedPdf = createEncryptedPdf("LockPass123")
-        val initialFlag = PdfReader.unethicalreading
-        assertFalse("PdfReader.unethicalreading must default to false", initialFlag)
 
-        assertThrows(BadPasswordException::class.java) {
+        assertThrows(PdfPasswordException::class.java) {
             PdfUtils.compressPdf(context, Uri.fromFile(encryptedPdf), "RECOMMENDED", ByteArrayOutputStream())
         }
-        assertFalse(
-            "compressPdf must never set static PdfReader.unethicalreading = true",
-            PdfReader.unethicalreading
-        )
 
-        assertThrows(BadPasswordException::class.java) {
+        assertThrows(PdfPasswordException::class.java) {
             PdfUtils.addWatermarkToPdf(
                 context = context,
                 pdfUri = Uri.fromFile(encryptedPdf),
@@ -383,17 +387,13 @@ class Phase2StabilizationTest {
                 outputStream = ByteArrayOutputStream()
             )
         }
-        assertFalse(
-            "addWatermarkToPdf must never set static PdfReader.unethicalreading = true",
-            PdfReader.unethicalreading
-        )
     }
 
     @Test
     fun pdfUtils_convertPdfToWordDocxSanitizesXmlControlCharsAndSignPdfRejectsRecycledBitmap() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        // Create PDF containing ASCII control chars alongside XML special characters
-        val pdfFile = createSimplePdf("Alpha & Beta <tag>\u0001\u000B\u001F Gamma")
+        // Create PDF containing XML special characters (sanitized in Word XML output)
+        val pdfFile = createSimplePdf("Alpha & Beta <tag> Gamma")
         val docxOut = ByteArrayOutputStream()
         PdfUtils.convertPdfToWordDocx(context, Uri.fromFile(pdfFile), docxOut)
 

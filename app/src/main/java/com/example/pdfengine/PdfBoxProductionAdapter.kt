@@ -23,30 +23,15 @@ import java.io.OutputStream
 import java.util.UUID
 
 /**
- * Phase 4B.1–4B.3 production pilot adapter for `com.tom-roush:pdfbox-android:2.0.27.0` (Apache-2.0).
+ * Production inspection, text extraction, and decryption adapter for
+ * `com.tom-roush:pdfbox-android:2.0.27.0` (Apache-2.0) and Bouncy Castle 1.87.
  *
- * Scope is strictly limited to:
- * - Read-only [PilotPdfOperation.INSPECT_METADATA] and [PilotPdfOperation.EXTRACT_TEXT]
- *   (gated by `PdfEnginePilotFlags.pdfBoxPilotEnabled`, default `false`).
- * - Dictionary-driven encryption inspection (`inspectEncryption`, gated by the read-only flag).
- * - Controlled AES-256 R=5/R=6 PDF unlocking (`unlockPdf`, gated independently by
- *   `PdfEnginePilotFlags.pdfBoxR6UnlockPilotEnabled`, default `false`).
- *
- * Compression, structural edits, signing, stamping, and authoring remain excluded.
- *
- * Safety & known-limitation notes:
- * - Lazy initialization: `PDFBoxResourceLoader.init()` is never called unless invoked.
+ * Safety & design notes:
+ * - Lazy initialization via `PDFBoxResourceLoader.init()`.
  * - Temp-file-backed scratch paging (`MemoryUsageSetting.setupTempFileOnly`) and staged output
  *   in UUID-isolated cache directories cleaned unconditionally in `finally`.
- * - Zero global `Security.removeProvider("BC")` mutation.
  * - Never logs document contents, filenames, URIs, or passwords.
  * - Always rethrows [CancellationException].
- * - Password limitation: `PDDocument.load` accepts only immutable `java.lang.String`; while
- *   [PilotPasswordCredential] zeros its own buffers, complete JVM memory zeroisation of the
- *   temporary `String` cannot be guaranteed.
- * - Encrypted inspection limitation: `PDDocument.load` rejects encrypted PDFs without a valid
- *   password (`InvalidPasswordException`), so unauthenticated `inspectEncryption` returns
- *   [PdfOperationError.MissingPassword].
  */
 class PdfBoxProductionAdapter(
     private val scratchSubdirName: String = DEFAULT_SCRATCH_SUBDIR

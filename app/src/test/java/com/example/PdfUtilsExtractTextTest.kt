@@ -1,9 +1,12 @@
 package com.example
 
 import android.net.Uri
-import com.itextpdf.text.Document
-import com.itextpdf.text.Paragraph
-import com.itextpdf.text.pdf.PdfWriter
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -13,26 +16,29 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
-import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class PdfUtilsExtractTextTest {
 
     private fun createPdfWithText(pages: List<String>): File {
+        PDFBoxResourceLoader.init(RuntimeEnvironment.getApplication())
         val file = File.createTempFile("extract_test", ".pdf")
         file.deleteOnExit()
-        val document = Document()
-        PdfWriter.getInstance(document, FileOutputStream(file))
-        document.open()
-
-        for ((index, pageText) in pages.withIndex()) {
-            if (index > 0) {
-                document.newPage()
+        PDDocument().use { doc ->
+            for (pageText in pages) {
+                val page = PDPage(PDRectangle.A4)
+                doc.addPage(page)
+                PDPageContentStream(doc, page).use { cs ->
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 12f)
+                    cs.newLineAtOffset(50f, 750f)
+                    cs.showText(pageText.ifEmpty { " " })
+                    cs.endText()
+                }
             }
-            document.add(Paragraph(pageText.ifEmpty { " " }))
+            doc.save(file)
         }
-        document.close()
         return file
     }
 

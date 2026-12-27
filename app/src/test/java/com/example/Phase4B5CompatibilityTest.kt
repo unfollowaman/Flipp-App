@@ -7,33 +7,20 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import androidx.test.core.app.ApplicationProvider
-import com.example.pdfengine.ItextGProductionAdapter
 import com.example.pdfengine.PdfBoxProductionAdapter
 import com.example.pdfengine.PdfEncryptionScheme
-import com.example.pdfengine.PdfEnginePilotFlags
 import com.example.pdfengine.PilotPasswordCredential
-import com.example.pdfengine.PilotPdfOperation
-import com.example.pdfengine.ProductionPdfBackend
-import com.example.pdfengine.ProductionPdfEngineRouter
 import com.example.pdfengine.ProductionPdfResult
-import com.itextpdf.text.Document
-import com.itextpdf.text.PageSize
-import com.itextpdf.text.Paragraph
-import com.itextpdf.text.pdf.PdfArray
-import com.itextpdf.text.pdf.PdfDictionary
-import com.itextpdf.text.pdf.PdfName
-import com.itextpdf.text.pdf.PdfNumber
-import com.itextpdf.text.pdf.PdfReader
-import com.itextpdf.text.pdf.PdfStamper
-import com.itextpdf.text.pdf.PdfStream
-import com.itextpdf.text.pdf.PdfWriter
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.cos.COSArray
+import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.cos.COSStream
 import com.tom_roush.pdfbox.filter.MissingImageReaderException
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
@@ -66,13 +53,11 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.DeflaterOutputStream
 
 /**
- * Phase 4B.5 compatibility resolution & verification suite (host JVM / Robolectric SDK 34).
- *
- * Covers:
+ * Compatibility & edge-case verification suite (host JVM / Robolectric SDK 34):
  * - Workstream A: `/JPXDecode` preservation during unlock/metadata/text vs controlled error when
  *   actual JPEG 2000 decoding is required, plus narrow `NoClassDefFoundError` boundary checks.
- * - Workstream B: Single-open-password preservation (`R=5`/`R=6`) and owner-permission parity with
- *   `iTextG` (`unethicalreading = false`) rejecting user-only and empty-user unlocks cleanly.
+ * - Workstream B: Single-password and split-password (`AES-128` / `AES-256 R=6`) unlock &
+ *   owner-permission verification rejecting user-only and empty-user unlocks cleanly.
  * - Workstream E: SAF error paths, output failures, cooperative cancellation, and resource cleanup.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -81,7 +66,6 @@ class Phase4B5CompatibilityTest {
 
     private lateinit var context: Context
     private lateinit var workDir: File
-    private val itext = ItextGProductionAdapter()
     private val pdfBox = PdfBoxProductionAdapter()
 
     @Before
@@ -105,12 +89,18 @@ class Phase4B5CompatibilityTest {
 
     private fun createPlainTextPdf(name: String, text: String): File {
         val target = File(workDir, name)
-        FileOutputStream(target).use { out ->
-            val doc = Document(PageSize.A4)
-            PdfWriter.getInstance(doc, out)
-            doc.open()
-            doc.add(Paragraph(text))
-            doc.close()
+        PDFBoxResourceLoader.init(context.applicationContext)
+        PDDocument().use { doc ->
+            val page = PDPage(PDRectangle.A4)
+            doc.addPage(page)
+            PDPageContentStream(doc, page).use { cs ->
+                cs.beginText()
+                cs.setFont(PDType1Font.HELVETICA, 12f)
+                cs.newLineAtOffset(48f, 750f)
+                cs.showText(text)
+                cs.endText()
+            }
+            doc.save(target)
         }
         return target
     }
@@ -133,64 +123,63 @@ class Phase4B5CompatibilityTest {
         includeExtraOrdinaryImage: Boolean = false
     ): File {
         val target = File(workDir, name)
-        val reader = PdfReader(createPlainTextPdf("src_$name", markerText).readBytes())
-        try {
-            FileOutputStream(target).use { out ->
-                val stamper = PdfStamper(reader, out)
-                val encodedPayload = if (multiFilterFlatePlusJpx) {
-                    ByteArrayOutputStream().also { baos ->
-                        DeflaterOutputStream(baos).use { it.write(payload) }
-                    }.toByteArray()
-                } else {
-                    payload
-                }
-                val jpxStream = PdfStream(encodedPayload).apply {
-                    put(PdfName.TYPE, PdfName.XOBJECT)
-                    put(PdfName.SUBTYPE, PdfName.IMAGE)
-                    put(PdfName.WIDTH, PdfNumber(4))
-                    put(PdfName.HEIGHT, PdfNumber(4))
-                    put(PdfName.COLORSPACE, PdfName.DEVICERGB)
-                    put(PdfName.BITSPERCOMPONENT, PdfNumber(8))
-                    if (multiFilterFlatePlusJpx) {
-                        put(
-                            PdfName.FILTER,
-                            PdfArray().apply {
-                                add(PdfName.FLATEDECODE)
-                                add(PdfName.JPXDECODE)
-                            }
-                        )
-                    } else {
-                        put(PdfName.FILTER, PdfName.JPXDECODE)
-                    }
-                }
-                val writer = stamper.writer
-                val jpxRef = writer.addToBody(jpxStream).indirectReference
-
-                val pageDict = reader.getPageN(1)
-                val resources = pageDict.getAsDict(PdfName.RESOURCES) ?: PdfDictionary().also {
-                    pageDict.put(PdfName.RESOURCES, it)
-                }
-                val xObjects = resources.getAsDict(PdfName.XOBJECT) ?: PdfDictionary().also {
-                    resources.put(PdfName.XOBJECT, it)
-                }
-                xObjects.put(PdfName("ImJpx"), jpxRef)
-
-                if (includeExtraOrdinaryImage) {
-                    val rawRgb = ByteArray(4 * 4 * 3) { 0x42 }
-                    val ordStream = PdfStream(rawRgb).apply {
-                        put(PdfName.TYPE, PdfName.XOBJECT)
-                        put(PdfName.SUBTYPE, PdfName.IMAGE)
-                        put(PdfName.WIDTH, PdfNumber(4))
-                        put(PdfName.HEIGHT, PdfNumber(4))
-                        put(PdfName.COLORSPACE, PdfName.DEVICERGB)
-                        put(PdfName.BITSPERCOMPONENT, PdfNumber(8))
-                    }
-                    xObjects.put(PdfName("ImOrd"), writer.addToBody(ordStream).indirectReference)
-                }
-                stamper.close()
+        PDFBoxResourceLoader.init(context.applicationContext)
+        PDDocument().use { doc ->
+            val page = PDPage(PDRectangle.A4)
+            doc.addPage(page)
+            PDPageContentStream(doc, page).use { cs ->
+                cs.beginText()
+                cs.setFont(PDType1Font.HELVETICA, 12f)
+                cs.newLineAtOffset(48f, 750f)
+                cs.showText(markerText)
+                cs.endText()
             }
-        } finally {
-            reader.close()
+            val encodedPayload = if (multiFilterFlatePlusJpx) {
+                ByteArrayOutputStream().also { baos ->
+                    DeflaterOutputStream(baos).use { it.write(payload) }
+                }.toByteArray()
+            } else {
+                payload
+            }
+            val jpxStream = COSStream().apply {
+                setItem(COSName.TYPE, COSName.XOBJECT)
+                setItem(COSName.SUBTYPE, COSName.IMAGE)
+                setInt(COSName.WIDTH, 4)
+                setInt(COSName.HEIGHT, 4)
+                setItem(COSName.COLORSPACE, COSName.DEVICERGB)
+                setInt(COSName.BITS_PER_COMPONENT, 8)
+                if (multiFilterFlatePlusJpx) {
+                    setItem(
+                        COSName.FILTER,
+                        COSArray().apply {
+                            add(COSName.FLATE_DECODE)
+                            add(COSName.JPX_DECODE)
+                        }
+                    )
+                } else {
+                    setItem(COSName.FILTER, COSName.JPX_DECODE)
+                }
+                createRawOutputStream().use { it.write(encodedPayload) }
+            }
+            val resources = page.resources ?: PDResources().also { page.resources = it }
+            val xObjects = resources.cosObject.getCOSDictionary(COSName.XOBJECT) ?: COSDictionary().also {
+                resources.cosObject.setItem(COSName.XOBJECT, it)
+            }
+            xObjects.setItem(COSName.getPDFName("ImJpx"), jpxStream)
+
+            if (includeExtraOrdinaryImage) {
+                val ordStream = COSStream().apply {
+                    setItem(COSName.TYPE, COSName.XOBJECT)
+                    setItem(COSName.SUBTYPE, COSName.IMAGE)
+                    setInt(COSName.WIDTH, 4)
+                    setInt(COSName.HEIGHT, 4)
+                    setItem(COSName.COLORSPACE, COSName.DEVICERGB)
+                    setInt(COSName.BITS_PER_COMPONENT, 8)
+                    createRawOutputStream().use { it.write(ByteArray(4 * 4 * 3) { 0x42 }) }
+                }
+                xObjects.setItem(COSName.getPDFName("ImOrd"), ordStream)
+            }
+            doc.save(target)
         }
         return target
     }
@@ -221,28 +210,27 @@ class Phase4B5CompatibilityTest {
         }
     }
 
-    private fun encryptR5(
+    private fun encryptWithPolicy(
         source: File,
         name: String,
         userPassword: String,
         ownerPassword: String,
-        permissions: Int = PdfWriter.ALLOW_PRINTING or PdfWriter.ALLOW_COPY
+        keyLength: Int,
+        preferAes: Boolean,
+        permissions: AccessPermission = AccessPermission().apply {
+            setCanPrint(true)
+            setCanExtractContent(true)
+        }
     ): File {
         val target = File(workDir, name)
-        val reader = PdfReader(source.readBytes())
-        try {
-            FileOutputStream(target).use { out ->
-                val stamper = PdfStamper(reader, out)
-                stamper.setEncryption(
-                    userPassword.toByteArray(Charsets.UTF_8),
-                    ownerPassword.toByteArray(Charsets.UTF_8),
-                    permissions,
-                    PdfWriter.ENCRYPTION_AES_256
-                )
-                stamper.close()
+        PDFBoxResourceLoader.init(context.applicationContext)
+        PDDocument.load(source).use { doc ->
+            val policy = StandardProtectionPolicy(ownerPassword, userPassword, permissions).apply {
+                encryptionKeyLength = keyLength
+                isPreferAES = preferAes
             }
-        } finally {
-            reader.close()
+            doc.protect(policy)
+            doc.save(target)
         }
         return target
     }
@@ -256,18 +244,7 @@ class Phase4B5CompatibilityTest {
             setCanPrint(true)
             setCanExtractContent(true)
         }
-    ): File {
-        val target = File(workDir, name)
-        PDFBoxResourceLoader.init(context.applicationContext)
-        PDDocument.load(source).use { doc ->
-            val policy = StandardProtectionPolicy(ownerPassword, userPassword, permissions).apply {
-                encryptionKeyLength = 256
-            }
-            doc.protect(policy)
-            doc.save(target)
-        }
-        return target
-    }
+    ): File = encryptWithPolicy(source, name, userPassword, ownerPassword, 256, true, permissions)
 
     @Test
     fun workstreamA_jpxPreservedOnUnlockAndGuardedOnDecode() {
@@ -323,15 +300,15 @@ class Phase4B5CompatibilityTest {
             assertEquals(COSName.JPX_DECODE, filters.getObject(1))
         }
 
-        // 2. AES-256 R=5 and R=6 PDFs containing /JPXDecode image XObjects:
+        // 2. AES-128 and AES-256 R=6 PDFs containing /JPXDecode image XObjects:
         // inspect & extract succeed before unlock, and unlock removes encryption while preserving JPX stream.
         val pw = "JpxCrypto#4B5"
-        val r5Jpx = encryptR5(jpxSingle, "jpx_r5_4b5.pdf", pw, pw)
+        val aes128Jpx = encryptWithPolicy(jpxSingle, "jpx_aes128_4b5.pdf", pw, pw, 128, true)
         val r6Jpx = encryptR6(jpxSingle, "jpx_r6_4b5.pdf", pw, pw)
 
         PilotPasswordCredential.fromTempString(pw).use { cred ->
             for ((label, file, expectedScheme) in listOf(
-                Triple("r5_jpx", r5Jpx, PdfEncryptionScheme.AES_256_R5),
+                Triple("aes128_jpx", aes128Jpx, PdfEncryptionScheme.AES_128),
                 Triple("r6_jpx", r6Jpx, PdfEncryptionScheme.AES_256_R6)
             )) {
                 val uri = Uri.fromFile(file)
@@ -345,11 +322,8 @@ class Phase4B5CompatibilityTest {
                 assertTrue("$label unlock failed: $unlockRes", unlockRes is ProductionPdfResult.Success)
                 val unlockedFile = File(workDir, "unlk_$label.pdf").apply { writeBytes(unlockedOut.toByteArray()) }
 
-                // Confirm unlocked cleanly on both iTextG and PdfBox AND /JPXDecode stream is intact
-                val reopenMetaI = itext.inspectMetadata(context, Uri.fromFile(unlockedFile))
                 val reopenMetaB = pdfBox.inspectMetadata(context, Uri.fromFile(unlockedFile))
                 val reopenTextB = pdfBox.extractText(context, Uri.fromFile(unlockedFile))
-                assertTrue(reopenMetaI is ProductionPdfResult.Success && !reopenMetaI.value.isEncrypted)
                 assertTrue(reopenMetaB is ProductionPdfResult.Success && !reopenMetaB.value.isEncrypted)
                 assertTrue(reopenTextB is ProductionPdfResult.Success && reopenTextB.value.contains("JPX_SINGLE_TEXT"))
 
@@ -383,9 +357,7 @@ class Phase4B5CompatibilityTest {
         )
         assertEquals("Could not process this PDF.", userMsg)
 
-        // 4. Narrow NoClassDefFoundError guard proof:
-        // JPX class error is translated to MissingImageReaderException; unrelated NoClassDefFoundError &
-        // UnsatisfiedLinkError (LinkageError) are NOT caught or suppressed.
+        // 4. Narrow NoClassDefFoundError guard proof
         try {
             pdfBox.runWithJpxCodecGuard<Unit> {
                 throw NoClassDefFoundError("com/gemalto/jp2/JP2Decoder")
@@ -423,30 +395,21 @@ class Phase4B5CompatibilityTest {
     }
 
     @Test
-    fun workstreamB_flippSinglePasswordUnlocksAndSplitPasswordParityMatchesItextG() {
+    fun workstreamB_flippSinglePasswordUnlocksAndSplitPasswordOwnerParity() {
         val base = createPlainTextPdf("wsb_base.pdf", "Workstream B Parity Marker")
 
-        // 1. Flipp-created single-password R=5 (via production PdfUtils.protectPdf) AND matching single-password R=6
-        val flippR5 = File(workDir, "flipp_single_r5.pdf").also { outFile ->
+        // 1. Flipp-created single-password R=6 (via production PdfUtils.protectPdf)
+        val flippR6 = File(workDir, "flipp_single_r6.pdf").also { outFile ->
             FileOutputStream(outFile).use { fos ->
                 PdfUtils.protectPdf(context, Uri.fromFile(base), "FlippSingle#4B5", fos)
             }
         }
-        val flippR6 = encryptR6(base, "flipp_single_r6.pdf", "FlippSingle#4B5", "FlippSingle#4B5")
 
         PilotPasswordCredential.fromTempString("FlippSingle#4B5").use { cred ->
-            val r5ItextOut = ByteArrayOutputStream()
-            val r5BoxOut = ByteArrayOutputStream()
             val r6BoxOut = ByteArrayOutputStream()
-
-            val r5IRes = itext.unlockPdf(context, Uri.fromFile(flippR5), cred, r5ItextOut)
-            val r5BRes = pdfBox.unlockPdf(context, Uri.fromFile(flippR5), cred, r5BoxOut)
             val r6BRes = pdfBox.unlockPdf(context, Uri.fromFile(flippR6), cred, r6BoxOut)
 
-            assertTrue("Flipp R=5 iTextG unlock must succeed: $r5IRes", r5IRes is ProductionPdfResult.Success)
-            assertTrue("Flipp R=5 PdfBox unlock must succeed: $r5BRes", r5BRes is ProductionPdfResult.Success)
             assertTrue("Flipp R=6 PdfBox unlock must succeed: $r6BRes", r6BRes is ProductionPdfResult.Success)
-            assertEquals(true, (r5BRes as ProductionPdfResult.Success).value.authenticatedAsOwner)
             assertEquals(true, (r6BRes as ProductionPdfResult.Success).value.authenticatedAsOwner)
 
             val r6Unlocked = File(workDir, "flipp_r6_unlk.pdf").apply { writeBytes(r6BoxOut.toByteArray()) }
@@ -454,38 +417,23 @@ class Phase4B5CompatibilityTest {
             assertTrue(r6Text is ProductionPdfResult.Success && r6Text.value.contains("Workstream B Parity Marker"))
         }
 
-        // 2. Externally created split-password R=5 & R=6 (distinct user vs owner password + restrictions)
-        val r5Split = encryptR5(base, "ext_split_r5.pdf", "ExtUser5", "ExtOwner5", PdfWriter.ALLOW_PRINTING)
-        val r6Split = encryptR6(
-            base,
-            "ext_split_r6.pdf",
-            "ExtUser6",
-            "ExtOwner6",
-            AccessPermission().apply {
-                setCanPrint(false)
-                setCanExtractContent(false)
-                setCanModify(false)
-                setCanModifyAnnotations(false)
-            }
-        )
-        val r5EmptyUser = encryptR5(base, "ext_empty_user_r5.pdf", "", "ExtOwnerEmpty5", PdfWriter.ALLOW_SCREENREADERS)
-        val r6EmptyUser = encryptR6(
-            base,
-            "ext_empty_user_r6.pdf",
-            "",
-            "ExtOwnerEmpty6",
-            AccessPermission().apply { setCanExtractContent(false) }
-        )
+        // 2. Externally created split-password AES-128 & R=6 (distinct user vs owner password + restrictions)
+        val restricted = AccessPermission().apply {
+            setCanPrint(false)
+            setCanExtractContent(false)
+            setCanModify(false)
+            setCanModifyAnnotations(false)
+        }
+        val aesSplit = encryptWithPolicy(base, "ext_split_aes128.pdf", "ExtUser128", "ExtOwner128", 128, true, restricted)
+        val r6Split = encryptR6(base, "ext_split_r6.pdf", "ExtUser6", "ExtOwner6", restricted)
+        val aesEmptyUser = encryptWithPolicy(base, "ext_empty_user_128.pdf", "", "ExtOwnerEmpty128", 128, true, restricted)
+        val r6EmptyUser = encryptR6(base, "ext_empty_user_r6.pdf", "", "ExtOwnerEmpty6", restricted)
 
-        // User-only unlock is rejected by BOTH engines with InvalidPassword and 0 bytes written
-        PilotPasswordCredential.fromTempString("ExtUser5").use { u5 ->
-            val iOut = ByteArrayOutputStream()
+        // User-only unlock is rejected with InvalidPassword and 0 bytes written
+        PilotPasswordCredential.fromTempString("ExtUser128").use { u128 ->
             val bOut = ByteArrayOutputStream()
-            val iRes = itext.unlockPdf(context, Uri.fromFile(r5Split), u5, iOut)
-            val bRes = pdfBox.unlockPdf(context, Uri.fromFile(r5Split), u5, bOut)
-            assertTrue(iRes is ProductionPdfResult.Failure && iRes.error == PdfOperationError.InvalidPassword)
+            val bRes = pdfBox.unlockPdf(context, Uri.fromFile(aesSplit), u128, bOut)
             assertTrue(bRes is ProductionPdfResult.Failure && bRes.error == PdfOperationError.InvalidPassword)
-            assertEquals(0, iOut.size())
             assertEquals(0, bOut.size())
         }
         PilotPasswordCredential.fromTempString("ExtUser6").use { u6 ->
@@ -498,17 +446,13 @@ class Phase4B5CompatibilityTest {
         // Empty-user unlock (null and explicit empty credential) is rejected with MissingPassword and 0 bytes written
         for (cred in listOf(null, PilotPasswordCredential.fromTempString(""))) {
             try {
-                val iOut = ByteArrayOutputStream()
-                val b5Out = ByteArrayOutputStream()
+                val b128Out = ByteArrayOutputStream()
                 val b6Out = ByteArrayOutputStream()
-                val iRes = itext.unlockPdf(context, Uri.fromFile(r5EmptyUser), cred, iOut)
-                val b5Res = pdfBox.unlockPdf(context, Uri.fromFile(r5EmptyUser), cred, b5Out)
+                val b128Res = pdfBox.unlockPdf(context, Uri.fromFile(aesEmptyUser), cred, b128Out)
                 val b6Res = pdfBox.unlockPdf(context, Uri.fromFile(r6EmptyUser), cred, b6Out)
-                assertTrue("iTextG empty-user mismatch: $iRes", iRes is ProductionPdfResult.Failure && iRes.error == PdfOperationError.MissingPassword)
-                assertTrue("PdfBox R=5 empty-user mismatch: $b5Res", b5Res is ProductionPdfResult.Failure && b5Res.error == PdfOperationError.MissingPassword)
+                assertTrue("PdfBox AES-128 empty-user mismatch: $b128Res", b128Res is ProductionPdfResult.Failure && b128Res.error == PdfOperationError.MissingPassword)
                 assertTrue("PdfBox R=6 empty-user mismatch: $b6Res", b6Res is ProductionPdfResult.Failure && b6Res.error == PdfOperationError.MissingPassword)
-                assertEquals(0, iOut.size())
-                assertEquals(0, b5Out.size())
+                assertEquals(0, b128Out.size())
                 assertEquals(0, b6Out.size())
             } finally {
                 cred?.close()
@@ -522,16 +466,6 @@ class Phase4B5CompatibilityTest {
             assertTrue(res is ProductionPdfResult.Success && res.value.authenticatedAsOwner == true)
             assertTrue(out.size() > 0)
         }
-
-        // 3. Pilot flags stay strictly false and production routing remains on iTextG
-        assertFalse(PdfEnginePilotFlags.DEFAULT_PDFBOX_PILOT_ENABLED)
-        assertFalse(PdfEnginePilotFlags.DEFAULT_PDFBOX_R6_UNLOCK_PILOT_ENABLED)
-        val lazyAdapter = PdfBoxProductionAdapter()
-        val defaultRouter = ProductionPdfEngineRouter(pdfBoxAdapter = lazyAdapter)
-        assertEquals(ProductionPdfBackend.ITEXTG, defaultRouter.resolveBackend(PilotPdfOperation.INSPECT_METADATA))
-        assertEquals(ProductionPdfBackend.ITEXTG, defaultRouter.resolveUnlockBackend())
-        assertFalse(lazyAdapter.isInitialized)
-        assertFalse(PdfReader.unethicalreading)
         assertZeroScratchLeftovers()
     }
 

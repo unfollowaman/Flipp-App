@@ -1,8 +1,9 @@
 package com.example
 
-import com.itextpdf.text.PageSize
-import com.itextpdf.text.pdf.PdfReader
-import com.itextpdf.text.pdf.parser.PdfTextExtractor
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,6 +20,7 @@ class PdfUtilsTextToPdfTest {
     @Test
     fun testTextToPdf_basicA4TextConversion() {
         val context = RuntimeEnvironment.getApplication()
+        PDFBoxResourceLoader.init(context)
         val text = "Hello World text to PDF"
         val outputStream = ByteArrayOutputStream()
 
@@ -35,22 +37,21 @@ class PdfUtilsTextToPdfTest {
         val pdfBytes = outputStream.toByteArray()
         assertTrue(pdfBytes.isNotEmpty())
 
-        val reader = PdfReader(pdfBytes)
-        assertEquals(1, reader.numberOfPages)
+        PDDocument.load(pdfBytes).use { doc ->
+            assertEquals(1, doc.numberOfPages)
+            val extractedText = PDFTextStripper().getText(doc)
+            assertEquals(text, extractedText.trim())
 
-        val extractedText = PdfTextExtractor.getTextFromPage(reader, 1)
-        assertEquals(text, extractedText.trim())
-
-        val pageSize = reader.getPageSize(1)
-        assertEquals(PageSize.A4.width, pageSize.width, 0.1f)
-        assertEquals(PageSize.A4.height, pageSize.height, 0.1f)
-
-        reader.close()
+            val pageSize = doc.getPage(0).mediaBox
+            assertEquals(PDRectangle.A4.width, pageSize.width, 0.1f)
+            assertEquals(PDRectangle.A4.height, pageSize.height, 0.1f)
+        }
     }
 
     @Test
     fun testTextToPdf_letterPageSize() {
         val context = RuntimeEnvironment.getApplication()
+        PDFBoxResourceLoader.init(context)
         val text = "Letter Size PDF Document"
         val outputStream = ByteArrayOutputStream()
 
@@ -64,23 +65,21 @@ class PdfUtilsTextToPdfTest {
             outputStream = outputStream
         )
 
-        val pdfBytes = outputStream.toByteArray()
-        val reader = PdfReader(pdfBytes)
-        assertEquals(1, reader.numberOfPages)
+        PDDocument.load(outputStream.toByteArray()).use { doc ->
+            assertEquals(1, doc.numberOfPages)
+            val pageSize = doc.getPage(0).mediaBox
+            assertEquals(PDRectangle.LETTER.width, pageSize.width, 0.1f)
+            assertEquals(PDRectangle.LETTER.height, pageSize.height, 0.1f)
 
-        val pageSize = reader.getPageSize(1)
-        assertEquals(PageSize.LETTER.width, pageSize.width, 0.1f)
-        assertEquals(PageSize.LETTER.height, pageSize.height, 0.1f)
-
-        val extractedText = PdfTextExtractor.getTextFromPage(reader, 1)
-        assertEquals(text, extractedText.trim())
-
-        reader.close()
+            val extractedText = PDFTextStripper().getText(doc)
+            assertEquals(text, extractedText.trim())
+        }
     }
 
     @Test
     fun testTextToPdf_unknownPageSizeDefaultsToA4() {
         val context = RuntimeEnvironment.getApplication()
+        PDFBoxResourceLoader.init(context)
         val text = "Unknown Page Size Test"
         val outputStream = ByteArrayOutputStream()
 
@@ -94,18 +93,17 @@ class PdfUtilsTextToPdfTest {
             outputStream = outputStream
         )
 
-        val pdfBytes = outputStream.toByteArray()
-        val reader = PdfReader(pdfBytes)
-        val pageSize = reader.getPageSize(1)
-        assertEquals(PageSize.A4.width, pageSize.width, 0.1f)
-        assertEquals(PageSize.A4.height, pageSize.height, 0.1f)
-
-        reader.close()
+        PDDocument.load(outputStream.toByteArray()).use { doc ->
+            val pageSize = doc.getPage(0).mediaBox
+            assertEquals(PDRectangle.A4.width, pageSize.width, 0.1f)
+            assertEquals(PDRectangle.A4.height, pageSize.height, 0.1f)
+        }
     }
 
     @Test
     fun testTextToPdf_caseInsensitivePageSizeAndAlignment() {
         val context = RuntimeEnvironment.getApplication()
+        PDFBoxResourceLoader.init(context)
         val text = "Case Insensitivity Test"
         val outputStream = ByteArrayOutputStream()
 
@@ -119,21 +117,20 @@ class PdfUtilsTextToPdfTest {
             outputStream = outputStream
         )
 
-        val pdfBytes = outputStream.toByteArray()
-        val reader = PdfReader(pdfBytes)
-        val pageSize = reader.getPageSize(1)
-        assertEquals(PageSize.LETTER.width, pageSize.width, 0.1f)
+        PDDocument.load(outputStream.toByteArray()).use { doc ->
+            val pageSize = doc.getPage(0).mediaBox
+            assertEquals(PDRectangle.LETTER.width, pageSize.width, 0.1f)
 
-        val extractedText = PdfTextExtractor.getTextFromPage(reader, 1)
-        assertEquals(text, extractedText.trim())
-
-        reader.close()
+            val extractedText = PDFTextStripper().getText(doc)
+            assertEquals(text, extractedText.trim())
+        }
     }
 
     @Test
     fun testTextToPdf_alignments() {
         val alignments = listOf("left", "center", "right", "justified", "invalid_alignment")
         val context = RuntimeEnvironment.getApplication()
+        PDFBoxResourceLoader.init(context)
 
         for (align in alignments) {
             val outputStream = ByteArrayOutputStream()
@@ -147,18 +144,18 @@ class PdfUtilsTextToPdfTest {
                 outputStream = outputStream
             )
 
-            val pdfBytes = outputStream.toByteArray()
-            val reader = PdfReader(pdfBytes)
-            assertEquals(1, reader.numberOfPages)
-            val extracted = PdfTextExtractor.getTextFromPage(reader, 1)
-            assertTrue(extracted.contains(align))
-            reader.close()
+            PDDocument.load(outputStream.toByteArray()).use { doc ->
+                assertEquals(1, doc.numberOfPages)
+                val extracted = PDFTextStripper().getText(doc)
+                assertTrue(extracted.contains(align))
+            }
         }
     }
 
     @Test
     fun testTextToPdf_multiLineText() {
         val context = RuntimeEnvironment.getApplication()
+        PDFBoxResourceLoader.init(context)
         val text = "First Line\nSecond Line\nThird Line"
         val outputStream = ByteArrayOutputStream()
 
@@ -172,19 +169,18 @@ class PdfUtilsTextToPdfTest {
             outputStream = outputStream
         )
 
-        val pdfBytes = outputStream.toByteArray()
-        val reader = PdfReader(pdfBytes)
-        val extractedText = PdfTextExtractor.getTextFromPage(reader, 1)
-        assertTrue(extractedText.contains("First Line"))
-        assertTrue(extractedText.contains("Second Line"))
-        assertTrue(extractedText.contains("Third Line"))
-
-        reader.close()
+        PDDocument.load(outputStream.toByteArray()).use { doc ->
+            val extractedText = PDFTextStripper().getText(doc)
+            assertTrue(extractedText.contains("First Line"))
+            assertTrue(extractedText.contains("Second Line"))
+            assertTrue(extractedText.contains("Third Line"))
+        }
     }
 
     @Test
     fun testTextToPdf_emptyStringText() {
         val context = RuntimeEnvironment.getApplication()
+        PDFBoxResourceLoader.init(context)
         val text = ""
         val outputStream = ByteArrayOutputStream()
 
@@ -198,9 +194,8 @@ class PdfUtilsTextToPdfTest {
             outputStream = outputStream
         )
 
-        val pdfBytes = outputStream.toByteArray()
-        val reader = PdfReader(pdfBytes)
-        assertEquals(1, reader.numberOfPages)
-        reader.close()
+        PDDocument.load(outputStream.toByteArray()).use { doc ->
+            assertEquals(1, doc.numberOfPages)
+        }
     }
 }

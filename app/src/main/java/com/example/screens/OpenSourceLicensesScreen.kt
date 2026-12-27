@@ -123,25 +123,18 @@ fun OpenSourceLicensesScreen(
     val attributions = remember(colors) {
         listOf(
             LibraryAttributionSummary(
-                name = "iTextG PDF Library",
-                coordinates = "com.itextpdf:itextg:5.5.10",
-                license = "GNU AGPL-3.0 (+ §7(a)/(b))",
-                details = "Core PDF creation, manipulation, encryption, and stamping engine. Includes embedded NOTICE.txt attributions for Adobe XMP (BSD-3-Clause), Sun/JAI codecs (BSD-3-Clause), LIBTIFF, Unicode Data Files, and Deutsche Bahn (MIT-style).",
+                name = "PdfBox-Android PDF Engine",
+                coordinates = "com.tom-roush:pdfbox-android:2.0.27.0",
+                license = "Apache License 2.0",
+                details = "Core offline PDF parsing, creation, manipulation, compression, text extraction, stamping, and page geometry engine based on Apache PDFBox 2.0.27.",
                 accentColor = colors.candyYellow
             ),
             LibraryAttributionSummary(
-                name = "SpongyCastle Crypto Providers",
-                coordinates = "com.madgag:scprov-jdk15on, scpkix-jdk15on, sc-light-jdk15on:1.47.0.2",
+                name = "Bouncy Castle Crypto Providers",
+                coordinates = "org.bouncycastle:bcprov/bcpkix/bcutil-jdk15to18:1.87",
                 license = "MIT / Bouncy Castle License",
-                details = "On-device JCE/PKIX cryptographic providers used for AES-256 PDF protection and unlocking.",
+                details = "On-device cryptographic engine powering AES-256 Revision 6 PDF protection and unlocking across RC4, AES-128, and AES-256 R=5/R=6.",
                 accentColor = colors.candyPink
-            ),
-            LibraryAttributionSummary(
-                name = "PdfBox-Android & Bouncy Castle (Pilot)",
-                coordinates = "com.tom-roush:pdfbox-android:2.0.27.0, org.bouncycastle:bcprov/bcpkix/bcutil-jdk15to18:1.87",
-                license = "Apache License 2.0 / MIT (Bouncy Castle)",
-                details = "Included behind a disabled-by-default Phase 4B.1 pilot flag for metadata inspection and text extraction. Separate org.bouncycastle.* namespace from SpongyCastle.",
-                accentColor = colors.candyMint
             ),
             LibraryAttributionSummary(
                 name = "AndroidX, Compose, Material 3 & CameraX",

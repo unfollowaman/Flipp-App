@@ -1,12 +1,14 @@
 package com.example
 
 import android.net.Uri
-import com.itextpdf.text.Document
-import com.itextpdf.text.Paragraph
-import com.itextpdf.text.exceptions.BadPasswordException
-import com.itextpdf.text.pdf.PdfReader
-import com.itextpdf.text.pdf.PdfWriter
-import com.itextpdf.text.pdf.parser.PdfTextExtractor
+import com.example.pdfengine.PdfBoxDocumentEngine
+import com.example.pdfengine.PdfPasswordException
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -25,18 +27,24 @@ import java.io.FileOutputStream
 class PdfUtilsUnlockTest {
 
     private fun createDummyPdf(pages: List<String> = listOf("Page 1: Unlocked document content", "Page 2: Second page data")): File {
+        val context = RuntimeEnvironment.getApplication()
+        PdfBoxDocumentEngine.ensureInitialized(context)
         val file = File.createTempFile("dummy_unlock", ".pdf")
         file.deleteOnExit()
-        val document = Document()
-        PdfWriter.getInstance(document, FileOutputStream(file))
-        document.open()
-        for ((index, text) in pages.withIndex()) {
-            if (index > 0) {
-                document.newPage()
+        PDDocument().use { document ->
+            for (text in pages) {
+                val page = PDPage(PDRectangle.A4)
+                document.addPage(page)
+                PDPageContentStream(document, page).use { cs ->
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 12f)
+                    cs.newLineAtOffset(50f, 750f)
+                    cs.showText(text)
+                    cs.endText()
+                }
             }
-            document.add(Paragraph(text))
+            document.save(file)
         }
-        document.close()
         return file
     }
 
@@ -51,11 +59,6 @@ class PdfUtilsUnlockTest {
         return protectedFile
     }
 
-    /**
-     * Requirement 4 & 8: Unlock a password-protected PDF.
-     * Verifies that the unlocked PDF can be opened without a password and contains
-     * the expected page count and page text content.
-     */
     @Test
     fun test4_unlockPasswordProtectedPdf_producesDecryptedPdfWithExpectedPages() {
         val context = RuntimeEnvironment.getApplication()
@@ -73,28 +76,21 @@ class PdfUtilsUnlockTest {
 
         assertTrue("Unlocked file must exist and have non-zero size", unlockedFile.length() > 0)
 
-        // Opening WITHOUT any password must succeed
-        val reader = PdfReader(unlockedFile.absolutePath)
-        try {
-            assertNotNull(reader)
-            assertFalse("Unlocked PDF must have isEncrypted = false", reader.isEncrypted)
-            assertEquals("Page count must be preserved", 2, reader.numberOfPages)
+        PDDocument.load(unlockedFile).use { doc ->
+            assertNotNull(doc)
+            assertFalse("Unlocked PDF must have isEncrypted = false", doc.isEncrypted)
+            assertEquals("Page count must be preserved", 2, doc.numberOfPages)
 
-            // Requirement 8: Verify content integrity
-            val page1Text = PdfTextExtractor.getTextFromPage(reader, 1).trim()
-            val page2Text = PdfTextExtractor.getTextFromPage(reader, 2).trim()
-            assertTrue("Page 1 text preserved", page1Text.contains("Page 1: Unlocked document content"))
-            assertTrue("Page 2 text preserved", page2Text.contains("Page 2: Second page data"))
-        } finally {
-            reader.close()
+            val stripper = PDFTextStripper()
+            stripper.startPage = 1; stripper.endPage = 1
+            assertTrue("Page 1 text preserved", stripper.getText(doc).contains("Page 1: Unlocked document content"))
+            stripper.startPage = 2; stripper.endPage = 2
+            assertTrue("Page 2 text preserved", stripper.getText(doc).contains("Page 2: Second page data"))
         }
     }
 
-    /**
-     * Requirement 3: Reject an incorrect password when unlocking.
-     */
     @Test
-    fun test_unlockPdf_withWrongPassword_throwsBadPasswordException() {
+    fun test_unlockPdf_withWrongPassword_throwsPasswordException() {
         val context = RuntimeEnvironment.getApplication()
         val correctPassword = "CorrectPassword123"
         val protectedFile = createProtectedPdf(correctPassword, listOf("Secret page"))
@@ -103,16 +99,13 @@ class PdfUtilsUnlockTest {
         val unlockedFile = File.createTempFile("failed_unlock", ".pdf")
         unlockedFile.deleteOnExit()
 
-        assertThrows(BadPasswordException::class.java) {
+        assertThrows(PdfPasswordException::class.java) {
             FileOutputStream(unlockedFile).use { fos ->
                 PdfUtils.unlockPdf(context, protectedUri, "WrongPassword456", fos)
             }
         }
     }
 
-    /**
-     * Requirement 5: Unlock on corrupted file throws Exception gracefully.
-     */
     @Test
     fun test_unlockPdf_corruptedFile_throwsException() {
         val context = RuntimeEnvironment.getApplication()
@@ -131,9 +124,6 @@ class PdfUtilsUnlockTest {
         }
     }
 
-    /**
-     * Unlock on an unencrypted PDF handles gracefully and copies stream.
-     */
     @Test
     fun test_unlockPdf_unencryptedPdf_handlesGracefully() {
         val context = RuntimeEnvironment.getApplication()
@@ -148,18 +138,12 @@ class PdfUtilsUnlockTest {
         }
 
         assertTrue(outputFile.length() > 0)
-        val reader = PdfReader(outputFile.absolutePath)
-        try {
-            assertFalse(reader.isEncrypted)
-            assertEquals(1, reader.numberOfPages)
-        } finally {
-            reader.close()
+        PDDocument.load(outputFile).use { doc ->
+            assertFalse(doc.isEncrypted)
+            assertEquals(1, doc.numberOfPages)
         }
     }
 
-    /**
-     * Non-existent URI throws Exception.
-     */
     @Test
     fun test_unlockPdf_nonExistentUri_throwsException() {
         val context = RuntimeEnvironment.getApplication()

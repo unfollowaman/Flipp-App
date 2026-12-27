@@ -3,14 +3,20 @@ package com.example
 import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
-import com.itextpdf.text.Document
-import com.itextpdf.text.Paragraph
-import com.itextpdf.text.exceptions.BadPasswordException
-import com.itextpdf.text.exceptions.IllegalPdfSyntaxException
-import com.itextpdf.text.exceptions.InvalidPdfException
-import com.itextpdf.text.exceptions.UnsupportedPdfException
-import com.itextpdf.text.pdf.PdfReader
-import com.itextpdf.text.pdf.PdfWriter
+import com.example.pdfengine.PdfBoxDocumentEngine
+import com.example.pdfengine.PdfPasswordException
+import com.example.pdfengine.PdfUnsupportedEncryptionException
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
+import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -30,7 +36,6 @@ import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
 
@@ -44,6 +49,7 @@ class Phase4APreparationTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        PdfBoxDocumentEngine.ensureInitialized(context)
         tempDir = Files.createTempDirectory("flipp_phase4a_").toFile()
     }
 
@@ -54,50 +60,69 @@ class Phase4APreparationTest {
 
     private fun createSimplePdf(name: String, text: String): File {
         val file = File(tempDir, name)
-        FileOutputStream(file).use { out ->
-            val doc = Document()
-            PdfWriter.getInstance(doc, out)
-            doc.open()
-            doc.add(Paragraph(text))
-            doc.close()
+        PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { doc ->
+            val page = PDPage(PDRectangle.A4)
+            doc.addPage(page)
+            PDPageContentStream(doc, page).use { cs ->
+                cs.beginText()
+                cs.setFont(PDType1Font.HELVETICA, 12f)
+                cs.newLineAtOffset(50f, 750f)
+                cs.showText(text)
+                cs.endText()
+            }
+            doc.save(file)
         }
         return file
     }
 
     private fun createEncryptedPdf(name: String, text: String, password: String): File {
         val file = File(tempDir, name)
-        FileOutputStream(file).use { out ->
-            val doc = Document()
-            val writer = PdfWriter.getInstance(doc, out)
-            writer.setEncryption(
-                password.toByteArray(),
-                password.toByteArray(),
-                PdfWriter.ALLOW_PRINTING or PdfWriter.ALLOW_COPY,
-                PdfWriter.ENCRYPTION_AES_256
-            )
-            doc.open()
-            doc.add(Paragraph(text))
-            doc.close()
+        PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { doc ->
+            val page = PDPage(PDRectangle.A4)
+            doc.addPage(page)
+            PDPageContentStream(doc, page).use { cs ->
+                cs.beginText()
+                cs.setFont(PDType1Font.HELVETICA, 12f)
+                cs.newLineAtOffset(50f, 750f)
+                cs.showText(text)
+                cs.endText()
+            }
+            val ap = AccessPermission().apply {
+                setCanPrint(true)
+                setCanExtractContent(true)
+            }
+            val policy = StandardProtectionPolicy(password, password, ap).apply {
+                encryptionKeyLength = 256
+            }
+            doc.protect(policy)
+            doc.save(file)
         }
         return file
     }
 
     @Test
     fun errorMapper_mapsInvalidAndMissingPasswordsDistinguishably() {
+        PDFBoxResourceLoader.init(context)
+        val encrypted = createEncryptedPdf("err_locked.pdf", "locked", "Secret#1")
+        val realInvalidPasswordEx = runCatching {
+            PDDocument.load(encrypted).close()
+        }.exceptionOrNull()!!
+        assertTrue(realInvalidPasswordEx is InvalidPasswordException)
+
         val missing = PdfErrorMapper.fromThrowable(
-            throwable = BadPasswordException("Bad user password"),
+            throwable = realInvalidPasswordEx,
             passwordWasProvided = false
         )
         assertEquals(PdfOperationError.MissingPassword, missing)
 
         val invalid = PdfErrorMapper.fromThrowable(
-            throwable = BadPasswordException("Bad user password"),
+            throwable = PdfPasswordException("Bad user password"),
             passwordWasProvided = true
         )
         assertEquals(PdfOperationError.InvalidPassword, invalid)
 
         val wrappedInvalid = PdfErrorMapper.fromThrowable(
-            throwable = RuntimeException("Open failed", BadPasswordException("Wrong")),
+            throwable = RuntimeException("Open failed", PdfPasswordException("Wrong")),
             passwordWasProvided = true
         )
         assertEquals(PdfOperationError.InvalidPassword, wrappedInvalid)
@@ -105,22 +130,22 @@ class Phase4APreparationTest {
 
     @Test
     fun errorMapper_mapsUnsupportedEncryptionWithoutConfusingWithCorruption() {
-        val r6Error = PdfErrorMapper.fromThrowable(
-            throwable = InvalidPdfException("Unknown encryption type R = 6"),
+        val r7Error = PdfErrorMapper.fromThrowable(
+            throwable = PdfUnsupportedEncryptionException("Unsupported encryption R = 7"),
             passwordWasProvided = true
         )
-        assertEquals(PdfOperationError.UnsupportedEncryption, r6Error)
+        assertEquals(PdfOperationError.UnsupportedEncryption, r7Error)
 
         val wrappedUnsupported = PdfErrorMapper.fromThrowable(
             throwable = IllegalStateException(
                 "Decrypt failed",
-                UnsupportedPdfException("Unsupported encryption algorithm")
+                IOException("Unknown encryption algorithm while creating security handler")
             ),
             passwordWasProvided = false
         )
         assertEquals(PdfOperationError.UnsupportedEncryption, wrappedUnsupported)
 
-        val msg = r6Error.toUserMessage(
+        val msg = r7Error.toUserMessage(
             passwordLockedMessage = "Locked",
             fallbackMessage = "Fallback"
         )
@@ -132,11 +157,11 @@ class Phase4APreparationTest {
     fun errorMapper_mapsCorruptedDocumentsAndPermissionDenied() {
         assertEquals(
             PdfOperationError.CorruptedDocument,
-            PdfErrorMapper.fromThrowable(InvalidPdfException("PDF header signature not found."))
+            PdfErrorMapper.fromThrowable(IOException("Error: Header doesn't contain versioninfo"))
         )
         assertEquals(
             PdfOperationError.CorruptedDocument,
-            PdfErrorMapper.fromThrowable(IllegalPdfSyntaxException("Malformed xref"))
+            PdfErrorMapper.fromThrowable(IOException("Missing root object specification in trailer"))
         )
         assertEquals(
             PdfOperationError.CorruptedDocument,
@@ -192,11 +217,11 @@ class Phase4APreparationTest {
     @Test
     fun unlockClassifier_distinguishesUnsupportedEncryptionAndPermissionDenied() {
         val unsupported = classifyUnlockFailure(
-            throwable = InvalidPdfException("Unknown encryption type R = 6"),
+            throwable = PdfUnsupportedEncryptionException("Unsupported public-key encryption"),
             passwordWasBlank = false
         )
         assertFalse(unsupported.isPasswordError)
-        assertTrue(unsupported.message.contains("R=6", ignoreCase = true))
+        assertTrue(unsupported.message.contains("encryption", ignoreCase = true))
 
         val denied = classifyUnlockFailure(
             throwable = SecurityException("Permission Denial: URI grant revoked"),
@@ -207,7 +232,8 @@ class Phase4APreparationTest {
     }
 
     @Test
-    fun concurrentPdfOperations_remainSafeAndRejectEncryptedPdfsWithoutGlobalMutation() = runBlocking {
+    fun concurrentPdfOperations_remainSafeAndRejectEncryptedPdfs() {
+        runBlocking {
         val plainFiles = (1..4).map { idx ->
             createSimplePdf("plain_$idx.pdf", "PHASE4A_CONCURRENT_MARKER_$idx")
         }
@@ -225,7 +251,7 @@ class Phase4APreparationTest {
                         val out = ByteArrayOutputStream()
                         PdfUtils.mergePdfs(context, plainFiles.map(Uri::fromFile), out) { _, _ -> }
                         assertTrue(out.size() > 0)
-                        val count = PdfReader(out.toByteArray()).use { it.numberOfPages }
+                        val count = PDDocument.load(out.toByteArray()).use { it.numberOfPages }
                         assertEquals(4, count)
                     }
                     2 -> {
@@ -233,7 +259,7 @@ class Phase4APreparationTest {
                         PdfUtils.protectPdf(context, Uri.fromFile(plainFiles[0]), "WorkerPw$worker", out)
                         assertTrue(out.size() > 0)
                         try {
-                            PdfReader(out.toByteArray()).close()
+                            PDDocument.load(out.toByteArray()).close()
                             fail("Expected encrypted PDF to reject opening without password")
                         } catch (e: Exception) {
                             assertEquals(PdfOperationError.MissingPassword, PdfErrorMapper.fromThrowable(e, false))
@@ -242,34 +268,23 @@ class Phase4APreparationTest {
                     else -> {
                         val unlockOut = ByteArrayOutputStream()
                         PdfUtils.unlockPdf(context, Uri.fromFile(encrypted), "SecretPass99", unlockOut)
-                        val unlockedText = PdfReader(unlockOut.toByteArray()).let { r ->
-                            try {
-                                com.itextpdf.text.pdf.parser.PdfTextExtractor.getTextFromPage(r, 1)
-                            } finally {
-                                r.close()
-                            }
+                        val unlockedText = PDDocument.load(unlockOut.toByteArray()).use { doc ->
+                            PDFTextStripper().getText(doc)
                         }
                         assertTrue(unlockedText.contains("SECRET_PAYLOAD"))
 
-                        // Attempting without password must fail with MissingPassword and never mutate global flag
+                        // Attempting without password must fail with MissingPassword
                         try {
                             PdfUtils.compressPdf(context, Uri.fromFile(encrypted), "RECOMMENDED", ByteArrayOutputStream())
                             fail("Expected encrypted PDF rejection")
                         } catch (e: Exception) {
                             assertEquals(PdfOperationError.MissingPassword, PdfErrorMapper.fromThrowable(e, false))
                         }
-                        assertFalse(PdfReader.unethicalreading)
                     }
                 }
             }
         }
-        jobs.awaitAll()
-        assertFalse("PdfReader.unethicalreading must remain false", PdfReader.unethicalreading)
-    }
-
-    private inline fun <R> PdfReader.use(block: (PdfReader) -> R): R = try {
-        block(this)
-    } finally {
-        close()
+            jobs.awaitAll()
+        }
     }
 }

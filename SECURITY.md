@@ -46,10 +46,11 @@ To report a security issue privately:
 
 ---
 
-## Known Legacy Parser & Crypto Disclosure
+## Parser & Cryptography Architecture
 
-Flipp currently uses:
-- `com.itextpdf:itextg:5.5.10` (GNU AGPL-3.0)
-- `com.madgag:scprov-jdk15on:1.47.0.2` and `scpkix-jdk15on:1.47.0.2`
+Flipp processes all PDF documents and cryptographic operations locally on-device using:
+- `com.tom-roush:pdfbox-android:2.0.27.0` (Apache License, Version 2.0) backed by disk-staged `MemoryUsageSetting.setupTempFileOnly()` scratch paging
+- `org.bouncycastle:bcprov-jdk15to18:1.87`, `bcpkix-jdk15to18:1.87`, and `bcutil-jdk15to18:1.87` (MIT / Bouncy Castle License)
 
-Both libraries are legacy upstream releases that no longer receive security updates. While Flipp's zero-`INTERNET` architecture eliminates remote network exploitation paths, crafted or malicious local PDF files are still parsed on-device by legacy PDF and ASN.1/crypto code. Evaluating replacement engines is scoped outside this open-source foundation phase and tracked in `release-audit/PDF Engine Feasibility.md` and `release-audit/Hybrid Engine Technical Validation.md`.
+Protection uses standard AES-256 Revision 6 (`StandardProtectionPolicy`, `encryptionKeyLength = 256`), and decryption/inspection supports RC4-40/128, AES-128, and AES-256 (R=5/R=6) while strictly enforcing owner-password privileges and zeroing temporary credential buffers after use. Legacy `iTextG` and `SpongyCastle` dependencies have been completely removed.
+

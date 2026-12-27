@@ -1,10 +1,13 @@
 package com.example
 
+import android.content.Context
 import android.net.Uri
-import com.itextpdf.text.Document
-import com.itextpdf.text.Paragraph
-import com.itextpdf.text.pdf.PdfReader
-import com.itextpdf.text.pdf.PdfWriter
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -17,34 +20,37 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
-import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class PdfUtilsMergeTest {
 
-    private fun createPdfWithText(pages: List<String>): File {
+    private fun createPdfWithText(context: Context, pages: List<String>): File {
+        PDFBoxResourceLoader.init(context)
         val file = File.createTempFile("merge_test", ".pdf")
         file.deleteOnExit()
-        val document = Document()
-        PdfWriter.getInstance(document, FileOutputStream(file))
-        document.open()
-
-        for ((index, pageText) in pages.withIndex()) {
-            if (index > 0) {
-                document.newPage()
+        PDDocument().use { doc ->
+            for (pageText in pages) {
+                val page = PDPage(PDRectangle.A4)
+                doc.addPage(page)
+                PDPageContentStream(doc, page).use { cs ->
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, 12f)
+                    cs.newLineAtOffset(50f, 750f)
+                    cs.showText(pageText.ifEmpty { " " })
+                    cs.endText()
+                }
             }
-            document.add(Paragraph(pageText.ifEmpty { " " }))
+            doc.save(file)
         }
-        document.close()
         return file
     }
 
     @Test
     fun testMergePdfs_multiplePdfs() {
         val context = RuntimeEnvironment.getApplication()
-        val pdf1 = createPdfWithText(listOf("Doc1 Page1"))
-        val pdf2 = createPdfWithText(listOf("Doc2 Page1", "Doc2 Page2"))
+        val pdf1 = createPdfWithText(context, listOf("Doc1 Page1"))
+        val pdf2 = createPdfWithText(context, listOf("Doc2 Page1", "Doc2 Page2"))
 
         val uri1 = Uri.fromFile(pdf1)
         val uri2 = Uri.fromFile(pdf2)
@@ -62,9 +68,9 @@ class PdfUtilsMergeTest {
         val mergedBytes = outputStream.toByteArray()
         assertTrue(mergedBytes.isNotEmpty())
 
-        val reader = PdfReader(ByteArrayInputStream(mergedBytes))
-        assertEquals(3, reader.numberOfPages)
-        reader.close()
+        PDDocument.load(ByteArrayInputStream(mergedBytes)).use { doc ->
+            assertEquals(3, doc.numberOfPages)
+        }
 
         assertEquals(2, progressUpdates.size)
         assertEquals(1 to 2, progressUpdates[0])
@@ -74,7 +80,7 @@ class PdfUtilsMergeTest {
     @Test
     fun testMergePdfs_singlePdf() {
         val context = RuntimeEnvironment.getApplication()
-        val pdf1 = createPdfWithText(listOf("Single PDF Page 1", "Single PDF Page 2"))
+        val pdf1 = createPdfWithText(context, listOf("Single PDF Page 1", "Single PDF Page 2"))
         val uri1 = Uri.fromFile(pdf1)
 
         val outputStream = ByteArrayOutputStream()
@@ -90,9 +96,9 @@ class PdfUtilsMergeTest {
         val mergedBytes = outputStream.toByteArray()
         assertTrue(mergedBytes.isNotEmpty())
 
-        val reader = PdfReader(ByteArrayInputStream(mergedBytes))
-        assertEquals(2, reader.numberOfPages)
-        reader.close()
+        PDDocument.load(ByteArrayInputStream(mergedBytes)).use { doc ->
+            assertEquals(2, doc.numberOfPages)
+        }
 
         assertEquals(1, progressUpdates.size)
         assertEquals(1 to 1, progressUpdates[0])

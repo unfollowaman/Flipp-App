@@ -1,18 +1,17 @@
 package com.example
 
-import com.itextpdf.text.exceptions.BadPasswordException
-import com.itextpdf.text.exceptions.IllegalPdfSyntaxException
-import com.itextpdf.text.exceptions.InvalidPdfException
-import com.itextpdf.text.exceptions.UnsupportedPdfException
+import com.example.pdfengine.PdfPasswordException
+import com.example.pdfengine.PdfUnsupportedEncryptionException
+import com.tom_roush.pdfbox.filter.MissingImageReaderException
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import kotlinx.coroutines.CancellationException
 import java.io.EOFException
+import java.io.FileNotFoundException
+import java.io.IOException
 
 /**
- * Translates backend-specific PDF exceptions (currently iTextG 5.5.10 + Android PdfRenderer)
+ * Translates backend-specific PDF exceptions (PdfBox-Android + Android PdfRenderer)
  * into backend-independent [PdfOperationError] values.
- *
- * Future engine adapters (PdfBox-Android, QPDF) can add their own translators while keeping
- * presentation screens completely unchanged.
  */
 object PdfErrorMapper {
 
@@ -35,13 +34,11 @@ object PdfErrorMapper {
             throw chain.first { it is CancellationException }
         }
 
-        // Check unsupported encryption before generic password/corrupt PDF checks, because
-        // iTextG 5.5.10 throws InvalidPdfException/UnsupportedPdfException("Unknown encryption type R = 6").
-        if (chain.any(::isUnsupportedEncryptionException)) {
+        if (chain.any { it is PdfUnsupportedEncryptionException || isUnsupportedEncryptionException(it) }) {
             return PdfOperationError.UnsupportedEncryption
         }
 
-        if (chain.any { it is BadPasswordException }) {
+        if (chain.any { it is InvalidPasswordException || it is PdfPasswordException }) {
             return if (passwordWasProvided) {
                 PdfOperationError.InvalidPassword
             } else {
@@ -60,18 +57,21 @@ object PdfErrorMapper {
             }
         }
 
-        if (chain.any {
-                it is InvalidPdfException ||
-                    it is IllegalPdfSyntaxException ||
-                    it is UnsupportedPdfException ||
-                    it is EOFException
-            }
-        ) {
+        if (chain.any { it is FileNotFoundException || it is MissingImageReaderException }) {
+            return PdfOperationError.ProcessingFailure(cause = throwable)
+        }
+
+        if (chain.any { it is EOFException }) {
+            return PdfOperationError.CorruptedDocument
+        }
+
+        val ioEx = chain.firstOrNull { it is IOException }
+        if (ioEx != null && isCorruptedPdfIoMessage(ioEx.message)) {
             return PdfOperationError.CorruptedDocument
         }
 
         // Defensive fallback for PdfRenderer/platform wrappers that embed password wording
-        // without preserving BadPasswordException or SecurityException in the cause chain.
+        // without preserving InvalidPasswordException or SecurityException in the cause chain.
         if (chain.any { isPasswordHintMessage(it.message) }) {
             return if (passwordWasProvided) {
                 PdfOperationError.InvalidPassword
@@ -83,11 +83,36 @@ object PdfErrorMapper {
         return PdfOperationError.ProcessingFailure(cause = throwable)
     }
 
+    private fun isCorruptedPdfIoMessage(message: String?): Boolean {
+        val msg = message?.lowercase() ?: return false
+        if (msg.contains("no space") || msg.contains("enospc") || msg.contains("disk full")) return false
+        return msg.contains("missing") ||
+            msg.contains("end-of-file") ||
+            msg.contains("eof") ||
+            msg.contains("header") ||
+            msg.contains("corrupt") ||
+            msg.contains("invalid") ||
+            msg.contains("expected") ||
+            msg.contains("trailer") ||
+            msg.contains("xref") ||
+            msg.contains("object") ||
+            msg.contains("stream") ||
+            msg.contains("parse") ||
+            msg.contains("flate") ||
+            msg.contains("page tree") ||
+            msg.contains("dictionary") ||
+            msg.contains("catalog")
+    }
+
     private fun isUnsupportedEncryptionException(t: Throwable): Boolean {
         val msg = t.message?.lowercase() ?: return false
         return msg.contains("unknown encryption") ||
             msg.contains("unsupported encryption") ||
             msg.contains("unsupported security") ||
+            msg.contains("while creating security handler for decryption") ||
+            msg.contains("decryption material is not compatible") ||
+            msg.contains("unknown revision") ||
+            msg.contains("unsupported revision") ||
             (msg.contains("encryption") && (msg.contains("r = 6") || msg.contains("r=6")))
     }
 

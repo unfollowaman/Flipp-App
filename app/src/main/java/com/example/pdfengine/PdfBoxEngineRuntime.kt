@@ -1,0 +1,327 @@
+package com.example.pdfengine
+
+import android.content.ContentResolver
+import android.content.Context
+import android.net.Uri
+import com.example.R
+import com.example.ScratchFileManager
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.filter.MissingImageReaderException
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.font.PDFont
+import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import kotlinx.coroutines.CancellationException
+import java.io.BufferedOutputStream
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileNotFoundException
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Shared runtime, scratch-storage lifecycle, font loading, and JPX codec guard for
+ * Flipp's unified PdfBox-Android + BouncyCastle 1.87 engine.
+ */
+internal object PdfBoxEngineRuntime {
+
+    private const val IO_COPY_BUFFER_BYTES = 64 * 1024
+    private const val LIBERATION_SANS_ASSET = "com/tom_roush/pdfbox/resources/ttf/LiberationSans-Regular.ttf"
+
+    @Volatile
+    private var pdfBoxInitialized = false
+    private val initLock = Any()
+
+    private val fontBytesCache = ConcurrentHashMap<String, ByteArray>()
+
+    fun ensureInitialized(context: Context) {
+        if (!pdfBoxInitialized) {
+            synchronized(initLock) {
+                if (!pdfBoxInitialized) {
+                    PDFBoxResourceLoader.init(context.applicationContext)
+                    pdfBoxInitialized = true
+                }
+            }
+        }
+    }
+
+    fun checkNotInterrupted(message: String = "PDF operation interrupted") {
+        if (Thread.currentThread().isInterrupted) {
+            throw CancellationException(message)
+        }
+    }
+
+    fun copyStreamInterruptibly(input: InputStream, output: OutputStream): Long {
+        val buffer = ByteArray(IO_COPY_BUFFER_BYTES)
+        var total = 0L
+        while (true) {
+            checkNotInterrupted()
+            val read = input.read(buffer)
+            if (read <= 0) break
+            output.write(buffer, 0, read)
+            total += read
+        }
+        output.flush()
+        return total
+    }
+
+    /**
+     * Provides a seekable source [File] backed either by a direct `file://` path or a staged temp
+     * file owned by [ScratchFileManager], plus a scratch directory for PDFBox temp-file paging.
+     */
+    inline fun <T> withSeekablePdfAndScratch(
+        context: Context,
+        pdfUri: Uri,
+        block: (stagedFile: File, scratchDir: File) -> T
+    ): T {
+        checkNotInterrupted()
+        val operation = ScratchFileManager.beginOperation(context.cacheDir)
+        try {
+            val scratchDir = operation.createSubdirectory("pdfbox_pages")
+            val localFile = resolveLocalFileOrNull(pdfUri)
+            val stagedFile = if (localFile != null) {
+                localFile
+            } else {
+                val inputStream = context.contentResolver.openInputStream(pdfUri)
+                    ?: throw FileNotFoundException("Failed to open input stream: $pdfUri")
+                val target = operation.createTempFile("pdf_in_", ".pdf")
+                val copied = inputStream.use { input ->
+                    operation.openOutputStream(target).use { output ->
+                        copyStreamInterruptibly(input, output)
+                    }
+                }
+                if (copied <= 0L) {
+                    throw java.io.EOFException("PDF input is empty")
+                }
+                target
+            }
+            if (!stagedFile.isFile || stagedFile.length() <= 0L) {
+                throw java.io.EOFException("PDF input is empty")
+            }
+            ensureInitialized(context)
+            return block(stagedFile, scratchDir)
+        } finally {
+            operation.close()
+        }
+    }
+
+    fun resolveLocalFileOrNull(uri: Uri): File? {
+        if (!ContentResolver.SCHEME_FILE.equals(uri.scheme, ignoreCase = true)) return null
+        val path = uri.path
+        if (path.isNullOrBlank()) return null
+        val file = File(path)
+        return if (file.isFile) file else null
+    }
+
+    fun tempFileUsage(scratchDir: File): MemoryUsageSetting {
+        if (!scratchDir.exists()) scratchDir.mkdirs()
+        return MemoryUsageSetting.setupTempFileOnly().setTempDir(scratchDir)
+    }
+
+    inline fun <T> withLoadedDocument(
+        context: Context,
+        pdfUri: Uri,
+        password: String? = null,
+        crossinline block: (PDDocument, File) -> T
+    ): T = withSeekablePdfAndScratch(context, pdfUri) { stagedFile, scratchDir ->
+        val usage = tempFileUsage(scratchDir)
+        val doc = PdfBoxEngineRuntime.runWithJpxCodecGuard {
+            try {
+                if (!password.isNullOrEmpty()) {
+                    PDDocument.load(stagedFile, password, usage)
+                } else {
+                    PDDocument.load(stagedFile, usage)
+                }
+            } catch (e: com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException) {
+                throw PdfPasswordException(e.message ?: "Invalid or missing PDF password", e)
+            }
+        }
+        doc.use { loaded ->
+            runWithJpxCodecGuard { block(loaded, scratchDir) }
+        }
+    }
+
+    inline fun <T> withScratchOutput(
+        context: Context,
+        outputStream: OutputStream,
+        prefix: String = "pdf_out_",
+        crossinline block: (stagedOut: File, scratchDir: File) -> T
+    ): T {
+        checkNotInterrupted()
+        val operation = ScratchFileManager.beginOperation(context.cacheDir)
+        try {
+            val scratchDir = operation.createSubdirectory("pdfbox_work")
+            val stagedOut = operation.createTempFile(prefix, ".pdf")
+            ensureInitialized(context)
+            val result = runWithJpxCodecGuard { block(stagedOut, scratchDir) }
+            checkNotInterrupted()
+            if (!stagedOut.isFile || stagedOut.length() <= 0L) {
+                throw java.io.IOException("Generated PDF staging file is missing or empty")
+            }
+            val bufferedOut = BufferedOutputStream(outputStream, IO_COPY_BUFFER_BYTES)
+            FileInputStream(stagedOut).use { input ->
+                copyStreamInterruptibly(input, bufferedOut)
+            }
+            bufferedOut.flush()
+            return result
+        } finally {
+            operation.close()
+        }
+    }
+
+    fun <T> runWithJpxCodecGuard(block: () -> T): T = try {
+        block()
+    } catch (e: NoClassDefFoundError) {
+        if (isJpxMissingClassError(e)) {
+            val translated = MissingImageReaderException(
+                "JPEG 2000 (JPXDecode) codec is unavailable in this build."
+            )
+            translated.initCause(e)
+            throw translated
+        }
+        throw e
+    }
+
+    private fun isJpxMissingClassError(error: NoClassDefFoundError): Boolean {
+        val msg = error.message.orEmpty()
+        if (msg.contains("com/gemalto/jp2/JP2Decoder") ||
+            msg.contains("com.gemalto.jp2.JP2Decoder") ||
+            msg.contains("com/gemalto/jp2/JP2Encoder") ||
+            msg.contains("com.gemalto.jp2.JP2Encoder") ||
+            msg.contains("com/tom_roush/pdfbox/filter/JPXFilter") ||
+            msg.contains("com.tom_roush.pdfbox.filter.JPXFilter")
+        ) {
+            return true
+        }
+        return error.stackTrace.any { frame ->
+            frame.className == "com.tom_roush.pdfbox.filter.JPXFilter"
+        }
+    }
+
+    @android.annotation.SuppressLint("ResourceType")
+    private fun openFontResourceBytes(context: Context, @androidx.annotation.FontRes fontRes: Int): ByteArray =
+        context.resources.openRawResource(fontRes).use { it.readBytes() }
+
+    private fun readFontBytes(cacheKey: String, loader: () -> ByteArray?): ByteArray? {
+        fontBytesCache[cacheKey]?.let { return it }
+        val loaded = runCatching(loader).getOrNull() ?: return null
+        fontBytesCache.putIfAbsent(cacheKey, loaded)
+        return fontBytesCache[cacheKey] ?: loaded
+    }
+
+    /**
+     * Resolves an appropriate [PDFont] for [document], selecting subset-embedded TTF fonts when
+     * Unicode glyphs are present and falling back cleanly to Type-1 Helvetica for WinAnsi ASCII.
+     */
+    fun resolvePdfFont(
+        context: Context,
+        document: PDDocument,
+        textSample: String,
+        bold: Boolean
+    ): PDFont {
+        val needsUnicode = textSample.any { ch ->
+            ch.code > 0x7E && ch != '\n' && ch != '\r' && ch != '\t'
+        }
+        if (needsUnicode) {
+            val candidates = buildList {
+                val bricolageRes = if (bold) R.font.bricolage_grotesque_bold else R.font.bricolage_grotesque_regular
+                val bricolageKey = if (bold) "flipp_bricolage_bold.ttf" else "flipp_bricolage_reg.ttf"
+                readFontBytes(bricolageKey) {
+                    openFontResourceBytes(context, bricolageRes)
+                }?.let { add(it) }
+
+                readFontBytes("flipp_liberation_sans.ttf") {
+                    context.assets.open(LIBERATION_SANS_ASSET).use { it.readBytes() }
+                }?.let { add(it) }
+            }
+
+            val nonWhitespace = textSample.filterNot { it.isWhitespace() }
+            var bestFont: PDFont? = null
+            var bestSupported = -1
+
+            for (fontBytes in candidates) {
+                val font = runCatching {
+                    ByteArrayInputStream(fontBytes).use { stream ->
+                        PDType0Font.load(document, stream, true)
+                    }
+                }.getOrNull() ?: continue
+
+                if (nonWhitespace.isEmpty()) {
+                    return font
+                }
+
+                val supported = countEncodableChars(font, nonWhitespace)
+                if (supported == nonWhitespace.length) {
+                    return font
+                }
+                if (supported > bestSupported) {
+                    bestSupported = supported
+                    bestFont = font
+                }
+            }
+            if (bestFont != null) return bestFont
+        }
+
+        val type1 = if (bold) PDType1Font.HELVETICA_BOLD else PDType1Font.HELVETICA
+        // If string contains symbols outside WinAnsi (e.g. control characters or smart dashes not mapped),
+        // sanitize cleanly via filterEncodableText at draw time.
+        return type1
+    }
+
+    fun countEncodableChars(font: PDFont, sample: String): Int {
+        var count = 0
+        for (ch in sample) {
+            if (canEncodeChar(font, ch)) count++
+        }
+        return count
+    }
+
+    fun filterEncodableText(font: PDFont, raw: String): String {
+        if (raw.isEmpty()) return raw
+        val sb = StringBuilder(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            val cp = raw.codePointAt(i)
+            val charCount = Character.charCount(cp)
+            val str = String(Character.toChars(cp))
+            val encodable = try {
+                font.encode(str)
+                true
+            } catch (_: Exception) {
+                false
+            }
+            if (encodable) {
+                sb.append(str)
+            } else if (cp == '\t'.code || cp == '\u00A0'.code) {
+                sb.append(' ')
+            } else {
+                sb.append('?')
+            }
+            i += charCount
+        }
+        return sb.toString()
+    }
+
+    private fun canEncodeChar(font: PDFont, ch: Char): Boolean {
+        if (ch == '\n' || ch == '\r' || ch == '\t') return true
+        return try {
+            font.encode(ch.toString())
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun safeStringWidth(font: PDFont, text: String, fontSize: Float): Float {
+        if (text.isEmpty()) return 0f
+        return try {
+            (font.getStringWidth(text) / 1000f) * fontSize
+        } catch (_: Exception) {
+            val filtered = filterEncodableText(font, text)
+            if (filtered.isEmpty()) 0f else (font.getStringWidth(filtered) / 1000f) * fontSize
+        }
+    }
+}
