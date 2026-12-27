@@ -189,6 +189,7 @@ fun PdfScannerScreen(
                         page = activePage,
                         originalBitmap = uiState.editOriginalBitmap,
                         previewBitmap = uiState.editPreviewBitmap,
+                        previewAppliedAdjustments = uiState.previewAppliedAdjustments,
                         onBack = ::handleBackPress,
                         onCornerChanged = viewModel::updateActivePageCorner,
                         onAutoQuad = viewModel::applyAutoDetectedQuad,

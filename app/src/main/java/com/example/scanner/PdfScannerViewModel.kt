@@ -15,6 +15,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -57,6 +58,7 @@ data class PdfScannerUiState(
     val pendingDeletePageId: String? = null,
     val editOriginalBitmap: Bitmap? = null,
     val editPreviewBitmap: Bitmap? = null,
+    val previewAppliedAdjustments: ImageAdjustments = ImageAdjustments(),
     val thumbnails: Map<String, Bitmap> = emptyMap()
 ) {
     val activePage: ScannedPage?
@@ -73,8 +75,21 @@ data class PdfScannerUiState(
  */
 class PdfScannerViewModel(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val previewDebounceMs: Long = 100L
 ) : ViewModel() {
+
+    private data class OriginalSourceKey(
+        val pageId: String,
+        val source: ScannedPageSource
+    )
+
+    private data class WarpedBaseKey(
+        val pageId: String,
+        val source: ScannedPageSource,
+        val cropQuad: DocumentQuad,
+        val rotationDegrees: Int
+    )
 
     private val _uiState = MutableStateFlow(PdfScannerUiState())
     val uiState: StateFlow<PdfScannerUiState> = _uiState.asStateFlow()
@@ -85,6 +100,19 @@ class PdfScannerViewModel(
     private var exportJob: Job? = null
     private var lastRetryAction: (() -> Unit)? = null
     private var sequenceCounter: Int = 1
+
+    private var cachedOriginalKey: OriginalSourceKey? = null
+    private var cachedOriginalBitmap: Bitmap? = null
+    private var cachedWarpedKey: WarpedBaseKey? = null
+    private var cachedWarpedBitmap: Bitmap? = null
+    private val previewWorkspace = DocumentImageProcessor.PreviewWorkspace()
+
+    internal var previewDiskDecodeCount: Int = 0
+        private set
+    internal var previewWarpCount: Int = 0
+        private set
+    internal var previewCpuEnhanceCount: Int = 0
+        private set
 
     private val lock = Any()
 
@@ -128,6 +156,9 @@ class PdfScannerViewModel(
     fun navigateToStep(step: ScannerStep, pageId: String? = null) {
         val current = _uiState.value
         val resolvedPageId = pageId ?: current.activePageId ?: current.pages.firstOrNull()?.id
+        if (current.step == ScannerStep.PAGE_EDIT && step != ScannerStep.PAGE_EDIT) {
+            current.activePage?.let { generateThumbnailAsync(it) }
+        }
         _uiState.update {
             it.copy(
                 step = step,
@@ -140,7 +171,7 @@ class PdfScannerViewModel(
         if (step == ScannerStep.PAGE_EDIT || step == ScannerStep.PAGE_ANNOTATE) {
             val target = _uiState.value.pages.firstOrNull { it.id == resolvedPageId }
             if (target != null) {
-                refreshActivePageBitmaps(target, reloadOriginal = (step == ScannerStep.PAGE_EDIT))
+                refreshActivePageBitmaps(target, reloadOriginal = (step == ScannerStep.PAGE_EDIT), debounceMs = 0L)
             }
         }
     }
@@ -478,10 +509,12 @@ class PdfScannerViewModel(
 
     private fun updateActivePage(transform: (ScannedPage) -> ScannedPage) {
         val targetId = _uiState.value.activePageId ?: _uiState.value.pages.lastOrNull()?.id ?: return
+        var beforePage: ScannedPage? = null
         var updatedPage: ScannedPage? = null
         _uiState.update { state ->
             val newPages = state.pages.map { page ->
                 if (page.id == targetId) {
+                    beforePage = page
                     transform(page).also { updatedPage = it }
                 } else {
                     page
@@ -489,9 +522,18 @@ class PdfScannerViewModel(
             }
             state.copy(pages = newPages, preparedExport = null)
         }
-        updatedPage?.let { page ->
-            refreshActivePageBitmaps(page, reloadOriginal = false)
-            generateThumbnailAsync(page)
+        val prev = beforePage
+        val next = updatedPage ?: return
+        val geometryChanged = prev == null ||
+            prev.cropQuad != next.cropQuad ||
+            prev.normalizedRotation != next.normalizedRotation
+        val presetOrResetChanged = prev == null ||
+            prev.adjustments.preset != next.adjustments.preset ||
+            next.adjustments.isDefault
+        val debounceMs = if (geometryChanged || presetOrResetChanged) 0L else previewDebounceMs
+        refreshActivePageBitmaps(next, reloadOriginal = false, debounceMs = debounceMs)
+        if (_uiState.value.step != ScannerStep.PAGE_EDIT) {
+            generateThumbnailAsync(next)
         }
     }
 
@@ -944,9 +986,19 @@ class PdfScannerViewModel(
             thumbnailJobs.clear()
         }
         val prev = _uiState.value
-        prev.editOriginalBitmap?.let { if (!it.isRecycled) it.recycle() }
-        prev.editPreviewBitmap?.let { if (!it.isRecycled) it.recycle() }
-        prev.thumbnails.values.forEach { if (!it.isRecycled) it.recycle() }
+        val bitmapsToRecycle = linkedSetOf<Bitmap>().apply {
+            prev.editOriginalBitmap?.let(::add)
+            prev.editPreviewBitmap?.let(::add)
+            cachedOriginalBitmap?.let(::add)
+            cachedWarpedBitmap?.let(::add)
+            addAll(prev.thumbnails.values)
+        }
+        bitmapsToRecycle.forEach { if (!it.isRecycled) it.recycle() }
+        cachedOriginalKey = null
+        cachedOriginalBitmap = null
+        cachedWarpedKey = null
+        cachedWarpedBitmap = null
+        previewWorkspace.release()
         synchronized(lock) {
             sessionOperation?.close()
             sessionOperation = null
@@ -956,29 +1008,119 @@ class PdfScannerViewModel(
         )
     }
 
-    private fun refreshActivePageBitmaps(page: ScannedPage, reloadOriginal: Boolean) {
+    private fun requiresCpuEnhancement(adjustments: ImageAdjustments): Boolean {
+        val norm = adjustments.normalized()
+        return norm.preset == EnhancementPreset.DOCUMENT ||
+            norm.preset == EnhancementPreset.BLACK_WHITE ||
+            norm.sharpness > 0.01f
+    }
+
+    private fun recycleIfUnreferenced(candidate: Bitmap?, vararg keep: Bitmap?) {
+        if (candidate == null || candidate.isRecycled) return
+        if (keep.any { it === candidate }) return
+        candidate.recycle()
+    }
+
+    private fun refreshActivePageBitmaps(
+        page: ScannedPage,
+        reloadOriginal: Boolean,
+        debounceMs: Long = 0L
+    ) {
+        val origKey = OriginalSourceKey(page.id, page.source)
+        val warpedKey = WarpedBaseKey(page.id, page.source, page.cropQuad, page.normalizedRotation)
+        val existingOrig = cachedOriginalBitmap?.takeIf {
+            !it.isRecycled && cachedOriginalKey == origKey && !reloadOriginal
+        }
+        val existingWarped = cachedWarpedBitmap?.takeIf {
+            !it.isRecycled && cachedWarpedKey == warpedKey && !reloadOriginal
+        }
+
+        // Fast GPU-only preview path: reuse cached warped bitmap synchronously with 0 disk decodes,
+        // 0 perspective warps, and 0 CPU pixel loops when ColorMatrix covers preset/sliders.
+        if (existingOrig != null && existingWarped != null && !requiresCpuEnhancement(page.adjustments)) {
+            previewRenderJob?.cancel()
+            val prevPreview = _uiState.value.editPreviewBitmap
+            _uiState.update { state ->
+                state.copy(
+                    editOriginalBitmap = existingOrig,
+                    editPreviewBitmap = existingWarped,
+                    previewAppliedAdjustments = ImageAdjustments()
+                )
+            }
+            recycleIfUnreferenced(prevPreview, existingOrig, existingWarped, _uiState.value.editPreviewBitmap)
+            return
+        }
+
         previewRenderJob?.cancel()
         previewRenderJob = viewModelScope.launch {
             try {
-                val (orig, processed) = withContext(computeDispatcher) {
-                    val o = if (reloadOriginal) {
-                        DocumentImageProcessor.loadOriginalSourceBitmap(page, DocumentImageProcessor.PREVIEW_MAX_DIMENSION)
+                if (debounceMs > 0L) {
+                    delay(debounceMs)
+                }
+
+                val targetAdj = _uiState.value.pages.firstOrNull { it.id == page.id }?.adjustments ?: page.adjustments
+                val needCpu = requiresCpuEnhancement(targetAdj)
+
+                val result = withContext(computeDispatcher) {
+                    val orig = existingOrig ?: run {
+                        previewDiskDecodeCount += 1
+                        DocumentImageProcessor.loadOriginalSourceBitmap(
+                            page,
+                            DocumentImageProcessor.PREVIEW_MAX_DIMENSION
+                        )
+                    }
+                    val warped = existingWarped ?: if (orig != null) {
+                        previewWarpCount += 1
+                        DocumentImageProcessor.warpAndRotateFromSource(
+                            sourceBitmap = orig,
+                            cropQuad = page.cropQuad,
+                            normalizedRotation = page.normalizedRotation,
+                            maxDimension = DocumentImageProcessor.PREVIEW_MAX_DIMENSION
+                        )
                     } else {
                         null
                     }
-                    val p = DocumentImageProcessor.renderProcessedPage(page, DocumentImageProcessor.PREVIEW_MAX_DIMENSION)
-                    o to p
-                }
-                _uiState.update { state ->
-                    if (reloadOriginal) {
-                        state.editOriginalBitmap?.let { if (!it.isRecycled) it.recycle() }
+                    val (preview, appliedAdj) = if (warped != null && needCpu) {
+                        previewCpuEnhanceCount += 1
+                        val enhanced = DocumentImageProcessor.applyEnhancements(
+                            source = warped,
+                            adjustments = targetAdj,
+                            workspace = previewWorkspace
+                        )
+                        enhanced to targetAdj.normalized()
+                    } else {
+                        warped to ImageAdjustments()
                     }
-                    state.editPreviewBitmap?.let { if (!it.isRecycled) it.recycle() }
+                    Triple(orig, warped, preview to appliedAdj)
+                }
+
+                val newOrig = result.first
+                val newWarped = result.second
+                val newPreview = result.third.first
+                val appliedAdj = result.third.second
+
+                val oldCachedOrig = cachedOriginalBitmap
+                val oldCachedWarped = cachedWarpedBitmap
+                val oldUiOrig = _uiState.value.editOriginalBitmap
+                val oldUiPreview = _uiState.value.editPreviewBitmap
+
+                cachedOriginalKey = if (newOrig != null) origKey else null
+                cachedOriginalBitmap = newOrig
+                cachedWarpedKey = if (newWarped != null) warpedKey else null
+                cachedWarpedBitmap = newWarped
+
+                _uiState.update { state ->
                     state.copy(
-                        editOriginalBitmap = if (reloadOriginal) orig else state.editOriginalBitmap,
-                        editPreviewBitmap = processed
+                        editOriginalBitmap = newOrig ?: state.editOriginalBitmap,
+                        editPreviewBitmap = newPreview,
+                        previewAppliedAdjustments = appliedAdj
                     )
                 }
+
+                recycleIfUnreferenced(oldCachedOrig, newOrig, newWarped, newPreview)
+                recycleIfUnreferenced(oldCachedWarped, newOrig, newWarped, newPreview)
+                recycleIfUnreferenced(oldUiOrig, newOrig, newWarped, newPreview)
+                recycleIfUnreferenced(oldUiPreview, newOrig, newWarped, newPreview)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -55,7 +55,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.loadPdfThumbnailRange
+import com.example.PdfBitmapCache
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippExtendedColors
 import com.example.ui.theme.FlippSpacing
@@ -108,19 +108,15 @@ fun StitchPdfPagePreviewStrip(
             .collectLatest { (firstVisible, lastVisible) ->
                 val windowStart = (firstVisible - 2).coerceAtLeast(0)
                 val windowEnd = (lastVisible + STRIP_THUMB_BATCH_SIZE).coerceAtMost(totalPages - 1)
-                val missingIndices = (windowStart..windowEnd).filter { idx -> !pageThumbnails.containsKey(idx) }
-                if (missingIndices.isEmpty()) return@collectLatest
+                val windowIndices = (windowStart..windowEnd).filter { idx -> !pageThumbnails.containsKey(idx) }
+                if (windowIndices.isEmpty()) return@collectLatest
 
-                val batchStart = missingIndices.first()
-                val batchEnd = missingIndices.last().coerceAtMost(batchStart + STRIP_THUMB_BATCH_SIZE - 1)
-                val batchCount = (batchEnd - batchStart + 1).coerceAtLeast(1)
-
+                val batchIndices = windowIndices.take(STRIP_THUMB_BATCH_SIZE)
                 val rendered = withContext(Dispatchers.IO) {
-                    loadPdfThumbnailRange(
+                    PdfBitmapCache.getOrRenderThumbnailBatch(
                         context = context,
                         pdfUri = pdfUri,
-                        startPage = batchStart,
-                        count = batchCount,
+                        pageIndices = batchIndices,
                         maxThumbEdge = 340
                     )
                 }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +21,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,12 +38,13 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -76,6 +82,8 @@ import com.example.toUserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -94,7 +102,8 @@ fun DeletePdfPagesScreen(
     var selectedPdfUri by rememberSaveable { mutableStateOf(initialUri) }
     var pdfFileName by rememberSaveable { mutableStateOf("") }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
-    val thumbnails = remember { mutableStateListOf<Bitmap>() }
+    val thumbnails = remember { mutableStateMapOf<Int, Bitmap>() }
+    val gridState = rememberLazyGridState()
     var markedPagesList by rememberSaveable { mutableStateOf<List<Int>>(emptyList()) }
 
     val progressController = rememberToolProgressController()
@@ -122,26 +131,48 @@ fun DeletePdfPagesScreen(
         }
     }
 
-    LaunchedEffect(stage, selectedPdfUri) {
-        val uri = selectedPdfUri
-        if (stage == 2 && uri != null && thumbnails.isEmpty()) {
-            try {
-                val thumbs = withContext(Dispatchers.IO) {
-                    loadPdfThumbnails(context, uri, maxPages = 50)
-                }
-                thumbnails.forEach { if (!it.isRecycled) it.recycle() }
-                thumbnails.clear()
-                thumbnails.addAll(thumbs)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
+    LaunchedEffect(stage, selectedPdfUri, totalPages, gridState) {
+        val uri = selectedPdfUri ?: return@LaunchedEffect
+        if (stage != 2 || totalPages <= 0) return@LaunchedEffect
+        snapshotFlow {
+            val visiblePageNums = gridState.layoutInfo.visibleItemsInfo
+                .mapNotNull { it.key as? Int }
+            if (visiblePageNums.isEmpty()) {
+                0 until minOf(totalPages, 12)
+            } else {
+                val minZeroIdx = (visiblePageNums.min() - 1 - 6).coerceAtLeast(0)
+                val maxZeroIdx = (visiblePageNums.max() - 1 + 6).coerceAtMost(totalPages - 1)
+                minZeroIdx..maxZeroIdx
             }
         }
+            .distinctUntilChanged()
+            .collectLatest { windowRange ->
+                val needed = windowRange.filter { idx ->
+                    val bmp = thumbnails[idx]
+                    bmp == null || bmp.isRecycled
+                }
+                if (needed.isNotEmpty()) {
+                    val rendered = withContext(Dispatchers.IO) {
+                        PdfBitmapCache.getOrRenderThumbnailBatch(
+                            context = context,
+                            pdfUri = uri,
+                            pageIndices = needed,
+                            maxThumbEdge = PdfBitmapCache.GRID_THUMB_EDGE
+                        )
+                    }
+                    thumbnails.putAll(rendered)
+                    if (thumbnails.size > 36) {
+                        val retainMin = (windowRange.first - 12).coerceAtLeast(0)
+                        val retainMax = (windowRange.last + 12).coerceAtMost(totalPages - 1)
+                        val toRemove = thumbnails.keys.filter { it < retainMin || it > retainMax }
+                        toRemove.forEach { thumbnails.remove(it) }
+                    }
+                }
+            }
     }
 
     DisposableEffect(Unit) {
         onDispose {
-            thumbnails.forEach { if (!it.isRecycled) it.recycle() }
             thumbnails.clear()
         }
     }
@@ -156,7 +187,6 @@ fun DeletePdfPagesScreen(
         activeRunToken += 1
         activeJob?.cancel()
         activeJob = null
-        thumbnails.forEach { if (!it.isRecycled) it.recycle() }
         thumbnails.clear()
         markedPagesList = emptyList()
         tempPrunedFileState.clear()
@@ -175,6 +205,7 @@ fun DeletePdfPagesScreen(
             if (uri != null) {
                 val pickToken = ++activeRunToken
                 activeJob?.cancel()
+                thumbnails.clear()
                 selectedPdfUri = uri
                 savedNotice = null
                 tempPrunedFileState.clear()
@@ -182,16 +213,9 @@ fun DeletePdfPagesScreen(
                 activeJob = coroutineScope.launch(Dispatchers.IO) {
                     try {
                         val resolvedName = FileUtils.getFileName(context, uri)
-                        val count = PdfUtils.getPdfPageCount(context, uri)
-                        val thumbs = loadPdfThumbnails(context, uri, maxPages = 50)
+                        val count = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
                         withContext(Dispatchers.Main) {
-                            if (pickToken != activeRunToken) {
-                                thumbs.forEach { if (!it.isRecycled) it.recycle() }
-                                return@withContext
-                            }
-                            thumbnails.forEach { if (!it.isRecycled) it.recycle() }
-                            thumbnails.clear()
-                            thumbnails.addAll(thumbs)
+                            if (pickToken != activeRunToken) return@withContext
                             pdfFileName = resolvedName
                             totalPages = count
                             markedPagesList = emptyList()
@@ -306,6 +330,7 @@ fun DeletePdfPagesScreen(
         onBack = onBack,
         onReset = if (stage != 1) ({ resetState() }) else null,
         resetLabel = "Reset Delete Pages",
+        scrollable = stage != 2,
         bottomBar = if (stage == 2) {
             {
                 val label = if (markedPagesList.isEmpty()) {
@@ -363,176 +388,180 @@ fun DeletePdfPagesScreen(
             }
 
             2 -> {
-                StitchSelectedDocumentCard(
-                    fileName = pdfFileName.ifEmpty { "document.pdf" },
-                    metadata = "$totalPages pages • ${markedPagesList.size} selected to delete",
-                    badgeIcon = CandyIcons.Description,
-                    badgeColor = colors.candyCoral,
-                    containerColor = colors.candyLavender,
-                    onChangeClick = { pdfPicker.launch(arrayOf("application/pdf")) }
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    state = gridState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .testTag("delete_pages_grid"),
+                    verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd),
+                    horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd),
+                    contentPadding = PaddingValues(bottom = FlippSpacing.GutterMd)
                 ) {
-                    Text(
-                        text = "Tap pages to remove",
-                        style = FlippTheme.typography.titleLg,
-                        color = InkColor
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .background(
-                                    if (markedPagesList.isEmpty()) colors.surfaceContainerLow else colors.candyCoral,
-                                    CircleShape
-                                )
-                                .border(FlippBorders.Ui, InkColor, CircleShape)
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = "${markedPagesList.size} MARKED",
-                                style = FlippTheme.typography.labelSm,
-                                color = InkColor
-                            )
-                        }
-                        if (markedPagesList.isNotEmpty()) {
-                            CandyPillButton(
-                                text = "Clear",
-                                onClick = { markedPagesList = emptyList() },
-                                containerColor = colors.surfaceContainerLowest,
-                                contentColor = InkColor,
-                                visualHeight = 34.dp,
-                                testTag = "delete_clear_selection"
-                            )
-                        }
+                    item(key = "doc_header", span = { GridItemSpan(maxLineSpan) }) {
+                        StitchSelectedDocumentCard(
+                            fileName = pdfFileName.ifEmpty { "document.pdf" },
+                            metadata = "$totalPages pages • ${markedPagesList.size} selected to delete",
+                            badgeIcon = CandyIcons.Description,
+                            badgeColor = colors.candyCoral,
+                            containerColor = colors.candyLavender,
+                            onChangeClick = { pdfPicker.launch(arrayOf("application/pdf")) }
+                        )
                     }
-                }
 
-                val pageIndices = (1..totalPages).toList()
-                Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)) {
-                    pageIndices.chunked(2).forEach { rowPages ->
+                    item(key = "actions_header", span = { GridItemSpan(maxLineSpan) }) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            rowPages.forEach { pageNum ->
-                                val isDeleted = markedPagesList.contains(pageNum)
-                                val bitmap = thumbnails.getOrNull(pageNum - 1)
-                                val numLabel = String.format(Locale.US, "%02d", pageNum)
-
+                            Text(
+                                text = "Tap pages to remove",
+                                style = FlippTheme.typography.titleLg,
+                                color = InkColor
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 Box(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .padding(top = 6.dp, end = 6.dp)
-                                        .testTag("delete_page_card_$pageNum")
-                                        .toggleable(
-                                            value = isDeleted,
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            role = Role.Checkbox,
-                                            onValueChange = { marked ->
-                                                markedPagesList = if (marked) {
-                                                    if (markedPagesList.contains(pageNum)) markedPagesList else markedPagesList + pageNum
-                                                } else {
-                                                    markedPagesList.filterNot { it == pageNum }
-                                                }
-                                            }
+                                        .background(
+                                            if (markedPagesList.isEmpty()) colors.surfaceContainerLow else colors.candyCoral,
+                                            CircleShape
                                         )
+                                        .border(FlippBorders.Ui, InkColor, CircleShape)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
                                 ) {
-                                    CandyShadowSurface(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        containerColor = if (isDeleted) colors.candyCoral else colors.surfaceContainerLowest,
-                                        shadowOffset = if (isDeleted) FlippShadow.Md else FlippShadow.Sm,
-                                        shape = RoundedCornerShape(FlippRadius.Xl)
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 128.dp)
-                                                .padding(FlippSpacing.GutterMd),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center
-                                        ) {
-                                            if (bitmap != null && !bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0) {
-                                                Image(
-                                                    bitmap = bitmap.asImageBitmap(),
-                                                    contentDescription = "Page $pageNum preview",
-                                                    contentScale = ContentScale.Fit,
-                                                    modifier = Modifier
-                                                        .height(68.dp)
-                                                        .clip(RoundedCornerShape(8.dp))
-                                                        .border(1.5.dp, InkColor, RoundedCornerShape(8.dp))
-                                                        .alpha(if (isDeleted) 0.45f else 1f)
-                                                )
-                                                Spacer(modifier = Modifier.height(6.dp))
-                                            } else {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(44.dp)
-                                                        .background(
-                                                            if (isDeleted) colors.surfaceContainerLowest else colors.candyMint,
-                                                            CircleShape
-                                                        )
-                                                        .border(FlippBorders.Ui, InkColor, CircleShape),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(
-                                                        text = numLabel,
-                                                        style = FlippTheme.typography.monoSm,
-                                                        color = InkColor
-                                                    )
-                                                }
-                                                Spacer(modifier = Modifier.height(6.dp))
-                                            }
+                                    Text(
+                                        text = "${markedPagesList.size} MARKED",
+                                        style = FlippTheme.typography.labelSm,
+                                        color = InkColor
+                                    )
+                                }
+                                if (markedPagesList.isNotEmpty()) {
+                                    CandyPillButton(
+                                        text = "Clear",
+                                        onClick = { markedPagesList = emptyList() },
+                                        containerColor = colors.surfaceContainerLowest,
+                                        contentColor = InkColor,
+                                        visualHeight = 34.dp,
+                                        testTag = "delete_clear_selection"
+                                    )
+                                }
+                            }
+                        }
+                    }
 
-                                            Text(
-                                                text = "Page $pageNum",
-                                                style = FlippTheme.typography.titleMd,
-                                                color = InkColor
-                                            )
-                                            Text(
-                                                text = if (isDeleted) "Delete" else "Keep",
-                                                style = FlippTheme.typography.bodyMd,
-                                                color = if (isDeleted) InkColor else colors.onSurfaceVariant
-                                            )
+                    items(count = totalPages, key = { it + 1 }) { zeroIdx ->
+                        val pageNum = zeroIdx + 1
+                        val isDeleted = markedPagesList.contains(pageNum)
+                        val bitmap = thumbnails[zeroIdx]
+                        val numLabel = String.format(Locale.US, "%02d", pageNum)
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp, end = 6.dp)
+                                .testTag("delete_page_card_$pageNum")
+                                .toggleable(
+                                    value = isDeleted,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    role = Role.Checkbox,
+                                    onValueChange = { marked ->
+                                        markedPagesList = if (marked) {
+                                            if (markedPagesList.contains(pageNum)) markedPagesList else markedPagesList + pageNum
+                                        } else {
+                                            markedPagesList.filterNot { it == pageNum }
                                         }
                                     }
-
-                                    if (isDeleted) {
+                                )
+                        ) {
+                            CandyShadowSurface(
+                                modifier = Modifier.fillMaxWidth(),
+                                containerColor = if (isDeleted) colors.candyCoral else colors.surfaceContainerLowest,
+                                shadowOffset = if (isDeleted) FlippShadow.Md else FlippShadow.Sm,
+                                shape = RoundedCornerShape(FlippRadius.Xl)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 128.dp)
+                                        .padding(FlippSpacing.GutterMd),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    if (bitmap != null && !bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0) {
+                                        Image(
+                                            bitmap = bitmap.asImageBitmap(),
+                                            contentDescription = "Page $pageNum preview",
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier
+                                                .height(68.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .border(1.5.dp, InkColor, RoundedCornerShape(8.dp))
+                                                .alpha(if (isDeleted) 0.45f else 1f)
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                    } else {
                                         Box(
                                             modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .offset(x = 6.dp, y = (-6).dp)
+                                                .size(44.dp)
+                                                .background(
+                                                    if (isDeleted) colors.surfaceContainerLowest else colors.candyMint,
+                                                    CircleShape
+                                                )
+                                                .border(FlippBorders.Ui, InkColor, CircleShape),
+                                            contentAlignment = Alignment.Center
                                         ) {
-                                            CandyShadowSurface(
-                                                containerColor = colors.candyYellow,
-                                                shadowOffset = FlippShadow.Sm,
-                                                shape = CircleShape
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier.size(26.dp),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Close,
-                                                        contentDescription = "Marked for deletion",
-                                                        tint = InkColor,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                }
-                                            }
+                                            Text(
+                                                text = numLabel,
+                                                style = FlippTheme.typography.monoSm,
+                                                color = InkColor
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                    }
+
+                                    Text(
+                                        text = "Page $pageNum",
+                                        style = FlippTheme.typography.titleMd,
+                                        color = InkColor
+                                    )
+                                    Text(
+                                        text = if (isDeleted) "Delete" else "Keep",
+                                        style = FlippTheme.typography.bodyMd,
+                                        color = if (isDeleted) InkColor else colors.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            if (isDeleted) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 6.dp, y = (-6).dp)
+                                ) {
+                                    CandyShadowSurface(
+                                        containerColor = colors.candyYellow,
+                                        shadowOffset = FlippShadow.Sm,
+                                        shape = CircleShape
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.size(26.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Marked for deletion",
+                                                tint = InkColor,
+                                                modifier = Modifier.size(16.dp)
+                                            )
                                         }
                                     }
                                 }
-                            }
-                            if (rowPages.size == 1) {
-                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }

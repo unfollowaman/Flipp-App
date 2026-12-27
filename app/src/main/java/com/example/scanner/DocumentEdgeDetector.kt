@@ -2,11 +2,11 @@ package com.example.scanner
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /**
  * Pure-Kotlin, 100% offline document boundary detector.
@@ -16,6 +16,14 @@ import kotlin.math.sqrt
 object DocumentEdgeDetector {
 
     private const val ANALYSIS_MAX_DIM = 144
+    private const val MAX_ANALYSIS_PIXELS = ANALYSIS_MAX_DIM * ANALYSIS_MAX_DIM
+
+    private val analysisLock = Any()
+    private val reusableLuma = ByteArray(MAX_ANALYSIS_PIXELS)
+    private val reusableBlurred = IntArray(MAX_ANALYSIS_PIXELS)
+    private val reusableMag = IntArray(MAX_ANALYSIS_PIXELS)
+    private val reusableEdgeX = IntArray(MAX_ANALYSIS_PIXELS)
+    private val reusableEdgeY = IntArray(MAX_ANALYSIS_PIXELS)
 
     /**
      * Detects the dominant document quadrilateral inside a [Bitmap].
@@ -46,19 +54,63 @@ object DocumentEdgeDetector {
             if (scaled !== bitmap && !scaled.isRecycled) scaled.recycle()
         }
 
-        val luma = ByteArray(w * h)
-        for (i in pixels.indices) {
-            val c = pixels[i]
-            val r = Color.red(c)
-            val g = Color.green(c)
-            val b = Color.blue(c)
-            luma[i] = ((77 * r + 150 * g + 29 * b) shr 8).toByte()
+        synchronized(analysisLock) {
+            for (i in pixels.indices) {
+                val c = pixels[i]
+                val r = Color.red(c)
+                val g = Color.green(c)
+                val b = Color.blue(c)
+                reusableLuma[i] = ((77 * r + 150 * g + 29 * b) shr 8).toByte()
+            }
+            return detectFromLuminanceLocked(reusableLuma, w, h)
         }
-        return detectFromLuminance(luma, w, h)
     }
 
     /**
-     * Detects a document quadrilateral from a CameraX YUV_420_888 Y-plane buffer.
+     * Zero-copy CameraX YUV_420_888 Y-plane detector reading directly from [yBuffer] into the
+     * bounded reusable luminance workspace without allocating a full-frame ByteArray per frame.
+     */
+    fun detectFromYPlane(
+        yBuffer: ByteBuffer,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        rotationDegrees: Int = 0
+    ): DocumentQuad? {
+        val basePos = yBuffer.position()
+        val limit = yBuffer.limit()
+        if (width < 16 || height < 16 || rowStride < width || basePos >= limit) return null
+
+        val rot = ((rotationDegrees % 360) + 360) % 360
+        val outSrcW = if (rot == 90 || rot == 270) height else width
+        val outSrcH = if (rot == 90 || rot == 270) width else height
+        val scale = min(1f, ANALYSIS_MAX_DIM.toFloat() / max(outSrcW, outSrcH).toFloat())
+        val dw = max(16, (outSrcW * scale).roundToInt()).coerceAtMost(ANALYSIS_MAX_DIM)
+        val dh = max(16, (outSrcH * scale).roundToInt()).coerceAtMost(ANALYSIS_MAX_DIM)
+
+        synchronized(analysisLock) {
+            for (y in 0 until dh) {
+                val v = (y + 0.5f) / dh
+                for (x in 0 until dw) {
+                    val u = (x + 0.5f) / dw
+                    val (su, sv) = when (rot) {
+                        90 -> v to (1f - u)
+                        180 -> (1f - u) to (1f - v)
+                        270 -> (1f - v) to u
+                        else -> u to v
+                    }
+                    val sx = (su * (width - 1)).roundToInt().coerceIn(0, width - 1)
+                    val sy = (sv * (height - 1)).roundToInt().coerceIn(0, height - 1)
+                    val idx = basePos + sy * rowStride + sx
+                    reusableLuma[y * dw + x] = if (idx in basePos until limit) yBuffer.get(idx) else 0
+                }
+            }
+            return detectFromLuminanceLocked(reusableLuma, dw, dh)
+        }
+    }
+
+    /**
+     * Detects a document quadrilateral from a CameraX YUV_420_888 Y-plane ByteArray.
      * Supports arbitrary rowStride and sensor rotationDegrees (0, 90, 180, 270) so
      * returned normalized coordinates align directly with the upright viewfinder.
      */
@@ -75,27 +127,28 @@ object DocumentEdgeDetector {
         val outSrcW = if (rot == 90 || rot == 270) height else width
         val outSrcH = if (rot == 90 || rot == 270) width else height
         val scale = min(1f, ANALYSIS_MAX_DIM.toFloat() / max(outSrcW, outSrcH).toFloat())
-        val dw = max(16, (outSrcW * scale).roundToInt())
-        val dh = max(16, (outSrcH * scale).roundToInt())
+        val dw = max(16, (outSrcW * scale).roundToInt()).coerceAtMost(ANALYSIS_MAX_DIM)
+        val dh = max(16, (outSrcH * scale).roundToInt()).coerceAtMost(ANALYSIS_MAX_DIM)
 
-        val sampled = ByteArray(dw * dh)
-        for (y in 0 until dh) {
-            val v = (y + 0.5f) / dh
-            for (x in 0 until dw) {
-                val u = (x + 0.5f) / dw
-                val (su, sv) = when (rot) {
-                    90 -> v to (1f - u)
-                    180 -> (1f - u) to (1f - v)
-                    270 -> (1f - v) to u
-                    else -> u to v
+        synchronized(analysisLock) {
+            for (y in 0 until dh) {
+                val v = (y + 0.5f) / dh
+                for (x in 0 until dw) {
+                    val u = (x + 0.5f) / dw
+                    val (su, sv) = when (rot) {
+                        90 -> v to (1f - u)
+                        180 -> (1f - u) to (1f - v)
+                        270 -> (1f - v) to u
+                        else -> u to v
+                    }
+                    val sx = (su * (width - 1)).roundToInt().coerceIn(0, width - 1)
+                    val sy = (sv * (height - 1)).roundToInt().coerceIn(0, height - 1)
+                    val idx = sy * rowStride + sx
+                    reusableLuma[y * dw + x] = if (idx in yPlane.indices) yPlane[idx] else 0
                 }
-                val sx = (su * (width - 1)).roundToInt().coerceIn(0, width - 1)
-                val sy = (sv * (height - 1)).roundToInt().coerceIn(0, height - 1)
-                val idx = sy * rowStride + sx
-                sampled[y * dw + x] = if (idx in yPlane.indices) yPlane[idx] else 0
             }
+            return detectFromLuminanceLocked(reusableLuma, dw, dh)
         }
-        return detectFromLuminance(sampled, dw, dh)
     }
 
     /**
@@ -103,9 +156,17 @@ object DocumentEdgeDetector {
      */
     internal fun detectFromLuminance(luma: ByteArray, width: Int, height: Int): DocumentQuad? {
         if (width < 16 || height < 16 || luma.size < width * height) return null
+        return synchronized(analysisLock) {
+            detectFromLuminanceLocked(luma, width, height)
+        }
+    }
+
+    private fun detectFromLuminanceLocked(luma: ByteArray, width: Int, height: Int): DocumentQuad? {
+        val totalPixels = width * height
+        if (width < 16 || height < 16 || luma.size < totalPixels || totalPixels > MAX_ANALYSIS_PIXELS) return null
 
         // 1. 3x3 box blur to suppress sensor noise and paper grain
-        val blurred = IntArray(width * height)
+        val blurred = reusableBlurred
         for (y in 0 until height) {
             val y0 = max(0, y - 1)
             val y2 = min(height - 1, y + 1)
@@ -124,7 +185,7 @@ object DocumentEdgeDetector {
         }
 
         // 2. Sobel edge magnitude inside 2px border margin
-        val mag = IntArray(width * height)
+        val mag = reusableMag
         var maxMag = 0
         var sumMag = 0L
         var count = 0
@@ -152,8 +213,7 @@ object DocumentEdgeDetector {
         val threshold = max(65f, max(meanMag * 2.6f, maxMag * 0.24f)).roundToInt()
 
         // 3. Collect strong edge pixels and filter isolated noise (requires at least 1 strong neighbor)
-        val edgeX = ArrayList<Int>(512)
-        val edgeY = ArrayList<Int>(512)
+        var edgeCount = 0
         for (y in 2 until height - 2) {
             val row = y * width
             for (x in 2 until width - 2) {
@@ -164,14 +224,15 @@ object DocumentEdgeDetector {
                     if (mag[row - width + x] >= threshold) neighbors++
                     if (mag[row + width + x] >= threshold) neighbors++
                     if (neighbors >= 1) {
-                        edgeX.add(x)
-                        edgeY.add(y)
+                        reusableEdgeX[edgeCount] = x
+                        reusableEdgeY[edgeCount] = y
+                        edgeCount++
                     }
                 }
             }
         }
 
-        if (edgeX.size < 20) return null
+        if (edgeCount < 20) return null
 
         // 4. Trim outer 2% outliers via extreme diagonal projections for TL, TR, BR, BL
         var tlIdx = 0
@@ -183,9 +244,9 @@ object DocumentEdgeDetector {
         var maxDiff = Int.MIN_VALUE
         var minDiff = Int.MAX_VALUE
 
-        for (i in edgeX.indices) {
-            val x = edgeX[i]
-            val y = edgeY[i]
+        for (i in 0 until edgeCount) {
+            val x = reusableEdgeX[i]
+            val y = reusableEdgeY[i]
             val sum = x + y
             val diff = x - y
             if (sum < minSum) {
@@ -210,10 +271,10 @@ object DocumentEdgeDetector {
         val invH = 1f / (height - 1).toFloat()
 
         val quad = DocumentQuad(
-            topLeft = NormalizedPoint(edgeX[tlIdx] * invW, edgeY[tlIdx] * invH),
-            topRight = NormalizedPoint(edgeX[trIdx] * invW, edgeY[trIdx] * invH),
-            bottomRight = NormalizedPoint(edgeX[brIdx] * invW, edgeY[brIdx] * invH),
-            bottomLeft = NormalizedPoint(edgeX[blIdx] * invW, edgeY[blIdx] * invH)
+            topLeft = NormalizedPoint(reusableEdgeX[tlIdx] * invW, reusableEdgeY[tlIdx] * invH),
+            topRight = NormalizedPoint(reusableEdgeX[trIdx] * invW, reusableEdgeY[trIdx] * invH),
+            bottomRight = NormalizedPoint(reusableEdgeX[brIdx] * invW, reusableEdgeY[brIdx] * invH),
+            bottomLeft = NormalizedPoint(reusableEdgeX[blIdx] * invW, reusableEdgeY[blIdx] * invH)
         ).clamped()
 
         // 5. Sanity validate document area and convexity

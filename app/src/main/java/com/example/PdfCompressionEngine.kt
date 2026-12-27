@@ -100,6 +100,19 @@ internal object PdfCompressionEngine {
     private const val IO_BUFFER_BYTES = 64 * 1024
     private const val MAX_RAW_FLATE_PIXELS = 24_000_000L
     private const val SMALL_JPEG_SKIP_BYTES = 24 * 1024
+    private const val MAX_BATCH_IMAGES = 8
+    private const val MAX_BATCH_MEMORY_BUDGET_BYTES = 16L * 1024L * 1024L
+
+    private data class EligibleImageMeta(
+        val objNum: Int,
+        val isJpeg: Boolean,
+        val channels: Int,
+        val width: Int,
+        val height: Int,
+        val filterName: PdfName?,
+        val origCompressedBytes: Int,
+        val estimatedBatchBytes: Long
+    )
 
     private data class ImageCandidate(
         val objNum: Int,
@@ -131,12 +144,25 @@ internal object PdfCompressionEngine {
             checkNotInterrupted()
             onProgress(0.08f, "Reading PDF structure...")
 
-            val stagedInput = operation.createTempFile("comp_in_", ".pdf")
-            val openStream = context.contentResolver.openInputStream(pdfUri)
-                ?: throw IllegalStateException("Failed to open input stream")
-            val inputSize = openStream.use { input ->
-                FileOutputStream(stagedInput).use { out ->
-                    copyStreamBuffered(input, out)
+            val localSource = if (android.content.ContentResolver.SCHEME_FILE.equals(pdfUri.scheme, ignoreCase = true)) {
+                pdfUri.path?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isFile }
+            } else {
+                null
+            }
+
+            val stagedInput: File
+            val inputSize: Long
+            if (localSource != null) {
+                stagedInput = localSource
+                inputSize = localSource.length()
+            } else {
+                stagedInput = operation.createTempFile("comp_in_", ".pdf")
+                val openStream = context.contentResolver.openInputStream(pdfUri)
+                    ?: throw IllegalStateException("Failed to open input stream")
+                inputSize = openStream.use { input ->
+                    FileOutputStream(stagedInput).use { out ->
+                        copyStreamBuffered(input, out)
+                    }
                 }
             }
 
@@ -172,8 +198,7 @@ internal object PdfCompressionEngine {
                 }
                 reader.removeUnusedObjects()
 
-                val streamByObjNum = HashMap<Int, PRStream>()
-                val candidates = ArrayList<ImageCandidate>()
+                val eligibleMetas = ArrayList<EligibleImageMeta>()
 
                 for (objNum in 1 until reader.xrefSize) {
                     checkNotInterrupted()
@@ -182,10 +207,9 @@ internal object PdfCompressionEngine {
                     if (isImage) {
                         if (preset != PdfCompressionPreset.LOSSLESS) {
                             imagesAnalyzed += 1
-                            val candidate = extractCandidateIfEligible(objNum, pdfObj, preset)
-                            if (candidate != null) {
-                                streamByObjNum[objNum] = pdfObj
-                                candidates.add(candidate)
+                            val meta = inspectCandidateMetadata(objNum, pdfObj, preset)
+                            if (meta != null) {
+                                eligibleMetas.add(meta)
                             } else {
                                 imagesSkipped += 1
                             }
@@ -198,23 +222,58 @@ internal object PdfCompressionEngine {
                     }
                 }
 
-                if (candidates.isNotEmpty()) {
-                    onProgress(0.28f, "Optimizing ${candidates.size} image(s)...")
-                    val transcoded = transcodeImagesInParallel(candidates, preset) { completed, total ->
-                        val frac = 0.28f + (0.54f * (completed.toFloat() / total.toFloat()))
-                        onProgress(frac, "Optimizing images ($completed/$total)...")
-                    }
-                    for (result in transcoded) {
-                        checkNotInterrupted()
-                        val targetStream = streamByObjNum[result.objNum] ?: continue
-                        targetStream.setData(result.jpegBytes, false)
-                        targetStream.put(PdfName.FILTER, PdfName.DCTDECODE)
-                        targetStream.put(PdfName.COLORSPACE, PdfName.DEVICERGB)
-                        targetStream.put(PdfName.BITSPERCOMPONENT, PdfNumber(8))
-                        targetStream.put(PdfName.WIDTH, PdfNumber(result.width))
-                        targetStream.put(PdfName.HEIGHT, PdfNumber(result.height))
-                        targetStream.remove(PdfName.DECODEPARMS)
-                        imagesOptimized += 1
+                if (eligibleMetas.isNotEmpty()) {
+                    val totalEligible = eligibleMetas.size
+                    onProgress(0.28f, "Optimizing $totalEligible image(s)...")
+                    val batches = partitionIntoMemoryBoundedBatches(eligibleMetas)
+                    val workerCount = minOf(
+                        batches.maxOfOrNull { it.size } ?: 1,
+                        minOf(4, Runtime.getRuntime().availableProcessors().coerceAtLeast(1))
+                    )
+                    val pool = if (workerCount > 1) Executors.newFixedThreadPool(workerCount) else null
+                    var processedSoFar = 0
+                    try {
+                        for (batchMeta in batches) {
+                            checkNotInterrupted()
+                            val batchCandidates = ArrayList<ImageCandidate>(batchMeta.size)
+                            for (meta in batchMeta) {
+                                checkNotInterrupted()
+                                val stream = reader.getPdfObject(meta.objNum) as? PRStream
+                                val candidate = stream?.let { extractPayloadForCandidate(meta, it) }
+                                if (candidate != null) {
+                                    batchCandidates.add(candidate)
+                                } else {
+                                    imagesSkipped += 1
+                                    processedSoFar += 1
+                                }
+                            }
+                            if (batchCandidates.isNotEmpty()) {
+                                val batchBaseDone = processedSoFar
+                                val transcoded = transcodeBatch(batchCandidates, preset, pool) { inBatchDone ->
+                                    val totalDone = batchBaseDone + inBatchDone
+                                    val frac = 0.28f + (0.54f * (totalDone.toFloat() / totalEligible.toFloat()))
+                                    onProgress(frac, "Optimizing images ($totalDone/$totalEligible)...")
+                                }
+                                processedSoFar += batchCandidates.size
+                                for (result in transcoded) {
+                                    checkNotInterrupted()
+                                    val targetStream = reader.getPdfObject(result.objNum) as? PRStream ?: continue
+                                    targetStream.setData(result.jpegBytes, false)
+                                    targetStream.put(PdfName.FILTER, PdfName.DCTDECODE)
+                                    targetStream.put(PdfName.COLORSPACE, PdfName.DEVICERGB)
+                                    targetStream.put(PdfName.BITSPERCOMPONENT, PdfNumber(8))
+                                    targetStream.put(PdfName.WIDTH, PdfNumber(result.width))
+                                    targetStream.put(PdfName.HEIGHT, PdfNumber(result.height))
+                                    targetStream.remove(PdfName.DECODEPARMS)
+                                    imagesOptimized += 1
+                                }
+                            } else {
+                                val frac = 0.28f + (0.54f * (processedSoFar.toFloat() / totalEligible.toFloat()))
+                                onProgress(frac, "Optimizing images ($processedSoFar/$totalEligible)...")
+                            }
+                        }
+                    } finally {
+                        pool?.shutdownNow()
                     }
                 }
 
@@ -259,11 +318,11 @@ internal object PdfCompressionEngine {
         }
     }
 
-    private fun extractCandidateIfEligible(
+    private fun inspectCandidateMetadata(
         objNum: Int,
         stream: PRStream,
         preset: PdfCompressionPreset
-    ): ImageCandidate? {
+    ): EligibleImageMeta? {
         if (stream.getAsBoolean(PdfName.IMAGEMASK)?.booleanValue() == true) return null
         if (stream.contains(PdfName.MASK) || stream.contains(PdfName.SMASK)) return null
         if (stream.contains(PdfName.DECODE)) return null
@@ -283,16 +342,17 @@ internal object PdfCompressionEngine {
         return when (filterName) {
             PdfName.DCTDECODE -> {
                 if (compressedLen < preset.minImageBytesThreshold) return null
-                val rawJpeg = PdfReader.getStreamBytesRaw(stream)
-                if (rawJpeg.size < preset.minImageBytesThreshold) return null
-                ImageCandidate(
+                val targetScale = minOf(1f, preset.maxImageEdgePx.toFloat() / maxOf(width, height).toFloat())
+                val approxDecoded = (width * targetScale).toLong() * (height * targetScale).toLong() * 4L
+                EligibleImageMeta(
                     objNum = objNum,
                     isJpeg = true,
                     channels = channels,
                     width = width,
                     height = height,
-                    origCompressedBytes = rawJpeg.size,
-                    payloadBytes = rawJpeg
+                    filterName = filterName,
+                    origCompressedBytes = compressedLen.coerceAtLeast(1),
+                    estimatedBatchBytes = compressedLen.toLong() + approxDecoded
                 )
             }
 
@@ -300,22 +360,74 @@ internal object PdfCompressionEngine {
                 if (filterName == PdfName.FLATEDECODE && compressedLen < preset.minImageBytesThreshold) return null
                 val totalPixels = width.toLong() * height.toLong()
                 if (totalPixels > MAX_RAW_FLATE_PIXELS) return null
-                val decoded = PdfReader.getStreamBytes(stream)
-                val expectedBytes = totalPixels * channels.toLong()
-                if (decoded.size.toLong() < expectedBytes) return null
-                ImageCandidate(
+                val decodedBytes = totalPixels * channels.toLong()
+                EligibleImageMeta(
                     objNum = objNum,
                     isJpeg = false,
                     channels = channels,
                     width = width,
                     height = height,
+                    filterName = filterName,
                     origCompressedBytes = compressedLen.coerceAtLeast(1),
-                    payloadBytes = decoded
+                    estimatedBatchBytes = decodedBytes + (1024L * 1024L)
                 )
             }
 
             else -> null // Skip JPXDecode, CCITTFaxDecode, JBIG2Decode, LZW, chained unknown filters
         }
+    }
+
+    private fun extractPayloadForCandidate(
+        meta: EligibleImageMeta,
+        stream: PRStream
+    ): ImageCandidate? {
+        return if (meta.isJpeg) {
+            val rawJpeg = PdfReader.getStreamBytesRaw(stream)
+            if (rawJpeg.size < meta.origCompressedBytes && rawJpeg.isEmpty()) return null
+            ImageCandidate(
+                objNum = meta.objNum,
+                isJpeg = true,
+                channels = meta.channels,
+                width = meta.width,
+                height = meta.height,
+                origCompressedBytes = rawJpeg.size.coerceAtLeast(1),
+                payloadBytes = rawJpeg
+            )
+        } else {
+            val decoded = PdfReader.getStreamBytes(stream)
+            val expectedBytes = meta.width.toLong() * meta.height.toLong() * meta.channels.toLong()
+            if (decoded.size.toLong() < expectedBytes) return null
+            ImageCandidate(
+                objNum = meta.objNum,
+                isJpeg = false,
+                channels = meta.channels,
+                width = meta.width,
+                height = meta.height,
+                origCompressedBytes = meta.origCompressedBytes,
+                payloadBytes = decoded
+            )
+        }
+    }
+
+    private fun partitionIntoMemoryBoundedBatches(metas: List<EligibleImageMeta>): List<List<EligibleImageMeta>> {
+        val batches = ArrayList<List<EligibleImageMeta>>()
+        var current = ArrayList<EligibleImageMeta>(MAX_BATCH_IMAGES)
+        var currentBytes = 0L
+        for (meta in metas) {
+            val wouldExceedBudget = current.isNotEmpty() &&
+                (current.size >= MAX_BATCH_IMAGES || currentBytes + meta.estimatedBatchBytes > MAX_BATCH_MEMORY_BUDGET_BYTES)
+            if (wouldExceedBudget) {
+                batches.add(current)
+                current = ArrayList(MAX_BATCH_IMAGES)
+                currentBytes = 0L
+            }
+            current.add(meta)
+            currentBytes += meta.estimatedBatchBytes
+        }
+        if (current.isNotEmpty()) {
+            batches.add(current)
+        }
+        return batches
     }
 
     private fun resolveSingleFilterName(stream: PRStream): PdfName? {
@@ -342,39 +454,33 @@ internal object PdfCompressionEngine {
         return null
     }
 
-    private fun transcodeImagesInParallel(
+    private fun transcodeBatch(
         candidates: List<ImageCandidate>,
         preset: PdfCompressionPreset,
-        onItemDone: (Int, Int) -> Unit
+        pool: java.util.concurrent.ExecutorService?,
+        onBatchProgress: (Int) -> Unit
     ): List<TranscodedImage> {
-        val total = candidates.size
-        val workerCount = minOf(total, minOf(4, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)))
-        if (workerCount <= 1) {
-            val results = ArrayList<TranscodedImage>(total)
+        if (pool == null || candidates.size <= 1) {
+            val results = ArrayList<TranscodedImage>(candidates.size)
             candidates.forEachIndexed { idx, candidate ->
                 checkNotInterrupted()
                 transcodeOne(candidate, preset)?.let(results::add)
-                onItemDone(idx + 1, total)
+                onBatchProgress(idx + 1)
             }
             return results
         }
 
-        val pool = Executors.newFixedThreadPool(workerCount)
-        try {
-            val completedCounter = java.util.concurrent.atomic.AtomicInteger(0)
-            val futures = candidates.map { candidate ->
-                pool.submit(Callable {
-                    checkNotInterrupted()
-                    val res = transcodeOne(candidate, preset)
-                    val done = completedCounter.incrementAndGet()
-                    onItemDone(done, total)
-                    res
-                })
-            }
-            return futures.mapNotNull { it.get() }
-        } finally {
-            pool.shutdownNow()
+        val completedCounter = java.util.concurrent.atomic.AtomicInteger(0)
+        val futures = candidates.map { candidate ->
+            pool.submit(Callable {
+                checkNotInterrupted()
+                val res = transcodeOne(candidate, preset)
+                val done = completedCounter.incrementAndGet()
+                onBatchProgress(done)
+                res
+            })
         }
+        return futures.mapNotNull { it.get() }
     }
 
     private fun transcodeOne(candidate: ImageCandidate, preset: PdfCompressionPreset): TranscodedImage? {
@@ -440,17 +546,21 @@ internal object PdfCompressionEngine {
         val raw = candidate.payloadBytes
 
         val longest = maxOf(w, h)
-        val step = (longest / preset.maxImageEdgePx).coerceAtLeast(1)
-        val outW = ((w + step - 1) / step).coerceAtLeast(1)
-        val outH = ((h + step - 1) / step).coerceAtLeast(1)
+        val scale = minOf(1f, preset.maxImageEdgePx.toFloat() / longest.toFloat())
+        val outW = (w * scale).toInt().coerceAtLeast(1)
+        val outH = (h * scale).toInt().coerceAtLeast(1)
 
         val pixels = IntArray(outW * outH)
         var dstIdx = 0
+        val maxSrcY = h - 1
+        val maxSrcX = w - 1
+        val denomY = maxOf(1, outH - 1)
+        val denomX = maxOf(1, outW - 1)
         for (y in 0 until outH) {
-            val srcY = (y * step).coerceAtMost(h - 1)
+            val srcY = if (outH == h) y else (y.toLong() * maxSrcY / denomY).toInt()
             val rowOffset = srcY * w * channels
             for (x in 0 until outW) {
-                val srcX = (x * step).coerceAtMost(w - 1)
+                val srcX = if (outW == w) x else (x.toLong() * maxSrcX / denomX).toInt()
                 val base = rowOffset + srcX * channels
                 pixels[dstIdx++] = if (channels == 3) {
                     val r = raw[base].toInt() and 0xFF
@@ -464,7 +574,8 @@ internal object PdfCompressionEngine {
             }
         }
 
-        val bitmap = Bitmap.createBitmap(pixels, outW, outH, Bitmap.Config.ARGB_8888)
+        val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        bitmap.setPixels(pixels, 0, outW, 0, 0, outW, outH)
         return encodeAndKeepOnlyIfSmaller(
             objNum = candidate.objNum,
             decoded = bitmap,

@@ -105,6 +105,56 @@ object DocumentImageProcessor {
     }
 
     /**
+     * Reusable pixel workspace owned by interactive preview sessions to avoid reallocating
+     * megapixel IntArray buffers on every enhancement or sharpening slider update.
+     */
+    class PreviewWorkspace {
+        private var pixelBuffer: IntArray = IntArray(0)
+        private var sharpenBuffer: IntArray = IntArray(0)
+
+        fun acquirePixels(size: Int): IntArray {
+            if (pixelBuffer.size < size) {
+                pixelBuffer = IntArray(size)
+            }
+            return pixelBuffer
+        }
+
+        fun acquireSharpenBuffer(size: Int): IntArray {
+            if (sharpenBuffer.size < size) {
+                sharpenBuffer = IntArray(size)
+            }
+            return sharpenBuffer
+        }
+
+        fun release() {
+            pixelBuffer = IntArray(0)
+            sharpenBuffer = IntArray(0)
+        }
+    }
+
+    /**
+     * Produces the perspective-warped and rotated preview bitmap directly from an already-decoded
+     * [sourceBitmap] so crop/rotation/enhancement changes avoid re-reading disk files.
+     */
+    fun warpAndRotateFromSource(
+        sourceBitmap: Bitmap,
+        cropQuad: DocumentQuad,
+        normalizedRotation: Int,
+        maxDimension: Int = PREVIEW_MAX_DIMENSION
+    ): Bitmap {
+        val warped = PerspectiveTransformer.warpPerspective(sourceBitmap, cropQuad, maxDimension)
+        return if (normalizedRotation != 0) {
+            try {
+                PerspectiveTransformer.rotateBitmap(warped, normalizedRotation)
+            } finally {
+                if (!warped.isRecycled) warped.recycle()
+            }
+        } else {
+            warped
+        }
+    }
+
+    /**
      * Runs the complete non-destructive pipeline for a [ScannedPage]:
      * Source decode -> Perspective warp / crop -> Rotation -> Enhancement & manual tuning.
      */
@@ -115,20 +165,10 @@ object DocumentImageProcessor {
         val raw = loadOriginalSourceBitmap(page, maxDimension = (maxDimension * 1.25f).roundToInt())
             ?: return null
 
-        val warped = try {
-            PerspectiveTransformer.warpPerspective(raw, page.cropQuad, maxDimension)
+        val rotated = try {
+            warpAndRotateFromSource(raw, page.cropQuad, page.normalizedRotation, maxDimension)
         } finally {
             raw.recycle()
-        }
-
-        val rotated = if (page.normalizedRotation != 0) {
-            try {
-                PerspectiveTransformer.rotateBitmap(warped, page.normalizedRotation)
-            } finally {
-                warped.recycle()
-            }
-        } else {
-            warped
         }
 
         val enhanced = try {
@@ -146,14 +186,19 @@ object DocumentImageProcessor {
      * to [source]. Returns [source] directly when [adjustments.isDefault] is true, or a newly allocated
      * processed Bitmap otherwise.
      */
-    fun applyEnhancements(source: Bitmap, adjustments: ImageAdjustments): Bitmap {
+    fun applyEnhancements(
+        source: Bitmap,
+        adjustments: ImageAdjustments,
+        workspace: PreviewWorkspace? = null
+    ): Bitmap {
         if (source.isRecycled || source.width <= 0 || source.height <= 0) return source
         val adj = adjustments.normalized()
         if (adj.isDefault) return source
 
         val w = source.width
         val h = source.height
-        val pixels = IntArray(w * h)
+        val pixelCount = w * h
+        val pixels = workspace?.acquirePixels(pixelCount) ?: IntArray(pixelCount)
         source.getPixels(pixels, 0, w, 0, 0, w, h)
 
         val brightnessOffset = adj.brightness * 110f
@@ -165,10 +210,10 @@ object DocumentImageProcessor {
         var docBlackPoint = 24f
         if (adj.preset == EnhancementPreset.DOCUMENT) {
             val hist = IntArray(256)
-            val step = max(1, pixels.size / 4096)
+            val step = max(1, pixelCount / 4096)
             var samples = 0
             var i = 0
-            while (i < pixels.size) {
+            while (i < pixelCount) {
                 val c = pixels[i]
                 val lum = (77 * Color.red(c) + 150 * Color.green(c) + 29 * Color.blue(c)) shr 8
                 hist[lum]++
@@ -186,7 +231,7 @@ object DocumentImageProcessor {
 
         val bwCutoff = (adj.threshold * 255f).roundToInt().coerceIn(10, 245)
 
-        for (i in pixels.indices) {
+        for (i in 0 until pixelCount) {
             val c = pixels[i]
             var r = Color.red(c).toFloat()
             var g = Color.green(c).toFloat()
@@ -243,7 +288,7 @@ object DocumentImageProcessor {
         }
 
         val finalPixels = if (adj.sharpness > 0.01f && w >= 3 && h >= 3 && adj.preset != EnhancementPreset.BLACK_WHITE) {
-            applyUnsharpMask(pixels, w, h, adj.sharpness * 1.35f)
+            applyUnsharpMask(pixels, w, h, adj.sharpness * 1.35f, workspace)
         } else {
             pixels
         }
@@ -289,8 +334,16 @@ object DocumentImageProcessor {
         return 255
     }
 
-    private fun applyUnsharpMask(src: IntArray, width: Int, height: Int, amount: Float): IntArray {
-        val out = src.copyOf()
+    private fun applyUnsharpMask(
+        src: IntArray,
+        width: Int,
+        height: Int,
+        amount: Float,
+        workspace: PreviewWorkspace? = null
+    ): IntArray {
+        val count = width * height
+        val out = workspace?.acquireSharpenBuffer(count) ?: IntArray(count)
+        System.arraycopy(src, 0, out, 0, count)
         for (y in 1 until height - 1) {
             val rowAbove = (y - 1) * width
             val rowCurr = y * width

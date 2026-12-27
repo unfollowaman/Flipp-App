@@ -42,6 +42,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -97,7 +99,8 @@ fun PageEditView(
     onPresetSelected: (EnhancementPreset) -> Unit,
     onAdjustmentsChanged: ((ImageAdjustments) -> ImageAdjustments) -> Unit,
     onRevertOriginal: () -> Unit,
-    onKeepPage: () -> Unit
+    onKeepPage: () -> Unit,
+    previewAppliedAdjustments: ImageAdjustments = ImageAdjustments()
 ) {
     val colors = FlippTheme.colors
     var activeTab by rememberSaveable { mutableStateOf(PageEditTab.CROP) }
@@ -183,6 +186,7 @@ fun PageEditView(
                             page = page,
                             originalBitmap = originalBitmap,
                             previewBitmap = previewBitmap,
+                            previewAppliedAdjustments = previewAppliedAdjustments,
                             onCornerChanged = onCornerChanged
                         )
                     }
@@ -219,6 +223,7 @@ fun PageEditView(
                             page = page,
                             originalBitmap = originalBitmap,
                             previewBitmap = previewBitmap,
+                            previewAppliedAdjustments = previewAppliedAdjustments,
                             onCornerChanged = onCornerChanged
                         )
                     }
@@ -276,6 +281,7 @@ private fun PagePreviewCanvasPane(
     page: ScannedPage,
     originalBitmap: Bitmap?,
     previewBitmap: Bitmap?,
+    previewAppliedAdjustments: ImageAdjustments,
     onCornerChanged: (Int, NormalizedPoint) -> Unit
 ) {
     val colors = FlippTheme.colors
@@ -305,10 +311,17 @@ private fun PagePreviewCanvasPane(
                 val bmp = previewBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
                     ?: originalBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
                 if (bmp != null) {
+                    val liveColorFilter = remember(page.adjustments, previewAppliedAdjustments) {
+                        buildLivePreviewColorFilter(
+                            target = page.adjustments,
+                            baked = previewAppliedAdjustments
+                        )
+                    }
                     Image(
                         bitmap = bmp.asImageBitmap(),
                         contentDescription = "Enhanced document page preview",
                         contentScale = ContentScale.Fit,
+                        colorFilter = liveColorFilter,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
@@ -322,6 +335,48 @@ private fun PagePreviewCanvasPane(
         }
     }
 }
+
+internal fun buildLivePreviewColorMatrix(
+    target: ImageAdjustments,
+    baked: ImageAdjustments
+): ColorMatrix? {
+    val normTarget = target.normalized()
+    val normBaked = baked.normalized()
+    if (!normBaked.isDefault) return null
+    if (normTarget.isDefault) return null
+    if (normTarget.preset != EnhancementPreset.ORIGINAL && normTarget.preset != EnhancementPreset.GRAYSCALE) {
+        return null
+    }
+    val c = normTarget.contrast
+    val t = 128f * (1f - c) + normTarget.brightness * 110f
+    return if (normTarget.preset == EnhancementPreset.GRAYSCALE) {
+        val rw = 0.299f * c
+        val gw = 0.587f * c
+        val bw = 0.114f * c
+        ColorMatrix(
+            floatArrayOf(
+                rw, gw, bw, 0f, t,
+                rw, gw, bw, 0f, t,
+                rw, gw, bw, 0f, t,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+    } else {
+        ColorMatrix(
+            floatArrayOf(
+                c, 0f, 0f, 0f, t,
+                0f, c, 0f, 0f, t,
+                0f, 0f, c, 0f, t,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+    }
+}
+
+private fun buildLivePreviewColorFilter(
+    target: ImageAdjustments,
+    baked: ImageAdjustments
+): ColorFilter? = buildLivePreviewColorMatrix(target, baked)?.let { ColorFilter.colorMatrix(it) }
 
 @Composable
 private fun InteractiveCropQuadCanvas(

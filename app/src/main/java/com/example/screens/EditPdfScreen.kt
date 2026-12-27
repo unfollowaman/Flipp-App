@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -146,6 +147,7 @@ fun EditPdfScreen(
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
     var currentPageIndex by rememberSaveable { mutableIntStateOf(1) }
     var currentPageBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var viewportMaxEdgePx by remember { mutableIntStateOf(0) }
     var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
     var errorMessage by rememberSaveable { mutableStateOf("") }
 
@@ -215,7 +217,6 @@ fun EditPdfScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            currentPageBitmap?.recycle()
             currentPageBitmap = null
         }
     }
@@ -232,18 +233,20 @@ fun EditPdfScreen(
         if (page !in 1..totalPages || page == currentPageIndex) return
         currentPageIndex = page
         clearTransientGesture()
-        val oldBitmap = currentPageBitmap
-        currentPageBitmap = null
-        oldBitmap?.recycle()
+        val uri = selectedPdfUri
+        val targetMaxEdge = viewportMaxEdgePx
+        currentPageBitmap = if (uri != null && targetMaxEdge > 0) {
+            PdfBitmapCache.getCachedPageBitmap(uri, page - 1, targetMaxEdge)
+        } else {
+            null
+        }
     }
 
     fun resetState() {
         activeRunToken += 1
         activeJob?.cancel()
         activeJob = null
-        val oldBitmap = currentPageBitmap
         currentPageBitmap = null
-        oldBitmap?.recycle()
         annotationState.clearAll()
         clearTransientGesture()
         tempEditedFileState.clear()
@@ -257,19 +260,30 @@ fun EditPdfScreen(
         stage = 1
     }
 
-    LaunchedEffect(stage, selectedPdfUri, currentPageIndex) {
+    LaunchedEffect(stage, selectedPdfUri, currentPageIndex, viewportMaxEdgePx, totalPages) {
         val uri = selectedPdfUri
-        if (stage != 2 || uri == null) return@LaunchedEffect
+        if (stage != 2 || uri == null || viewportMaxEdgePx <= 0) return@LaunchedEffect
 
-        val oldBitmap = currentPageBitmap
-        currentPageBitmap = null
-        oldBitmap?.recycle()
+        val targetMaxEdge = viewportMaxEdgePx
+        val cached = PdfBitmapCache.getCachedPageBitmap(uri, currentPageIndex - 1, targetMaxEdge)
+        if (cached != null) {
+            currentPageBitmap = cached
+        }
         try {
             val bitmap = withContext(Dispatchers.IO) {
-                loadPdfPageBitmap(context, uri, currentPageIndex - 1)
+                loadPdfPageBitmap(context, uri, currentPageIndex - 1, maxPageEdge = targetMaxEdge)
             }
             withContext(Dispatchers.Main) {
                 currentPageBitmap = bitmap
+            }
+            withContext(Dispatchers.IO) {
+                for (neighborZeroIdx in listOf(currentPageIndex - 2, currentPageIndex)) {
+                    if (neighborZeroIdx in 0 until totalPages &&
+                        PdfBitmapCache.getCachedPageBitmap(uri, neighborZeroIdx, targetMaxEdge) == null
+                    ) {
+                        PdfBitmapCache.getOrRenderPageBitmap(context, uri, neighborZeroIdx, targetMaxEdge)
+                    }
+                }
             }
         } catch (error: CancellationException) {
             throw error
@@ -297,9 +311,7 @@ fun EditPdfScreen(
                         val count = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
                         withContext(Dispatchers.Main) {
                             if (pickToken != activeRunToken) return@withContext
-                            val oldBitmap = currentPageBitmap
                             currentPageBitmap = null
-                            oldBitmap?.recycle()
                             annotationState.clearAll()
                             clearTransientGesture()
                             tempEditedFileState.clear()
@@ -609,6 +621,15 @@ fun EditPdfScreen(
                                 .testTag("edit_pdf_canvas_container")
                         ) {
                             val density = LocalDensity.current
+                            val adaptiveEdge = PdfBitmapCache.computeAdaptivePageMaxEdge(
+                                viewportWidthPx = with(density) { maxWidth.toPx() }.roundToInt(),
+                                viewportHeightPx = with(density) { maxHeight.toPx() }.roundToInt()
+                            )
+                            SideEffect {
+                                if (adaptiveEdge != viewportMaxEdgePx) {
+                                    viewportMaxEdgePx = adaptiveEdge
+                                }
+                            }
                             val bitmap = currentPageBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
                             val pageViewport = bitmap?.let {
                                 PageViewport.fit(

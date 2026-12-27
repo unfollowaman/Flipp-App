@@ -111,17 +111,15 @@ object ScannerPdfEngine {
             throw IllegalArgumentException("The selected PDF file is empty or unreadable.")
         }
         return try {
-            FileInputStream(pdfFile).use { input ->
-                val reader = PdfReader(input)
-                try {
-                    val count = reader.numberOfPages
-                    if (count <= 0) {
-                        throw IllegalArgumentException("The selected PDF contains no pages.")
-                    }
-                    count
-                } finally {
-                    reader.close()
+            val reader = PdfReader(pdfFile.absolutePath)
+            try {
+                val count = reader.numberOfPages
+                if (count <= 0) {
+                    throw IllegalArgumentException("The selected PDF contains no pages.")
                 }
+                count
+            } finally {
+                reader.close()
             }
         } catch (e: BadPasswordException) {
             throw IllegalArgumentException("This PDF is password-protected. Unlock it first using Flipp's Unlock PDF tool.", e)

@@ -1,9 +1,12 @@
 package com.example.pdfengine
 
+import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import com.example.PdfErrorMapper
 import com.example.PdfOperationError
+import com.example.ScratchFileManager
+import com.example.ScratchOperation
 import com.itextpdf.text.pdf.PdfDictionary
 import com.itextpdf.text.pdf.PdfName
 import com.itextpdf.text.pdf.PdfReader
@@ -11,7 +14,9 @@ import com.itextpdf.text.pdf.PdfStamper
 import com.itextpdf.text.pdf.PdfWriter
 import com.itextpdf.text.pdf.parser.PdfTextExtractor
 import kotlinx.coroutines.CancellationException
-import java.io.ByteArrayOutputStream
+import java.io.BufferedOutputStream
+import java.io.Closeable
+import java.io.File
 import java.io.FileNotFoundException
 import java.io.OutputStream
 
@@ -25,14 +30,50 @@ class ItextGProductionAdapter : PilotPdfEngineAdapter {
 
     override val backend: ProductionPdfBackend = ProductionPdfBackend.ITEXTG
 
+    private class StagedPdfReader(
+        val reader: PdfReader,
+        private val stagingOperation: ScratchOperation?
+    ) : Closeable {
+        override fun close() {
+            try {
+                reader.close()
+            } finally {
+                stagingOperation?.close()
+            }
+        }
+    }
+
     private fun openReader(
         context: Context,
         pdfUri: Uri,
         password: PilotPasswordCredential?
-    ): ProductionPdfResult<PdfReader> {
+    ): ProductionPdfResult<StagedPdfReader> {
         if (Thread.currentThread().isInterrupted) {
             throw CancellationException("PDF read interrupted before opening input stream")
         }
+        val localFile = if (ContentResolver.SCHEME_FILE.equals(pdfUri.scheme, ignoreCase = true)) {
+            pdfUri.path?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isFile }
+        } else {
+            null
+        }
+        if (localFile != null) {
+            return try {
+                val reader = if (password != null && !password.isEmpty) {
+                    password.useUtf8Bytes { pwBytes -> PdfReader(localFile.absolutePath, pwBytes) }
+                } else {
+                    PdfReader(localFile.absolutePath)
+                }
+                ProductionPdfResult.Success(StagedPdfReader(reader, null), backend)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ProductionPdfResult.Failure(
+                    error = PdfErrorMapper.fromThrowable(e, passwordWasProvided = password != null && !password.isEmpty),
+                    backend = backend
+                )
+            }
+        }
+
         val stream = try {
             context.contentResolver.openInputStream(pdfUri)
         } catch (e: CancellationException) {
@@ -48,21 +89,38 @@ class ItextGProductionAdapter : PilotPdfEngineAdapter {
             )
         } ?: return ProductionPdfResult.Failure(PdfOperationError.CorruptedDocument, backend)
 
+        var stagingOperation: ScratchOperation? = null
         return try {
-            val reader = stream.use { input ->
-                if (Thread.currentThread().isInterrupted) {
-                    throw CancellationException("PDF read interrupted before parsing")
-                }
-                if (password != null && !password.isEmpty) {
-                    password.useUtf8Bytes { pwBytes -> PdfReader(input, pwBytes) }
-                } else {
-                    PdfReader(input)
+            stagingOperation = ScratchFileManager.beginOperation(context.cacheDir)
+            val stagedFile = stagingOperation.createTempFile("pilot_in_", ".pdf")
+            stream.use { input ->
+                stagingOperation.openOutputStream(stagedFile).use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        if (Thread.currentThread().isInterrupted) {
+                            throw CancellationException("PDF read interrupted while staging")
+                        }
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                    }
+                    out.flush()
                 }
             }
-            ProductionPdfResult.Success(reader, backend)
+            if (Thread.currentThread().isInterrupted) {
+                throw CancellationException("PDF read interrupted before parsing")
+            }
+            val reader = if (password != null && !password.isEmpty) {
+                password.useUtf8Bytes { pwBytes -> PdfReader(stagedFile.absolutePath, pwBytes) }
+            } else {
+                PdfReader(stagedFile.absolutePath)
+            }
+            ProductionPdfResult.Success(StagedPdfReader(reader, stagingOperation), backend)
         } catch (e: CancellationException) {
+            stagingOperation?.close()
             throw e
         } catch (e: Exception) {
+            stagingOperation?.close()
             ProductionPdfResult.Failure(
                 error = PdfErrorMapper.fromThrowable(e, passwordWasProvided = password != null && !password.isEmpty),
                 backend = backend
@@ -79,7 +137,8 @@ class ItextGProductionAdapter : PilotPdfEngineAdapter {
         if (readerResult is ProductionPdfResult.Failure) return readerResult
         if (readerResult is ProductionPdfResult.UnsupportedOperation) return readerResult
 
-        val reader = (readerResult as ProductionPdfResult.Success).value
+        val staged = (readerResult as ProductionPdfResult.Success).value
+        val reader = staged.reader
         return try {
             val encryptDict = PdfReader.getPdfObject(reader.trailer.get(PdfName.ENCRYPT)) as? PdfDictionary
             val encVersion = encryptDict?.getAsNumber(PdfName.V)?.intValue()
@@ -134,7 +193,7 @@ class ItextGProductionAdapter : PilotPdfEngineAdapter {
                 backend = backend
             )
         } finally {
-            reader.close()
+            staged.close()
         }
     }
 
@@ -147,7 +206,8 @@ class ItextGProductionAdapter : PilotPdfEngineAdapter {
         if (readerResult is ProductionPdfResult.Failure) return readerResult
         if (readerResult is ProductionPdfResult.UnsupportedOperation) return readerResult
 
-        val reader = (readerResult as ProductionPdfResult.Success).value
+        val staged = (readerResult as ProductionPdfResult.Success).value
+        val reader = staged.reader
         return try {
             val sb = StringBuilder()
             for (p in 1..reader.numberOfPages) {
@@ -166,7 +226,7 @@ class ItextGProductionAdapter : PilotPdfEngineAdapter {
                 backend = backend
             )
         } finally {
-            reader.close()
+            staged.close()
         }
     }
 
@@ -270,7 +330,8 @@ class ItextGProductionAdapter : PilotPdfEngineAdapter {
         if (readerResult is ProductionPdfResult.Failure) return readerResult
         if (readerResult is ProductionPdfResult.UnsupportedOperation) return readerResult
 
-        val reader = (readerResult as ProductionPdfResult.Success).value
+        val staged = (readerResult as ProductionPdfResult.Success).value
+        val reader = staged.reader
         return try {
             ProductionPdfResult.Success(readEncryptionInfo(reader), backend)
         } catch (e: CancellationException) {
@@ -281,7 +342,7 @@ class ItextGProductionAdapter : PilotPdfEngineAdapter {
                 backend = backend
             )
         } finally {
-            reader.close()
+            staged.close()
         }
     }
 
@@ -299,32 +360,48 @@ class ItextGProductionAdapter : PilotPdfEngineAdapter {
         if (readerResult is ProductionPdfResult.Failure) return readerResult
         if (readerResult is ProductionPdfResult.UnsupportedOperation) return readerResult
 
-        val reader = (readerResult as ProductionPdfResult.Success).value
+        val staged = (readerResult as ProductionPdfResult.Success).value
+        val reader = staged.reader
+        val outOperation = ScratchFileManager.beginOperation(context.cacheDir)
         return try {
             if (Thread.currentThread().isInterrupted) {
                 throw CancellationException("PDF unlock interrupted before decryption")
             }
             val encryptionInfo = readEncryptionInfo(reader)
-            // Stage output in memory first so failed/empty writes never corrupt caller OutputStream.
-            val staged = ByteArrayOutputStream()
-            val stamper = PdfStamper(reader, staged)
-            stamper.close()
+            // Stage output to a scratch file first so failed/empty writes never corrupt caller OutputStream or spike heap.
+            val stagedOutFile = outOperation.createTempFile("pilot_unlock_", ".pdf")
+            outOperation.openOutputStream(stagedOutFile).use { rawOut ->
+                val bufferedOut = BufferedOutputStream(rawOut, 64 * 1024)
+                val stamper = PdfStamper(reader, bufferedOut)
+                stamper.close()
+                bufferedOut.flush()
+            }
             if (Thread.currentThread().isInterrupted) {
                 throw CancellationException("PDF unlock interrupted before writing output")
             }
-            val bytes = staged.toByteArray()
-            if (bytes.isEmpty()) {
+            val writtenBytes = stagedOutFile.length()
+            if (writtenBytes <= 0L) {
                 return ProductionPdfResult.Failure(
                     error = PdfOperationError.ProcessingFailure(
-                        cause = IllegalStateException("Unlocked PDF output buffer is empty")
+                        cause = IllegalStateException("Unlocked PDF output file is empty")
                     ),
                     backend = backend
                 )
             }
             try {
-                val buffered = outputStream.buffered()
-                buffered.write(bytes)
-                buffered.flush()
+                val bufferedTarget = BufferedOutputStream(outputStream, 64 * 1024)
+                outOperation.openInputStream(stagedOutFile).use { input ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        if (Thread.currentThread().isInterrupted) {
+                            throw CancellationException("PDF unlock interrupted while streaming output")
+                        }
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        bufferedTarget.write(buf, 0, n)
+                    }
+                }
+                bufferedTarget.flush()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -336,7 +413,7 @@ class ItextGProductionAdapter : PilotPdfEngineAdapter {
             ProductionPdfResult.Success(
                 value = PdfUnlockReport(
                     backend = backend,
-                    bytesWritten = bytes.size.toLong(),
+                    bytesWritten = writtenBytes,
                     sourceScheme = encryptionInfo.scheme,
                     authenticatedAsOwner = encryptionInfo.permissions?.isOwnerAuthenticated,
                     sourcePermissions = encryptionInfo.permissions
@@ -351,7 +428,8 @@ class ItextGProductionAdapter : PilotPdfEngineAdapter {
                 backend = backend
             )
         } finally {
-            reader.close()
+            outOperation.close()
+            staged.close()
         }
     }
 }

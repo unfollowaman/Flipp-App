@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,6 +72,8 @@ import com.example.ui.theme.rememberPrefersReducedMotion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -93,6 +98,8 @@ fun RearrangePdfScreen(
     var previewLoadTarget by remember { mutableIntStateOf(0) }
     var previewRevealToken by rememberSaveable { mutableIntStateOf(0) }
     var pageOrderList by rememberSaveable { mutableStateOf<List<Int>>(emptyList()) }
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
     var layoutMode by rememberSaveable { mutableStateOf(RearrangeLayoutMode.LIST) }
     var liftedPositionIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     val reducedMotion = rememberPrefersReducedMotion()
@@ -107,9 +114,7 @@ fun RearrangePdfScreen(
     var tempReorderedFile by tempReorderedFileState
 
     fun clearThumbnailsSafely() {
-        val old = thumbnails.values.toList()
         thumbnails.clear()
-        old.forEach { if (!it.isRecycled) it.recycle() }
         isLoadingPreviews = false
         previewLoadTarget = 0
     }
@@ -135,34 +140,71 @@ fun RearrangePdfScreen(
     }
 
     val hasOrderPages = pageOrderList.isNotEmpty()
-    LaunchedEffect(stage, selectedPdfUri, hasOrderPages, previewRevealToken) {
+    LaunchedEffect(stage, selectedPdfUri, hasOrderPages, layoutMode, previewRevealToken, listState, gridState) {
         val uri = selectedPdfUri
-        val targetPages = minOf(totalPages.coerceAtLeast(1), 60)
-        if (stage == 2 && uri != null && hasOrderPages && thumbnails.size < targetPages) {
-            previewLoadTarget = targetPages
-            isLoadingPreviews = true
-            try {
-                streamPdfThumbnailsProgressive(
-                    context = context,
-                    pdfUri = uri,
-                    maxPages = 60,
-                    firstBatchSize = 2,
-                    batchSize = 2,
-                    maxThumbEdge = 300,
-                    skipPages = thumbnails.keys.toSet()
-                ) { batch, renderedTotal ->
-                    if (renderedTotal > 0) {
-                        previewLoadTarget = minOf(renderedTotal, 60)
-                    }
-                    thumbnails.putAll(batch)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            } finally {
-                isLoadingPreviews = false
+        if (stage != 2 || uri == null || !hasOrderPages) return@LaunchedEffect
+
+        snapshotFlow {
+            val orderSnapshot = pageOrderList
+            val visibleIndices = if (layoutMode == RearrangeLayoutMode.LIST) {
+                listState.layoutInfo.visibleItemsInfo.map { it.index }
+            } else {
+                gridState.layoutInfo.visibleItemsInfo.map { it.index }
+            }
+            val startPos = if (visibleIndices.isEmpty()) 0 else (visibleIndices.min() - 6).coerceAtLeast(0)
+            val endPos = if (visibleIndices.isEmpty()) {
+                (orderSnapshot.lastIndex).coerceAtMost(11)
+            } else {
+                (visibleIndices.max() + 6).coerceAtMost(orderSnapshot.lastIndex)
+            }
+            if (orderSnapshot.isEmpty() || startPos > endPos) {
+                emptyList()
+            } else {
+                (startPos..endPos).mapNotNull { pos ->
+                    orderSnapshot.getOrNull(pos)?.let { pageNum -> (pageNum - 1).coerceAtLeast(0) }
+                }.distinct()
             }
         }
+            .distinctUntilChanged()
+            .collectLatest { windowZeroIndices ->
+                if (windowZeroIndices.isEmpty()) return@collectLatest
+                val needed = windowZeroIndices.filter { idx ->
+                    val bmp = thumbnails[idx]
+                    bmp == null || bmp.isRecycled
+                }
+                if (needed.isNotEmpty()) {
+                    previewLoadTarget = windowZeroIndices.size
+                    isLoadingPreviews = true
+                    try {
+                        val rendered = withContext(Dispatchers.IO) {
+                            PdfBitmapCache.getOrRenderThumbnailBatch(
+                                context = context,
+                                pdfUri = uri,
+                                pageIndices = needed,
+                                maxThumbEdge = PdfBitmapCache.GRID_THUMB_EDGE
+                            )
+                        }
+                        thumbnails.putAll(rendered)
+                        if (thumbnails.size > 36) {
+                            val keepSet = windowZeroIndices.toHashSet()
+                            val toRemove = thumbnails.keys.filter { it !in keepSet }
+                            var excess = thumbnails.size - 36
+                            for (key in toRemove) {
+                                if (excess <= 0) break
+                                thumbnails.remove(key)
+                                excess -= 1
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                    } finally {
+                        isLoadingPreviews = false
+                    }
+                } else {
+                    isLoadingPreviews = false
+                }
+            }
     }
 
     DisposableEffect(Unit) {
@@ -361,6 +403,7 @@ fun RearrangePdfScreen(
         onBack = onBack,
         onReset = if (stage != 1) ({ resetState() }) else null,
         resetLabel = "Reset Rearrange PDF",
+        scrollable = stage != 2,
         bottomBar = if (stage == 2) {
             {
                 StitchStickyActionFooter(
@@ -576,7 +619,9 @@ fun RearrangePdfScreen(
                         onCardTap = ::handleCardTap,
                         onMovePage = ::movePage,
                         isLoadingPreviews = isLoadingPreviews,
-                        revealToken = previewRevealToken
+                        revealToken = previewRevealToken,
+                        listState = listState,
+                        modifier = Modifier.weight(1f)
                     )
                 } else {
                     RearrangePageGridView(
@@ -589,7 +634,9 @@ fun RearrangePdfScreen(
                         onCardTap = ::handleCardTap,
                         onMovePage = ::movePage,
                         isLoadingPreviews = isLoadingPreviews,
-                        revealToken = previewRevealToken
+                        revealToken = previewRevealToken,
+                        gridState = gridState,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }

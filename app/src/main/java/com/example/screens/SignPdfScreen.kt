@@ -46,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -146,6 +147,7 @@ fun SignPdfScreen(
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
     var currentPageIndex by rememberSaveable { mutableIntStateOf(1) }
     var pageThumb by remember { mutableStateOf<Bitmap?>(null) }
+    var viewportMaxEdgePx by remember { mutableIntStateOf(0) }
     var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
     var errorMessage by rememberSaveable { mutableStateOf("") }
 
@@ -217,24 +219,33 @@ fun SignPdfScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            // Only recycle the transient page preview; uploadedSignatureBitmap lives in ToolSessionViewModel across rotations.
-            pageThumb?.recycle()
+            // Cached page bitmaps belong to PdfBitmapCache; uploadedSignatureBitmap lives in ToolSessionViewModel.
             pageThumb = null
         }
     }
 
-    // Load page preview cleanly when page changes
-    LaunchedEffect(stage, selectedPdfUri, currentPageIndex) {
+    // Load page preview cleanly when page changes and prefetch +/-1 neighbor pages
+    LaunchedEffect(stage, selectedPdfUri, currentPageIndex, viewportMaxEdgePx, totalPages) {
         val uri = selectedPdfUri
-        if (stage != 2 || uri == null) return@LaunchedEffect
-        val old = pageThumb
-        pageThumb = null
-        old?.recycle()
+        if (stage != 2 || uri == null || viewportMaxEdgePx <= 0) return@LaunchedEffect
+        val targetMaxEdge = viewportMaxEdgePx
+        PdfBitmapCache.getCachedPageBitmap(uri, currentPageIndex - 1, targetMaxEdge)?.let { cached ->
+            pageThumb = cached
+        }
         try {
             val bmp = withContext(Dispatchers.IO) {
-                loadPdfPageBitmap(context, uri, currentPageIndex - 1)
+                loadPdfPageBitmap(context, uri, currentPageIndex - 1, maxPageEdge = targetMaxEdge)
             }
             pageThumb = bmp
+            withContext(Dispatchers.IO) {
+                for (neighborZeroIdx in listOf(currentPageIndex - 2, currentPageIndex)) {
+                    if (neighborZeroIdx in 0 until totalPages &&
+                        PdfBitmapCache.getCachedPageBitmap(uri, neighborZeroIdx, targetMaxEdge) == null
+                    ) {
+                        PdfBitmapCache.getOrRenderPageBitmap(context, uri, neighborZeroIdx, targetMaxEdge)
+                    }
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -251,7 +262,6 @@ fun SignPdfScreen(
         fileSizeStr = null
         totalPages = 1
         currentPageIndex = 1
-        pageThumb?.recycle()
         pageThumb = null
         drawPaths.clear()
         currentPath.clear()
@@ -961,6 +971,15 @@ fun SignPdfScreen(
                             val density = LocalDensity.current
                             val boxWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
                             val boxHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+                            val adaptiveEdge = PdfBitmapCache.computeAdaptivePageMaxEdge(
+                                viewportWidthPx = boxWidthPx.roundToInt(),
+                                viewportHeightPx = boxHeightPx.roundToInt()
+                            )
+                            SideEffect {
+                                if (adaptiveEdge != viewportMaxEdgePx) {
+                                    viewportMaxEdgePx = adaptiveEdge
+                                }
+                            }
                             val latestX by rememberUpdatedState(sigPosX)
                             val latestY by rememberUpdatedState(sigPosY)
 

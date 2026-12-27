@@ -756,11 +756,8 @@ private fun analyzeFrameForEdges(
     try {
         if (isBusy) return
         val yPlane = proxy.planes.firstOrNull() ?: return
-        val buffer = yPlane.buffer
-        val bytes = ByteArray(buffer.remaining())
-        buffer.get(bytes)
         val detected = DocumentEdgeDetector.detectFromYPlane(
-            yPlane = bytes,
+            yBuffer = yPlane.buffer,
             width = proxy.width,
             height = proxy.height,
             rowStride = yPlane.rowStride,

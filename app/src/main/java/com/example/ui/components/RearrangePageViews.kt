@@ -29,6 +29,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -482,18 +491,23 @@ fun RearrangePageListView(
     onMovePage: (Int, Int) -> Unit,
     modifier: Modifier = Modifier,
     isLoadingPreviews: Boolean = false,
-    revealToken: Int = 0
+    revealToken: Int = 0,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val colors = FlippTheme.colors
     val reducedMotion = rememberPrefersReducedMotion()
 
-    Column(
+    LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxWidth()
             .testTag("rearrange_list_container"),
         verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
     ) {
-        pageOrderList.forEachIndexed { positionIndex, originalPageNum ->
+        itemsIndexed(
+            items = pageOrderList,
+            key = { _, originalPageNum -> originalPageNum }
+        ) { positionIndex, originalPageNum ->
             val bitmap = thumbnails[originalPageNum - 1]
             val posLabel = String.format(Locale.US, "%02d", positionIndex + 1)
             val isLifted = activeLiftedIndex == positionIndex
@@ -721,30 +735,29 @@ fun RearrangePageGridView(
     onMovePage: (Int, Int) -> Unit,
     modifier: Modifier = Modifier,
     isLoadingPreviews: Boolean = false,
-    revealToken: Int = 0
+    revealToken: Int = 0,
+    gridState: LazyGridState = rememberLazyGridState()
 ) {
     val colors = FlippTheme.colors
     val reducedMotion = rememberPrefersReducedMotion()
-    val indexedEntries = remember(pageOrderList) {
-        pageOrderList.mapIndexed { idx, originalPageNum -> idx to originalPageNum }
-    }
 
-    Column(
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
+        state = gridState,
         modifier = modifier
             .fillMaxWidth()
             .testTag("rearrange_grid_container"),
-        verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+        verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd),
+        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
     ) {
-        indexedEntries.chunked(2).forEach { rowEntries ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
-            ) {
-                rowEntries.forEach { (positionIndex, originalPageNum) ->
-                    val bitmap = thumbnails[originalPageNum - 1]
-                    val posLabel = String.format(Locale.US, "%02d", positionIndex + 1)
-                    val isLifted = activeLiftedIndex == positionIndex
-                    val isTargetSlot = activeLiftedIndex != null && !isLifted
+        gridItemsIndexed(
+            items = pageOrderList,
+            key = { _, originalPageNum -> originalPageNum }
+        ) { positionIndex, originalPageNum ->
+            val bitmap = thumbnails[originalPageNum - 1]
+            val posLabel = String.format(Locale.US, "%02d", positionIndex + 1)
+            val isLifted = activeLiftedIndex == positionIndex
+            val isTargetSlot = activeLiftedIndex != null && !isLifted
 
                     val entranceProgress = rememberStaggeredEntranceProgress(
                         revealToken = revealToken,
@@ -773,7 +786,7 @@ fun RearrangePageGridView(
 
                     CandyShadowSurface(
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .zIndex(if (isLifted) 4f else 0f)
                             .graphicsLayer {
                                 val entranceClamped = entranceProgress.coerceIn(0f, 1.05f)
@@ -1001,11 +1014,6 @@ fun RearrangePageGridView(
                             }
                         }
                     }
-                }
-                if (rowEntries.size == 1) {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
-            }
         }
     }
 }

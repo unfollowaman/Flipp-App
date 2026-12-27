@@ -67,11 +67,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.FileUtils
+import com.example.PdfBitmapCache
 import com.example.PdfUtils
 import com.example.R
 import com.example.ScratchFileManager
 import com.example.loadImageThumbnail
-import com.example.loadPdfPageBitmap
 import com.example.ui.components.CandyComicSpark
 import com.example.search.ToolSearchEngine
 import com.example.ui.components.CandyFilterChip
@@ -456,7 +456,12 @@ fun FilesHubScreen(
                     null
                 }
                 val thumb = if (isPdf) {
-                    loadPdfPageBitmap(context, uri, 0)
+                    PdfBitmapCache.renderSinglePageDirect(
+                        context = context,
+                        pdfUri = uri,
+                        pageIndex = 0,
+                        targetMaxEdge = PdfBitmapCache.COMPACT_HUB_THUMB_EDGE
+                    )
                 } else if (mime.startsWith("image/")) {
                     loadImageThumbnail(context, uri)
                 } else {

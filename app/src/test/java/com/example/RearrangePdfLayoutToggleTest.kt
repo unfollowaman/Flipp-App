@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.test.core.app.ApplicationProvider
 import com.example.ui.components.RearrangePageGridView
 import com.example.ui.components.RearrangePageListView
@@ -460,8 +461,8 @@ class RearrangePdfLayoutToggleTest {
 
         composeTestRule.onNodeWithTag("rearrange_grid_container").assertExists()
         composeTestRule.onNode(hasContentDescription("Preview of original page 1"), useUnmergedTree = true).assertExists()
-        composeTestRule.onNodeWithTag("rearrange_grid_item_11")
-            .performScrollTo()
-            .assertExists()
+        composeTestRule.onNodeWithTag("rearrange_grid_container").performScrollToIndex(11)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("rearrange_grid_item_11").assertExists()
     }
 }

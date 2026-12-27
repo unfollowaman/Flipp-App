@@ -2311,6 +2311,7 @@ fun loadPdfThumbnails(context: Context, pdfUri: Uri, maxPages: Int = 4): List<Bi
                         val height = (rawH * scale).toInt().coerceAtLeast(1)
                         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                         try {
+                            bitmap.eraseColor(android.graphics.Color.WHITE)
                             page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                             bitmaps.add(bitmap)
                         } catch (t: Throwable) {
@@ -2336,7 +2337,7 @@ fun loadPdfThumbnails(context: Context, pdfUri: Uri, maxPages: Int = 4): List<Bi
 
 /**
  * Renders a contiguous range `[startPage, startPage + count)` of zero-based PDF pages
- * into compact thumbnails without capping a document to its first 4 pages.
+ * into compact white-filled thumbnails without capping a document to its first 4 pages.
  */
 fun loadPdfThumbnailRange(
     context: Context,
@@ -2360,20 +2361,7 @@ fun loadPdfThumbnailRange(
                     if (Thread.currentThread().isInterrupted) break
                     val page = renderer.openPage(pageIndex)
                     try {
-                        val rawW = (page.width / 2).coerceAtLeast(1)
-                        val rawH = (page.height / 2).coerceAtLeast(1)
-                        val longest = maxOf(rawW, rawH)
-                        val scale = if (longest > maxThumbEdge) maxThumbEdge.toFloat() / longest.toFloat() else 1f
-                        val width = (rawW * scale).toInt().coerceAtLeast(1)
-                        val height = (rawH * scale).toInt().coerceAtLeast(1)
-                        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                        try {
-                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            rendered[pageIndex] = bitmap
-                        } catch (t: Throwable) {
-                            if (!bitmap.isRecycled) bitmap.recycle()
-                            throw t
-                        }
+                        rendered[pageIndex] = PdfBitmapCache.renderPdfPageToBitmap(page, maxThumbEdge)
                     } finally {
                         page.close()
                     }
@@ -2436,21 +2424,8 @@ suspend fun streamPdfThumbnailsProgressive(
                         if (pageIndex in skipPages) continue
                         val page = renderer.openPage(pageIndex)
                         try {
-                            val rawW = (page.width / 2).coerceAtLeast(1)
-                            val rawH = (page.height / 2).coerceAtLeast(1)
-                            val longest = maxOf(rawW, rawH)
-                            val scale = if (longest > maxThumbEdge) maxThumbEdge.toFloat() / longest.toFloat() else 1f
-                            val width = (rawW * scale).toInt().coerceAtLeast(1)
-                            val height = (rawH * scale).toInt().coerceAtLeast(1)
-                            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                            try {
-                                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                                pendingBatch[pageIndex] = bitmap
-                                emittedCount++
-                            } catch (t: Throwable) {
-                                if (!bitmap.isRecycled) bitmap.recycle()
-                                throw t
-                            }
+                            pendingBatch[pageIndex] = PdfBitmapCache.renderPdfPageToBitmap(page, maxThumbEdge)
+                            emittedCount++
                         } finally {
                             page.close()
                         }
@@ -2492,47 +2467,19 @@ suspend fun streamPdfThumbnailsProgressive(
     }
 }
 
-fun loadPdfPageBitmap(context: Context, pdfUri: Uri, pageIndex: Int): Bitmap? {
-    val maxPageEdge = 1600
-    return try {
-        context.contentResolver.openFileDescriptor(pdfUri, "r")?.use { pfd ->
-            val renderer = try {
-                PdfRenderer(pfd)
-            } catch (e: SecurityException) {
-                return null
-            }
-            try {
-                if (pageIndex in 0 until renderer.pageCount) {
-                    val page = renderer.openPage(pageIndex)
-                    try {
-                        val rawW = (page.width / 2).coerceAtLeast(1)
-                        val rawH = (page.height / 2).coerceAtLeast(1)
-                        val longest = maxOf(rawW, rawH)
-                        val scale = if (longest > maxPageEdge) maxPageEdge.toFloat() / longest.toFloat() else 1f
-                        val width = (rawW * scale).toInt().coerceAtLeast(1)
-                        val height = (rawH * scale).toInt().coerceAtLeast(1)
-                        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                        try {
-                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            bitmap
-                        } catch (t: Throwable) {
-                            if (!bitmap.isRecycled) bitmap.recycle()
-                            throw t
-                        }
-                    } finally {
-                        page.close()
-                    }
-                } else {
-                    null
-                }
-            } finally {
-                renderer.close()
-            }
-        }
-    } catch (e: Exception) {
-        AppLogger.e("UiComponents", "Error rendering PDF page", e)
-        null
-    }
+@JvmOverloads
+fun loadPdfPageBitmap(
+    context: Context,
+    pdfUri: Uri,
+    pageIndex: Int,
+    maxPageEdge: Int = PdfBitmapCache.DEFAULT_ADAPTIVE_PAGE_EDGE
+): Bitmap? {
+    return PdfBitmapCache.getOrRenderPageBitmap(
+        context = context,
+        pdfUri = pdfUri,
+        pageIndex = pageIndex,
+        maxEdge = maxPageEdge
+    )
 }
 
 fun loadImageThumbnail(context: Context, uri: Uri): Bitmap? {
