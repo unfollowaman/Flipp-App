@@ -5,7 +5,15 @@ import android.graphics.Bitmap
 import android.net.Uri
 import com.example.PageAnnotationSet
 import com.example.PdfCompressionMetrics
+import com.example.PdfContentOperation
+import com.example.PdfEditExportResult
 import com.example.PdfPageGeometry
+import com.example.PdfPageInspectionResult
+import com.example.PdfRedactionRegion
+import com.example.PdfToWordConversionReport
+import com.example.ocr.OfflineOcrEngine
+import com.example.ocr.OfflineOcrRegistry
+import com.example.pdfengine.edit.PdfBoxDocumentEditCoordinator
 import com.example.scanner.DocumentImageProcessor
 import com.example.scanner.ScannedPage
 import java.io.File
@@ -124,6 +132,16 @@ object PdfBoxDocumentEngine {
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ) = PdfBoxManipulationAndAuthoring.convertPdfToWordDocx(context, pdfUri, outputStream, onProgress)
 
+    fun convertPdfToWordWithReport(
+        context: Context,
+        pdfUri: Uri,
+        outputStream: OutputStream,
+        ocrEngine: OfflineOcrEngine = OfflineOcrRegistry.get(),
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): PdfToWordConversionReport = PdfBoxManipulationAndAuthoring.convertPdfToWordWithReport(
+        context, pdfUri, outputStream, ocrEngine, onProgress
+    )
+
     fun addPageNumbers(
         context: Context,
         pdfUri: Uri,
@@ -177,6 +195,30 @@ object PdfBoxDocumentEngine {
         outputStream: OutputStream,
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ) = PdfBoxStamping.stampAnnotationsOnPdfPages(context, pdfUri, annotationsByPage, outputStream, onProgress)
+
+    fun inspectPageTextBlocks(
+        context: Context,
+        pdfUri: Uri,
+        pageNumber: Int
+    ): PdfPageInspectionResult = PdfBoxDocumentEditCoordinator.inspectPage(context, pdfUri, pageNumber)
+
+    fun exportEditedPdf(
+        context: Context,
+        pdfUri: Uri,
+        contentOperations: List<PdfContentOperation>,
+        redactions: List<PdfRedactionRegion>,
+        annotationsByPage: Map<Int, PageAnnotationSet>,
+        outputStream: OutputStream,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): PdfEditExportResult = PdfBoxDocumentEditCoordinator.exportEditedPdf(
+        context = context,
+        pdfUri = pdfUri,
+        contentOperations = contentOperations,
+        redactions = redactions,
+        annotationsByPage = annotationsByPage,
+        outputStream = outputStream,
+        onProgress = onProgress
+    )
 
     fun compressPdf(
         context: Context,

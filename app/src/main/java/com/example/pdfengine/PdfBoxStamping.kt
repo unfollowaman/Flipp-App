@@ -334,27 +334,8 @@ internal object PdfBoxStamping {
             for ((pageNumber, annotations) in nonEmptyPages) {
                 PdfBoxEngineRuntime.checkNotInterrupted()
                 val page = doc.getPage(pageNumber - 1)
-                val pageBox = page.cropBox ?: page.mediaBox
                 val geometry = PdfBoxSecurityAndInspection.pageGeometryOf(page)
-
-                PDPageContentStream(doc, page, AppendMode.APPEND, true, true).use { cs ->
-                    cs.saveGraphicsState()
-                    cs.addRect(pageBox.lowerLeftX, pageBox.lowerLeftY, pageBox.width, pageBox.height)
-                    cs.clip()
-
-                    annotations.strokes.forEach { stroke ->
-                        drawPdfStroke(cs, geometry, stroke)
-                    }
-                    annotations.shapes.forEach { shape ->
-                        drawPdfShape(cs, geometry, shape)
-                    }
-                    annotations.text?.takeIf { it.text.isNotBlank() }?.let { text ->
-                        val textFont = PdfBoxEngineRuntime.resolvePdfFont(context, doc, text.text, bold = true)
-                        drawPdfText(cs, geometry, textFont, text)
-                    }
-
-                    cs.restoreGraphicsState()
-                }
+                stampSinglePageAnnotations(context, doc, page, geometry, annotations)
                 processed++
                 val frac = 0.16f + 0.74f * (processed.toFloat() / totalAnnotated.toFloat())
                 onProgress(frac, "Applying annotations ($processed/$totalAnnotated)...")
@@ -364,6 +345,35 @@ internal object PdfBoxStamping {
             PdfBoxEngineRuntime.withScratchOutput(context, outputStream, prefix = "annotated_") { stagedOut, _ ->
                 doc.save(stagedOut)
             }
+        }
+    }
+
+    internal fun stampSinglePageAnnotations(
+        context: Context,
+        doc: PDDocument,
+        page: PDPage,
+        geometry: PdfPageGeometry,
+        annotations: PageAnnotationSet
+    ) {
+        if (annotations.isEmpty) return
+        val pageBox = page.cropBox ?: page.mediaBox
+        PDPageContentStream(doc, page, AppendMode.APPEND, true, true).use { cs ->
+            cs.saveGraphicsState()
+            cs.addRect(pageBox.lowerLeftX, pageBox.lowerLeftY, pageBox.width, pageBox.height)
+            cs.clip()
+
+            annotations.strokes.forEach { stroke ->
+                drawPdfStroke(cs, geometry, stroke)
+            }
+            annotations.shapes.forEach { shape ->
+                drawPdfShape(cs, geometry, shape)
+            }
+            annotations.text?.takeIf { it.text.isNotBlank() }?.let { text ->
+                val textFont = PdfBoxEngineRuntime.resolvePdfFont(context, doc, text.text, bold = true)
+                drawPdfText(cs, geometry, textFont, text)
+            }
+
+            cs.restoreGraphicsState()
         }
     }
 

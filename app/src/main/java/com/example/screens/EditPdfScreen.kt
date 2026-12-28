@@ -9,8 +9,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -87,6 +87,7 @@ import com.example.ui.components.CandyShadowSurface
 import com.example.ui.components.StitchCompletionCard
 import com.example.ui.components.StitchConfigCard
 import com.example.ui.components.StitchErrorCard
+import com.example.ui.components.StitchInfoCallout
 import com.example.ui.components.StitchInlineProgressCard
 import com.example.ui.components.StitchStickyActionFooter
 import com.example.ui.components.StitchToolEmptyState
@@ -110,8 +111,6 @@ import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
 import com.example.ui.theme.LightSurfaceContainerLow
-import com.example.PdfErrorMapper
-import com.example.toUserMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -125,6 +124,8 @@ private enum class EditToolMode(
     val icon: ImageVector,
     val badgeColor: Color
 ) {
+    EDIT_CONTENT("Edit Text", CandyIcons.TextSnippet, CandyMint),
+    REDACT("Redact", CandyIcons.VisibilityOff, CandyCoral),
     TEXT("Text", CandyIcons.TextFields, CandyYellow),
     HIGHLIGHT("Highlight", CandyIcons.Highlight, CandyPink),
     DRAW("Draw", CandyIcons.Draw, CandyBlue),
@@ -150,6 +151,8 @@ fun EditPdfScreen(
     var viewportMaxEdgePx by remember { mutableIntStateOf(0) }
     var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
     var errorMessage by rememberSaveable { mutableStateOf("") }
+    var lastExportResult by remember { mutableStateOf<PdfEditExportResult?>(null) }
+    var showRedactionConfirmDialog by remember { mutableStateOf(false) }
 
     var editorModeName by rememberSaveable { mutableStateOf(EditToolMode.DRAW.name) }
     val editorMode = remember(editorModeName) {
@@ -166,22 +169,44 @@ fun EditPdfScreen(
     val strokes = currentPageAnnotations.strokes
     val shapes = currentPageAnnotations.shapes
     val currentTextAnnotation = currentPageAnnotations.text
-    val totalEdits = annotationState.totalEditCount
-    val annotatedPageCount = annotationsByPage.values.count { !it.isEmpty }
+    val currentPageContentOps = annotationState.contentOpsByPage[currentPageIndex].orEmpty()
+    val currentPageRedactions = annotationState.redactionsByPage[currentPageIndex].orEmpty()
+    val currentInspection = annotationState.inspectedPages[currentPageIndex]
+    var isInspectingPage by remember { mutableStateOf(false) }
 
+    val totalEdits = annotationState.totalEditCount
+    val annotatedPageCount = remember(
+        annotationsByPage.size,
+        annotationState.totalContentOpCount,
+        annotationState.totalRedactionCount
+    ) {
+        (annotationsByPage.keys + annotationState.contentOpsByPage.keys + annotationState.redactionsByPage.keys).distinct().size
+    }
+
+    // Selected native PDF text block editing states
+    var selectedTextBlockId by remember(currentPageIndex) { mutableStateOf<String?>(null) }
+    var editingBlockText by remember(currentPageIndex) { mutableStateOf("") }
+    var insertNativeMode by rememberSaveable { mutableStateOf(false) }
+    var insertPosition by remember(currentPageIndex) { mutableStateOf<PagePoint?>(null) }
+    var insertTextValue by remember { mutableStateOf("") }
+    var insertFontSizePt by rememberSaveable { mutableFloatStateOf(14f) }
+    var insertBold by rememberSaveable { mutableStateOf(false) }
+
+    // Transient draw / shape / redaction drag state
     val currentStrokePoints = remember { mutableStateListOf<PagePoint>() }
     var activeStrokePage by remember { mutableIntStateOf(0) }
     var activeStrokeColor by remember { mutableIntStateOf(InkColor.toArgb()) }
     var activeStrokeWidth by remember { mutableFloatStateOf(0f) }
-
     var activeShapeStart by remember { mutableStateOf<PagePoint?>(null) }
     var activeShapeEnd by remember { mutableStateOf<PagePoint?>(null) }
+    var activeRedactStart by remember { mutableStateOf<PagePoint?>(null) }
+    var activeRedactEnd by remember { mutableStateOf<PagePoint?>(null) }
 
     var drawColorArgb by rememberSaveable { mutableIntStateOf(InkColor.toArgb()) }
     var highlightColorArgb by rememberSaveable { mutableIntStateOf(Color(0x73FFE01B).toArgb()) }
     var shapeColorArgb by rememberSaveable { mutableIntStateOf(Color(0xFFD92D20).toArgb()) }
     var textNoteColorArgb by rememberSaveable { mutableIntStateOf(Color(0xFFD92D20).toArgb()) }
-    var strokeTier by rememberSaveable { mutableIntStateOf(1) } // 0 = Fine, 1 = Medium, 2 = Bold
+    var strokeTier by rememberSaveable { mutableIntStateOf(1) }
     val drawStrokePx = when (strokeTier) { 0 -> 4f; 2 -> 14f; else -> 8f }
     val highlightStrokePx = when (strokeTier) { 0 -> 16f; 2 -> 34f; else -> 24f }
     val shapeStrokePx = when (strokeTier) { 0 -> 3.5f; 2 -> 11f; else -> 6f }
@@ -208,10 +233,31 @@ fun EditPdfScreen(
         }
     }
 
-    // Recover cleanly if a configuration change disposed the in-memory exported scratch artifact
     LaunchedEffect(stage, tempEditedFile) {
         if (stage == 4 && !tempEditedFileState.isAvailable) {
             stage = if (selectedPdfUri != null) 2 else 1
+        }
+    }
+
+    // Lazily inspect current page native text blocks only when Edit Text mode is opened
+    LaunchedEffect(stage, selectedPdfUri, currentPageIndex, editorMode) {
+        val uri = selectedPdfUri
+        if (stage == 2 && uri != null && editorMode == EditToolMode.EDIT_CONTENT &&
+            annotationState.inspectedPages[currentPageIndex] == null
+        ) {
+            isInspectingPage = true
+            try {
+                val inspected = withContext(Dispatchers.IO) {
+                    PdfUtils.inspectPageTextBlocks(context, uri, currentPageIndex)
+                }
+                annotationState.cacheInspection(currentPageIndex, inspected)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.e("EditPdfScreen", "Text block inspection failed", e)
+            } finally {
+                isInspectingPage = false
+            }
         }
     }
 
@@ -227,6 +273,8 @@ fun EditPdfScreen(
         activeStrokeWidth = 0f
         activeShapeStart = null
         activeShapeEnd = null
+        activeRedactStart = null
+        activeRedactEnd = null
     }
 
     fun changePage(page: Int) {
@@ -254,6 +302,8 @@ fun EditPdfScreen(
         pdfFileName = ""
         totalPages = 1
         currentPageIndex = 1
+        lastExportResult = null
+        showRedactionConfirmDialog = false
         savedNotice = null
         errorMessage = ""
         progressController.reset()
@@ -315,6 +365,7 @@ fun EditPdfScreen(
                             annotationState.clearAll()
                             clearTransientGesture()
                             tempEditedFileState.clear()
+                            lastExportResult = null
                             savedNotice = null
                             selectedPdfUriString = uri.toString()
                             pdfFileName = selectedName
@@ -363,11 +414,15 @@ fun EditPdfScreen(
         val runToken = ++activeRunToken
         activeJob?.cancel()
         val annotations = annotationsByPage.toMap()
+        val contentOps = annotationState.contentOpsByPage.values.flatten()
+        val redactions = annotationState.redactionsByPage.values.flatten()
+        val hadRedactions = redactions.isNotEmpty()
         savedNotice = null
+        lastExportResult = null
         stage = 3
         progressController.begin(
             initialFraction = 0.05f,
-            label = "Saving annotations...",
+            label = if (hadRedactions) "Applying permanent redactions & edits..." else "Applying edits & annotations...",
             detail = "Preparing PDF pages..."
         )
         val reportProgress = progressController.createThrottledDispatcher(
@@ -377,10 +432,13 @@ fun EditPdfScreen(
 
         activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
+                lateinit var exportResult: PdfEditExportResult
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "edited_document_", ".pdf") { fos ->
-                    PdfUtils.stampAnnotationsOnPdfPages(
+                    exportResult = PdfUtils.exportEditedPdf(
                         context = context,
                         pdfUri = uri,
+                        contentOperations = contentOps,
+                        redactions = redactions,
                         annotationsByPage = annotations,
                         outputStream = fos,
                         onProgress = reportProgress
@@ -393,9 +451,14 @@ fun EditPdfScreen(
                 tempEditedFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
+                    lastExportResult = exportResult
+                    if (hadRedactions) {
+                        annotationState.clearRedactionHistoryAfterPermanentExport()
+                    }
+                    annotationState.inspectedPages.clear()
                     progressController.finishCleanly(
                         finalLabel = "Complete!",
-                        finalDetail = "Saved annotations cleanly"
+                        finalDetail = if (hadRedactions) "Permanent redaction & edits complete" else "Saved edits cleanly"
                     )
                     if (runToken != activeRunToken) return@withContext
                     stage = 4
@@ -418,9 +481,28 @@ fun EditPdfScreen(
         }
     }
 
+    fun requestExportWithRedactionCheck() {
+        if (annotationState.totalRedactionCount > 0) {
+            showRedactionConfirmDialog = true
+        } else {
+            startExport()
+        }
+    }
+
     val suggestedOutputName = remember(pdfFileName) {
         val stem = pdfFileName.substringBeforeLast(".").ifBlank { "document" }
         "${stem}_edited.pdf"
+    }
+
+    if (showRedactionConfirmDialog) {
+        PermanentRedactionConfirmationDialog(
+            totalRedactionCount = annotationState.totalRedactionCount,
+            onConfirm = {
+                showRedactionConfirmDialog = false
+                startExport()
+            },
+            onDismiss = { showRedactionConfirmDialog = false }
+        )
     }
 
     StitchToolScaffold(
@@ -434,8 +516,8 @@ fun EditPdfScreen(
         bottomBar = {
             if (stage == 2) {
                 StitchStickyActionFooter(
-                    text = "Save Edited PDF",
-                    onClick = ::startExport,
+                    text = if (annotationState.totalRedactionCount > 0) "Apply Redactions & Save PDF" else "Save Edited PDF",
+                    onClick = ::requestExportWithRedactionCheck,
                     containerColor = CandyCoral,
                     shadowColor = CandyLavender,
                     testTag = "edit_pdf_save_button"
@@ -448,33 +530,38 @@ fun EditPdfScreen(
                 StitchToolEmptyState(
                     heroKind = ToolHeroKind.EDIT_PDF,
                     title = "Edit PDF",
-                    subtitle = "Add text notes, highlights, shapes, and freehand annotations.",
+                    subtitle = "Edit existing PDF text, apply permanent redactions, or add notes, highlights, and shapes.",
                     primaryButtonText = "Open PDF Editor",
                     primaryButtonIcon = Icons.Rounded.Edit,
                     onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
                     showDashedDropZone = true,
                     dropZoneTitle = "Tap to choose a PDF",
-                    dropZoneSubtitle = "100% offline • Vector annotations",
+                    dropZoneSubtitle = "100% offline • Real text editing & redaction",
                     primaryButtonTestTag = "edit_pdf_choose_button",
                     featureRows = listOf(
                         ToolFeatureHighlight(
-                            icon = CandyIcons.Highlight,
-                            badgeColor = CandyYellow,
-                            title = "Highlight & markup",
-                            description = "Call out key clauses in bright translucent ink."
+                            icon = CandyIcons.TextSnippet,
+                            badgeColor = CandyMint,
+                            title = "Edit or insert native PDF text",
+                            description = "Select existing text blocks to replace or delete content, or insert new text."
                         ),
                         ToolFeatureHighlight(
-                            icon = CandyIcons.TextFields,
-                            badgeColor = CandyBlue,
-                            title = "Type anywhere",
-                            description = "Add draggable notes, freehand ink, and clean shapes."
+                            icon = CandyIcons.VisibilityOff,
+                            badgeColor = CandyCoral,
+                            title = "Permanent content redaction",
+                            description = "Irreversibly strips underlying glyphs, raster pixels, and annotations on export."
+                        ),
+                        ToolFeatureHighlight(
+                            icon = CandyIcons.Highlight,
+                            badgeColor = CandyYellow,
+                            title = "Highlight, ink & vector notes",
+                            description = "Mark up documents with translucent highlights, freehand strokes, and draggable notes."
                         )
                     )
                 )
             }
 
             2 -> {
-                // Stitch Lavender Header Card with EDITS pill
                 CandyShadowSurface(
                     modifier = Modifier.fillMaxWidth(),
                     containerColor = CandyLavender,
@@ -542,7 +629,6 @@ fun EditPdfScreen(
                     }
                 }
 
-                // Multi-page switcher when PDF has more than 1 page
                 if (totalPages > 1) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -571,7 +657,6 @@ fun EditPdfScreen(
                     }
                 }
 
-                // Stitch LIVE CANVAS Card with Undo / Redo
                 StitchConfigCard {
                     Column(
                         modifier = Modifier
@@ -651,6 +736,54 @@ fun EditPdfScreen(
                                 Canvas(
                                     modifier = Modifier
                                         .fillMaxSize()
+                                        .pointerInput(
+                                            editorMode,
+                                            currentPageIndex,
+                                            bitmap.width,
+                                            bitmap.height,
+                                            insertNativeMode,
+                                            currentInspection?.textBlocks?.size ?: 0,
+                                            currentPageRedactions.size
+                                        ) {
+                                            if (editorMode != EditToolMode.EDIT_CONTENT && editorMode != EditToolMode.REDACT) {
+                                                return@pointerInput
+                                            }
+                                            val viewport = PageViewport.fit(
+                                                containerWidth = size.width.toFloat(),
+                                                containerHeight = size.height.toFloat(),
+                                                pageWidth = bitmap.width.toFloat(),
+                                                pageHeight = bitmap.height.toFloat()
+                                            )
+                                            detectTapGestures { offset ->
+                                                val pagePt = viewport.screenToPage(offset.x, offset.y) ?: return@detectTapGestures
+                                                when (editorMode) {
+                                                    EditToolMode.EDIT_CONTENT -> {
+                                                        if (insertNativeMode) {
+                                                            insertPosition = pagePt
+                                                        } else {
+                                                            val blocks = currentInspection?.textBlocks.orEmpty()
+                                                            val hit = blocks.firstOrNull { it.bounds.containsPoint(pagePt) }
+                                                            selectedTextBlockId = hit?.id
+                                                            if (hit != null) {
+                                                                val existingReplace = currentPageContentOps
+                                                                    .filterIsInstance<PdfContentOperation.ReplaceText>()
+                                                                    .firstOrNull { it.blockId == hit.id }
+                                                                editingBlockText = existingReplace?.newText ?: hit.text
+                                                            }
+                                                        }
+                                                    }
+                                                    EditToolMode.REDACT -> {
+                                                        val hitRedact = currentPageRedactions.lastOrNull {
+                                                            it.bounds.containsPoint(pagePt, padding = 0.004f)
+                                                        }
+                                                        if (hitRedact != null) {
+                                                            annotationState.removeRedactionRegion(currentPageIndex, hitRedact.id)
+                                                        }
+                                                    }
+                                                    else -> Unit
+                                                }
+                                            }
+                                        }
                                         .pointerInput(
                                             editorMode,
                                             selectedShapeKind,
@@ -744,7 +877,43 @@ fun EditPdfScreen(
                                                         onDragCancel = { clearTransientGesture() }
                                                     )
                                                 }
-                                                EditToolMode.TEXT -> Unit
+                                                EditToolMode.REDACT -> {
+                                                    detectDragGestures(
+                                                        onDragStart = { offset ->
+                                                            viewport.screenToPage(offset.x, offset.y)?.let { start ->
+                                                                activeRedactStart = start
+                                                                activeRedactEnd = start
+                                                            }
+                                                        },
+                                                        onDrag = { change, _ ->
+                                                            if (activeRedactStart != null) {
+                                                                change.consume()
+                                                                viewport.screenToPageClamped(change.position.x, change.position.y)?.let { end ->
+                                                                    activeRedactEnd = end
+                                                                }
+                                                            }
+                                                        },
+                                                        onDragEnd = {
+                                                            val s = activeRedactStart
+                                                            val e = activeRedactEnd
+                                                            if (s != null && e != null) {
+                                                                val rect = PdfNormalizedRect(s.x, s.y, e.x, e.y).normalized()
+                                                                if (rect.width >= 0.015f && rect.height >= 0.010f) {
+                                                                    annotationState.addRedactionRegion(
+                                                                        PdfRedactionRegion(
+                                                                            id = "red_${currentPageIndex}_${System.nanoTime()}",
+                                                                            pageNumber = currentPageIndex,
+                                                                            bounds = rect
+                                                                        )
+                                                                    )
+                                                                }
+                                                            }
+                                                            clearTransientGesture()
+                                                        },
+                                                        onDragCancel = { clearTransientGesture() }
+                                                    )
+                                                }
+                                                EditToolMode.TEXT, EditToolMode.EDIT_CONTENT -> Unit
                                             }
                                         }
                                 ) {
@@ -755,6 +924,14 @@ fun EditPdfScreen(
                                         pageHeight = bitmap.height.toFloat()
                                     )
                                     clipRect(viewport.left, viewport.top, viewport.right, viewport.bottom) {
+                                        drawEditableContentOverlays(
+                                            viewport = viewport,
+                                            textBlocks = currentInspection?.textBlocks.orEmpty(),
+                                            contentOps = currentPageContentOps,
+                                            selectedBlockId = selectedTextBlockId,
+                                            insertPosition = if (editorMode == EditToolMode.EDIT_CONTENT && insertNativeMode) insertPosition else null,
+                                            highlightDetectedBlocks = editorMode == EditToolMode.EDIT_CONTENT && !insertNativeMode
+                                        )
                                         strokes.forEach { drawNormalizedStroke(it, viewport) }
                                         if (activeStrokePage == currentPageIndex && currentStrokePoints.isNotEmpty()) {
                                             drawNormalizedStroke(
@@ -781,6 +958,12 @@ fun EditPdfScreen(
                                                 viewport
                                             )
                                         }
+                                        drawRedactionPreviewBoxes(
+                                            viewport = viewport,
+                                            redactions = currentPageRedactions,
+                                            activeStart = activeRedactStart,
+                                            activeEnd = activeRedactEnd
+                                        )
                                     }
                                 }
 
@@ -813,65 +996,67 @@ fun EditPdfScreen(
                     }
                 }
 
-                // Stitch 4-Column Tools Selector
+                // 2x3 Tools Selector preserving original testTags + adding Edit Text & Redact
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "Tools",
                         style = FlippTheme.typography.titleLg,
                         color = InkColor
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        EditToolMode.entries.forEach { mode ->
-                            val selected = editorMode == mode
-                            CandyShadowSurface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("edit_tool_${mode.name.lowercase()}")
-                                    .selectable(
-                                        selected = selected,
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        role = Role.RadioButton,
-                                        onClick = { editorModeName = mode.name }
-                                    ),
-                                containerColor = if (selected) CandyYellow else FlippTheme.colors.surfaceContainerLowest,
-                                shadowOffset = FlippShadow.Sm,
-                                shape = RoundedCornerShape(FlippRadius.Xl)
-                            ) {
-                                Column(
+                    EditToolMode.entries.chunked(3).forEach { rowModes ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowModes.forEach { mode ->
+                                val selected = editorMode == mode
+                                CandyShadowSurface(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .defaultMinSize(minHeight = 76.dp)
-                                        .padding(vertical = 10.dp, horizontal = 4.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        .weight(1f)
+                                        .testTag("edit_tool_${mode.name.lowercase()}")
+                                        .selectable(
+                                            selected = selected,
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            role = Role.RadioButton,
+                                            onClick = { editorModeName = mode.name }
+                                        ),
+                                    containerColor = if (selected) CandyYellow else FlippTheme.colors.surfaceContainerLowest,
+                                    shadowOffset = FlippShadow.Sm,
+                                    shape = RoundedCornerShape(FlippRadius.Xl)
                                 ) {
-                                    Box(
+                                    Column(
                                         modifier = Modifier
-                                            .size(36.dp)
-                                            .background(
-                                                if (selected) FlippTheme.colors.surfaceContainerLowest else mode.badgeColor,
-                                                CircleShape
-                                            )
-                                            .border(FlippBorders.Ui, InkColor, CircleShape),
-                                        contentAlignment = Alignment.Center
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = 70.dp)
+                                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = mode.icon,
-                                            contentDescription = null,
-                                            tint = InkColor,
-                                            modifier = Modifier.size(18.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .background(
+                                                    if (selected) FlippTheme.colors.surfaceContainerLowest else mode.badgeColor,
+                                                    CircleShape
+                                                )
+                                                .border(FlippBorders.Ui, InkColor, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = mode.icon,
+                                                contentDescription = null,
+                                                tint = InkColor,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = mode.label,
+                                            style = FlippTheme.typography.labelSm,
+                                            color = InkColor,
+                                            maxLines = 1
                                         )
                                     }
-                                    Text(
-                                        text = mode.label,
-                                        style = FlippTheme.typography.labelSm,
-                                        color = InkColor,
-                                        maxLines = 1
-                                    )
                                 }
                             }
                         }
@@ -887,6 +1072,92 @@ fun EditPdfScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         when (editorMode) {
+                            EditToolMode.EDIT_CONTENT -> {
+                                val selectedBlock = currentInspection?.textBlocks
+                                    ?.firstOrNull { it.id == selectedTextBlockId }
+                                val hasBlockOp = selectedBlock != null && currentPageContentOps.any {
+                                    (it is PdfContentOperation.ReplaceText && it.blockId == selectedBlock.id) ||
+                                        (it is PdfContentOperation.DeleteText && it.blockId == selectedBlock.id)
+                                }
+                                EditContentOptionsPanel(
+                                    inspection = currentInspection,
+                                    isInspecting = isInspectingPage,
+                                    selectedBlock = selectedBlock,
+                                    editingText = editingBlockText,
+                                    onEditingTextChange = { editingBlockText = it },
+                                    onApplyReplace = { block, newText ->
+                                        annotationState.upsertContentOperation(
+                                            currentPageIndex,
+                                            PdfContentOperation.ReplaceText(
+                                                pageNumber = currentPageIndex,
+                                                blockId = block.id,
+                                                originalBounds = block.bounds,
+                                                baselineNormY = block.baselineNormY,
+                                                originalText = block.text,
+                                                newText = newText.trim(),
+                                                fontSizePt = block.fontSizePt,
+                                                isBold = block.isBold,
+                                                isItalic = block.isItalic,
+                                                colorArgb = block.colorArgb
+                                            )
+                                        )
+                                    },
+                                    onDeleteBlock = { block ->
+                                        annotationState.upsertContentOperation(
+                                            currentPageIndex,
+                                            PdfContentOperation.DeleteText(
+                                                pageNumber = currentPageIndex,
+                                                blockId = block.id,
+                                                originalBounds = block.bounds,
+                                                originalText = block.text
+                                            )
+                                        )
+                                    },
+                                    onRevertBlock = { block ->
+                                        annotationState.revertBlockContentOp(currentPageIndex, block.id)
+                                        editingBlockText = block.text
+                                    },
+                                    hasPendingBlockOp = hasBlockOp,
+                                    insertMode = insertNativeMode,
+                                    onToggleInsertMode = { insertNativeMode = it },
+                                    insertPosition = insertPosition,
+                                    insertTextValue = insertTextValue,
+                                    onInsertTextValueChange = { insertTextValue = it },
+                                    insertFontSizePt = insertFontSizePt,
+                                    onInsertFontSizeChange = { insertFontSizePt = it },
+                                    insertBold = insertBold,
+                                    onToggleInsertBold = { insertBold = !insertBold },
+                                    onConfirmInsertText = {
+                                        val clean = insertTextValue.trim()
+                                        if (clean.isNotEmpty()) {
+                                            val pos = insertPosition ?: PagePoint(0.10f, 0.14f)
+                                            annotationState.upsertContentOperation(
+                                                currentPageIndex,
+                                                PdfContentOperation.InsertText(
+                                                    pageNumber = currentPageIndex,
+                                                    position = pos,
+                                                    text = clean,
+                                                    fontSizePt = insertFontSizePt,
+                                                    isBold = insertBold,
+                                                    isItalic = false,
+                                                    colorArgb = InkColor.toArgb()
+                                                )
+                                            )
+                                            insertTextValue = ""
+                                            insertPosition = null
+                                        }
+                                    }
+                                )
+                            }
+
+                            EditToolMode.REDACT -> {
+                                RedactOptionsPanel(
+                                    pageRedactionCount = currentPageRedactions.size,
+                                    totalRedactionCount = annotationState.totalRedactionCount,
+                                    onClearPageRedactions = { annotationState.clearPageRedactions(currentPageIndex) }
+                                )
+                            }
+
                             EditToolMode.TEXT -> {
                                 Text(
                                     text = "Text note (drag on page to position)",
@@ -1043,18 +1314,22 @@ fun EditPdfScreen(
 
             3 -> {
                 StitchInlineProgressCard(
-                    label = progressController.statusLabel.ifBlank { "Saving annotations..." },
+                    label = progressController.statusLabel.ifBlank { "Saving edits..." },
                     progress = progressController.progress,
                     detail = progressController.detail.ifBlank {
-                        "Embedding vector strokes, shapes, and notes onto PDF pages locally"
+                        "Rewriting content streams, redactions, and vector annotations locally"
                     }
                 )
             }
 
             4 -> {
                 val outSize = tempEditedFile?.file?.takeIf { it.exists() }?.length()?.let(::formatByteSize)
+                val res = lastExportResult
                 val completeMeta = buildString {
-                    append("$annotatedPageCount of $totalPages pages annotated")
+                    append("${res?.pagesModified ?: annotatedPageCount} of $totalPages pages modified")
+                    if (res != null && res.redactionsApplied > 0) {
+                        append(" • ${res.redactionsApplied} permanent redaction(s)")
+                    }
                     if (!outSize.isNullOrBlank()) {
                         append(" • ")
                         append(outSize)
@@ -1077,6 +1352,9 @@ fun EditPdfScreen(
                     onResetClick = ::resetState,
                     savedNotice = savedNotice
                 )
+                if (res != null && res.warnings.isNotEmpty()) {
+                    StitchInfoCallout(text = res.warnings.joinToString("\n"))
+                }
             }
 
             5 -> {
@@ -1090,11 +1368,6 @@ fun EditPdfScreen(
     }
 }
 
-/**
- * Draggable text-note overlay clipped to the fitted PDF page viewport.
- * Keys pointerInput ONLY on (pageIndex, viewport) — never on position — so continuous
- * dragging is never interrupted by state updates.
- */
 @Composable
 internal fun DraggableTextNoteOverlay(
     pageIndex: Int,

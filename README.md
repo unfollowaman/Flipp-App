@@ -62,10 +62,10 @@ Most mobile document utilities route sensitive PDFs, receipts, contracts, and id
 ## 2. Key Features and Capabilities
 
 - **Multi-Stage Offline PDF Scanner:** Live CameraX viewfinder with real-time Sobel document boundary detection, optional hands-free stability auto-capture (without blocking manual capture), 4-corner projective perspective unwarping, EXIF orientation correction, enhancement presets + manual sliders, multi-page review with PDF/image import mixing, freehand ink annotations, fixed-A4 PDF or JPG/PNG/ZIP export, and native Android Share Sheet integration.
-- **Complete PDF Conversion Suite:** PDF to Images (PNG / JPG ZIP), Images to PDF, PDF to Word (`.docx` text extraction), PDF to Text (`.txt` / clipboard), and Text to PDF.
+- **Complete PDF Conversion Suite:** PDF to Images (PNG / JPG ZIP), Images to PDF, structural PDF to Word (`.docx` preserving headings, formatted runs, tables, lists, multi-column reading order, and embedded images), PDF to Text (`.txt` / clipboard), and Text to PDF.
 - **PDF Organization & Optimization:** Merge multiple PDFs, split by page range, visually rearrange pages, delete selected pages, and apply lossless object-stream compression with actual before/after size measurements.
 - **Security & Signing:** On-device 256-bit AES PDF encryption (`Protect PDF`), local password removal (`Unlock PDF`), and drawn, typed, or image-based PDF signing with session-only saved signatures (`Sign PDF`).
-- **Editing & Stamping:** Interactive per-page freehand drawing, highlighting, shapes (`Rectangle`, `Circle`, `Arrow`), floating text notes, and undo/redo (`Edit PDF`), sequential page numbering (`Add Page Numbers`), and **text/image watermarking for both PDFs and images** (`Add Watermark`).
+- **Editing, Redaction & Stamping:** Interactive per-page freehand drawing, highlighting, shapes (`Rectangle`, `Circle`, `Arrow`), floating text notes, **genuine native PDF text block editing/insertion/deletion**, and **permanent content redaction** (`Edit PDF`), sequential page numbering (`Add Page Numbers`), and **text/image watermarking for both PDFs and images** (`Add Watermark`).
 - **4-Tab App Shell & Open-Source Disclosure:** **Home** (quick-access grid, featured PDF Scanner card, and tool preview), **Tools** (searchable and filterable 17-tool directory), **Files** (ephemeral in-memory SAF file inspector), and **Settings** (privacy commitment, scratch cache inspector/cleaner, GNU AGPL-3.0 summary, source repository link, and in-app **Open-Source Licenses & Acknowledgements** screen).
 
 ---
@@ -81,7 +81,7 @@ All 17 tools below are registered in `FlippToolCatalog.kt` and routed in `MainAc
 | **PDF Scanner** | `pdf_scanner` (`PdfScannerScreen`) | Device camera (CameraX) and/or SAF multi-import (`PDF`, `JPG`, `PNG`, `WEBP`) | Real-time Sobel edge detection (`DocumentEdgeDetector`), optional hands-free stability capture, flash (`Off`/`Auto`/`On`), 4-corner projective homography unwarping (`PerspectiveTransformer`), 90° rotation, EXIF correction, presets (`Original`, `Document`, `Grayscale`, `B&W`), manual sliders (`Brightness`, `Contrast`, `Sharpness`, `Threshold`), multi-page reorder/duplicate/replace/delete, freehand pen/eraser with 40-step undo/redo | Fixed **A4 (`595 × 842 pt`)** `.pdf` (preserving aspect ratio + vector ink), `.jpg`/`.png` single image, or uncompressed `.zip` via SAF or `FileProvider` Share Sheet |
 | **PDF to Images** | `pdf_png` (`PdfToPngScreen`) | Single `.pdf` via SAF | Native `PdfRenderer` rasterization to `PNG` (`Deflater.NO_COMPRESSION`) or `JPG` (`85%` quality) at `1x`, `2x`, or `3x` scale via `PdfUtils.convertPdfToImages` | `.zip` archive of page PNG or JPG images |
 | **Images to PDF** | `image_pdf` (`ImagesToPdfScreen`) | Multiple images via SAF (`OpenMultipleDocuments`) | Reorderable image queue with `A4`, `Letter`, or `Auto` page sizing via PdfBox-Android | `.pdf` |
-| **PDF to Word** | `pdf_word` (`PdfToWordScreen`) | Single `.pdf` via SAF | Extracts embedded digital text via `PDFTextStripper` and builds an offline OOXML ZIP (`[Content_Types].xml`, `_rels/.rels`, `word/document.xml`) | `.docx` (text paragraphs only; no OCR or layout reconstruction) |
+| **PDF to Word** | `pdf_word` (`PdfToWordScreen`) | Single `.pdf` via SAF | Structural page-layout extraction via `PdfPageLayoutExtractor` + `PdfStructuralAnalyzer` + `DocxPackageWriter` (headings, bold/italic/size/color runs, alignment, ruled/borderless `<w:tbl>` tables, lists, column reading order, embedded `word/media/*` images, page breaks) plus `OfflineOcrEngine` hook for scanned pages | Structured editable `.docx` with embedded images/tables and honest conversion quality report |
 | **PDF to Text** | `pdf_text` (`PdfToTextScreen`) | Single `.pdf` via SAF | Extracts selectable embedded text page-by-page with live preview and clipboard copy; writes directly to SAF with zero temp files | Clipboard text or `.txt` |
 | **Text to PDF** | `text_pdf` (`TextToPdfScreen`) | Typed or pasted text | Configurable page size (`A4`, `Letter`), margins (`Small`, `Normal`, `Large`), font size (`8pt`–`24pt`), and alignment (`Left`, `Center`, `Right`, `Justified`) | `.pdf` |
 
@@ -107,7 +107,7 @@ All 17 tools below are registered in `FlippToolCatalog.kt` and routed in `MainAc
 
 | Tool | Screen Key & Composable | Input | Controls & Processing | Output |
 | :--- | :--- | :--- | :--- | :--- |
-| **Edit PDF** | `edit_pdf` (`EditPdfScreen`) | Single `.pdf` via SAF | Per-page Compose `Canvas` overlay using normalized `PageViewport` coordinates and Activity-scoped `EditPdfAnnotationViewModel`; freehand Draw, Highlight, Shapes (`Rectangle`, `Circle`, `Arrow`), draggable floating text notes, and Undo/Redo exported as rotation-aware vector overlays via `PdfUtils.stampAnnotationsOnPdfPages` | Annotated `.pdf` |
+| **Edit PDF** | `edit_pdf` (`EditPdfScreen`) | Single `.pdf` via SAF | Combines vector overlay markup (Draw, Highlight, Shapes, draggable text notes, Undo/Redo) with lazy single-page content inspection (`PdfBoxContentInspector`), native PDF text block editing/deletion/insertion (`PdfBoxContentStreamRewriter`), and permanent content redaction (`PdfBoxRedactionEngine` stripping glyphs, Form XObjects, raster pixels, overlapping annotations, thumbnails, and metadata) | Edited and/or permanently redacted `.pdf` |
 | **Add Page Numbers** | `add_page_num` (`AddPageNumScreen`) | Single `.pdf` via SAF | Stamps sequential Helvetica Bold page numbers across 6 anchor positions (`Top`/`Bottom` × `Left`/`Center`/`Right`) with custom starting number | Numbered `.pdf` |
 | **Add Watermark** | `add_watermark` (`AddWatermarkScreen`) | Single `.pdf` or image (`image/*`) (+ optional watermark image via SAF) | For **PDFs**: text watermark with `Diagonal`, `Center`, or `Tiled` placement, font size, and opacity via `PdfUtils.addWatermarkToPdf`. For **images**: text or bounds-downsampled image watermark with color, opacity, rotation, and 7 anchor positions via `ImageUtils.addWatermark` | Watermarked `.pdf` or image (`.jpg` / `.png`) |
 
@@ -297,6 +297,8 @@ Flipp/
 │       │   │   ├── EditPdfAnnotationViewModel.kt # Activity-scoped Edit PDF state
 │       │   │   ├── UiComponents.kt          # Reusable tool scaffold & brutalist controls
 │       │   │   ├── AppLogger.kt             # Privacy-safe logging wrapper
+│       │   │   ├── ocr/                     # OfflineOcrEngine contract & registry for scanned PDFs
+│       │   │   ├── pdfengine/               # PdfBox engines, structural DOCX converter (word/), native content edit & redaction (edit/)
 │       │   │   ├── scanner/                 # Edge detector, homography warp, ViewModel, scanner UI
 │       │   │   ├── screens/                 # 16 tool screens, Home/Tools/Files/Settings, OpenSourceLicensesScreen, FlippToolCatalog
 │       │   │   └── ui/
@@ -307,7 +309,7 @@ Flipp/
 │       │       ├── raw/                     # Bundled offline agpl_3_0.txt & third_party_notices.txt
 │       │       ├── values/                  # strings.xml, themes.xml, colors.xml
 │       │       └── xml/                     # file_paths.xml, backup_rules.xml, data_extraction_rules.xml
-│       ├── test/java/com/example/           # 36 unit, Robolectric, Compose UI, & Roborazzi test files (234 tests)
+│       ├── test/java/com/example/           # Unit, Robolectric, Compose UI, & Roborazzi test suites
 │       └── androidTest/java/com/example/    # Instrumented test scaffold
 ├── store-assets/                            # Play Store icon (512px), feature graphic (1024x500), screenshots, copy, privacy-policy.html
 ├── LICENSE                                  # Verbatim GNU Affero General Public License v3.0
@@ -360,7 +362,7 @@ app/build/outputs/apk/debug/app-debug.apk
 
 ### 3. Run Unit, Robolectric, and Compose UI Tests
 
-Flipp includes **36 test files (234 tests)** covering PDF encryption/decryption, merging/splitting/numbering/extraction, PDF & image watermarking, annotation geometry and continuous dragging, scratch-file confinement and symlink safety, edge detection, homography unwarping, image enhancements, fixed-A4 PDF scanner export, manifest security, accessibility semantics, Open-Source Licenses UI, and Compose UI workflows:
+Flipp includes comprehensive unit, Robolectric, and Compose UI tests under `app/src/test/java/com/example/` covering PDF encryption/decryption, merging/splitting/numbering/extraction, structural PDF-to-Word conversion, native PDF content editing and permanent redaction, PDF & image watermarking, annotation geometry and continuous dragging, scratch-file confinement and symlink safety, edge detection, homography unwarping, image enhancements, fixed-A4 PDF scanner export, manifest security, accessibility semantics, Open-Source Licenses UI, and Compose UI workflows:
 
 ```bash
 ./gradlew testDebugUnitTest
@@ -509,10 +511,10 @@ git push origin v1.0.1
 
 Based on direct code inspection:
 
-1. **No Optical Character Recognition (OCR):** `PDF to Text`, `PDF to Word`, and `PDF Scanner` do not include OCR. Text extraction works only on PDFs containing embedded digital text streams.
-2. **Edit PDF Is Overlay-Only:** `Edit PDF` adds new freehand strokes, highlights, shapes (`Rectangle`, `Circle`, `Arrow`), and draggable floating text notes with undo/redo on top of pages; it cannot detect or inline-edit pre-existing PDF text streams.
+1. **Optical Character Recognition (OCR) Engine Pending:** `PDF to Word` exposes the `OfflineOcrEngine` contract for scanned or mixed pages, preserves page images, and reports unavailable OCR honestly when `UnavailableOfflineOcrEngine` is active; the bundled on-device OCR backend is planned next. `PDF to Text` and `PDF Scanner` extract embedded digital text / image scans only until that OCR backend ships.
+2. **Edit PDF Complex Content Limits:** `Edit PDF` supports native PDF text block modification, deletion, and insertion (including rotated pages) plus permanent glyph/image/vector/annotation/metadata redaction, alongside vector overlay markup. Heavily encoded Type3/custom-CID glyph streams or non-standard ligature tables that cannot be re-encoded into standard fonts remain editable via deletion or permanent redaction rather than in-place font substitution.
 3. **Compress PDF Compression Scope:** `PdfCompressionEngine` recompresses eligible oversized raster images and writes cleaned PDF streams while skipping unsupported/encrypted structures safely.
-4. **PDF to Word Scope:** Generates a clean paragraph-only `.docx` from extracted text; tables, multi-column layouts, embedded images, and custom fonts are not reconstructed.
+4. **PDF to Word Layout Fidelity:** Reconstructs headings, formatted runs, alignment, ruled/borderless tables, lists, multi-column flow, and embedded images into `.docx` (`word/media/*`, `<w:tbl>`), though complex overlapping CAD/poster vector art or non-rectangular text wraps may simplify into linear document flow.
 5. **On-Device Memory Bounds:** Processing very large documents (hundreds of high-DPI pages or many 50MP+ photos) is bounded by device RAM, though temp-file-only paging and streaming reduce peak heap pressure for 50–100 MB, 100-page PDFs.
 6. **External Hosting & Play Store Readiness:** `store-assets/` contains a 512×512 icon, 1024×500 feature graphic, listing copy, and static `privacy-policy.html`, but still requires genuine Android phone screenshots, a publicly hosted HTTPS Privacy Policy URL, and maintainer configuration of the live GitHub repository URL (`flipp_source_repository_url` in `strings.xml`) before public store submission.
 7. **Physical Device Verification:** Container/CI verification runs JVM and Robolectric tests only; on-device verification of CameraX, R8 release builds on ART, and OEM SAF providers must be performed on physical devices or emulators.
@@ -521,7 +523,7 @@ Based on direct code inspection:
 
 ## 17. Roadmap
 
-- **Offline On-Device OCR (Future):** Optional local text recognition for scanned documents without cloud uploads.
+- **Offline On-Device OCR (Next):** Plug an offline text recognition backend into `OfflineOcrEngine` / `OfflineOcrRegistry` for scanned documents without cloud uploads.
 - **Tool Chaining (Future):** Passing outputs directly between Flipp utilities without intermediate user save/re-pick steps.
 
 ---

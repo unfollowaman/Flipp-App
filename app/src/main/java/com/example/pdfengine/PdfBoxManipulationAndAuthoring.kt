@@ -6,7 +6,11 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import com.example.ImageUtils
+import com.example.PdfToWordConversionReport
 import com.example.ScratchFileManager
+import com.example.ocr.OfflineOcrEngine
+import com.example.ocr.OfflineOcrRegistry
+import com.example.pdfengine.word.PdfBoxWordConverter
 import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
@@ -18,14 +22,12 @@ import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.CancellationException
 import java.io.BufferedOutputStream
-import java.io.BufferedWriter
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.FilterOutputStream
 import java.io.OutputStream
-import java.io.OutputStreamWriter
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -619,98 +621,26 @@ internal object PdfBoxManipulationAndAuthoring {
         outputStream: OutputStream,
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ) {
-        onProgress(0.06f, "Opening PDF...")
-        PdfBoxEngineRuntime.withLoadedDocument(context, pdfUri) { doc, _ ->
-            val totalPages = doc.numberOfPages
-            val safeTotal = totalPages.coerceAtLeast(1)
-            val stripper = PDFTextStripper()
-
-            ZipOutputStream(BufferedOutputStream(outputStream, IO_COPY_BUFFER_BYTES)).use { zipOut ->
-                zipOut.putNextEntry(ZipEntry("[Content_Types].xml"))
-                val contentTypes = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/xml"/>
-  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
-</Types>""".trimIndent()
-                zipOut.write(contentTypes.toByteArray(Charsets.UTF_8))
-                zipOut.closeEntry()
-
-                zipOut.putNextEntry(ZipEntry("_rels/.rels"))
-                val rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
-</Relationships>""".trimIndent()
-                zipOut.write(rels.toByteArray(Charsets.UTF_8))
-                zipOut.closeEntry()
-
-                zipOut.putNextEntry(ZipEntry("word/document.xml"))
-                val writer = BufferedWriter(OutputStreamWriter(zipOut, Charsets.UTF_8), 32 * 1024)
-                writer.write(
-                    """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-  <w:body>
-"""
-                )
-                for (page in 1..totalPages) {
-                    PdfBoxEngineRuntime.checkNotInterrupted()
-                    stripper.startPage = page
-                    stripper.endPage = page
-                    val rawPageText = stripper.getText(doc)
-                    if (!rawPageText.isNullOrBlank()) {
-                        writeParagraphsForTextBlock(writer, rawPageText.trim())
-                    }
-                    val frac = 0.10f + 0.80f * (page.toFloat() / safeTotal.toFloat())
-                    onProgress(frac, "Converting page $page of $totalPages...")
-                }
-                onProgress(0.94f, "Packaging .docx archive...")
-                writer.write("    <w:sectPr/>\n  </w:body>\n</w:document>")
-                writer.flush()
-                zipOut.closeEntry()
-
-                zipOut.finish()
-                onProgress(0.97f, "Finalizing Word document...")
-            }
-        }
+        convertPdfToWordWithReport(
+            context = context,
+            pdfUri = pdfUri,
+            outputStream = outputStream,
+            ocrEngine = OfflineOcrRegistry.get(),
+            onProgress = onProgress
+        )
     }
 
-    private fun writeParagraphsForTextBlock(writer: BufferedWriter, pageText: String) {
-        var start = 0
-        val len = pageText.length
-        while (start < len) {
-            val sep = pageText.indexOf("\n\n", startIndex = start)
-            val end = if (sep >= 0) sep else len
-            var hasVisible = false
-            for (i in start until end) {
-                if (!pageText[i].isWhitespace()) {
-                    hasVisible = true
-                    break
-                }
-            }
-            if (hasVisible) {
-                writer.write("    <w:p><w:r><w:t>")
-                writeEscapedXmlRange(writer, pageText, start, end)
-                writer.write("</w:t></w:r></w:p>\n")
-            }
-            start = if (sep >= 0) sep + 2 else len
-        }
-    }
-
-    private fun writeEscapedXmlRange(writer: BufferedWriter, raw: String, start: Int, end: Int) {
-        for (i in start until end) {
-            val ch = raw[i]
-            val code = ch.code
-            val validXmlChar = code == 0x9 || code == 0xA || code == 0xD ||
-                (code in 0x20..0xD7FF) || (code in 0xE000..0xFFFD)
-            if (!validXmlChar) continue
-            when (ch) {
-                '&' -> writer.write("&amp;")
-                '<' -> writer.write("&lt;")
-                '>' -> writer.write("&gt;")
-                '"' -> writer.write("&quot;")
-                '\'' -> writer.write("&apos;")
-                else -> writer.write(ch.code)
-            }
-        }
-    }
+    fun convertPdfToWordWithReport(
+        context: Context,
+        pdfUri: Uri,
+        outputStream: OutputStream,
+        ocrEngine: OfflineOcrEngine = OfflineOcrRegistry.get(),
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): PdfToWordConversionReport = PdfBoxWordConverter.convertPdfToWordDocx(
+        context = context,
+        pdfUri = pdfUri,
+        outputStream = outputStream,
+        ocrEngine = ocrEngine,
+        onProgress = onProgress
+    )
 }

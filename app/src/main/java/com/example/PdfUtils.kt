@@ -489,6 +489,20 @@ object PdfUtils {
         )
     }
 
+    fun convertPdfToWordWithReport(
+        context: Context,
+        pdfUri: Uri,
+        outputStream: OutputStream,
+        ocrEngine: com.example.ocr.OfflineOcrEngine = com.example.ocr.OfflineOcrRegistry.get(),
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): PdfToWordConversionReport = PdfBoxDocumentEngine.convertPdfToWordWithReport(
+        context = context,
+        pdfUri = pdfUri,
+        outputStream = outputStream,
+        ocrEngine = ocrEngine,
+        onProgress = onProgress
+    )
+
     /**
      * Stamps a text watermark onto each page of a PDF document.
      */
@@ -560,4 +574,36 @@ object PdfUtils {
             onProgress = onProgress
         )
     }
+
+    /**
+     * Inspects a single 1-based PDF page lazily for editable native text blocks and scan/image diagnostics.
+     */
+    fun inspectPageTextBlocks(
+        context: Context,
+        pdfUri: Uri,
+        pageNumber: Int
+    ): PdfPageInspectionResult = PdfBoxDocumentEngine.inspectPageTextBlocks(context, pdfUri, pageNumber)
+
+    /**
+     * Applies genuine PDF content edits (text replacement, deletion, native insertion), permanent
+     * redactions (glyph + raster pixel + annotation + metadata removal), and vector annotations
+     * into a new output PDF.
+     */
+    fun exportEditedPdf(
+        context: Context,
+        pdfUri: Uri,
+        contentOperations: List<PdfContentOperation>,
+        redactions: List<PdfRedactionRegion>,
+        annotationsByPage: Map<Int, PageAnnotationSet>,
+        outputStream: OutputStream,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): PdfEditExportResult = PdfBoxDocumentEngine.exportEditedPdf(
+        context = context,
+        pdfUri = pdfUri,
+        contentOperations = contentOperations,
+        redactions = redactions,
+        annotationsByPage = annotationsByPage,
+        outputStream = outputStream,
+        onProgress = onProgress
+    )
 }

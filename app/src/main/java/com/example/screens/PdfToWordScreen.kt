@@ -19,6 +19,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import com.example.ocr.OfflineOcrRegistry
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.StitchCompletionCard
 import com.example.ui.components.StitchConfigCard
@@ -53,6 +55,7 @@ fun PdfToWordScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
+    val ocrAvailable = remember { OfflineOcrRegistry.get().isAvailable }
 
     // 1: Idle, 2: Ready, 3: Processing, 4: Completed, 5: Error
     var stage by rememberSaveable { mutableIntStateOf(if (initialUri != null) 2 else 1) }
@@ -63,6 +66,7 @@ fun PdfToWordScreen(
     val progressController = rememberToolProgressController()
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
+    var conversionReport by remember { mutableStateOf<PdfToWordConversionReport?>(null) }
     var activeRunToken by remember { mutableIntStateOf(0) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
 
@@ -102,6 +106,7 @@ fun PdfToWordScreen(
         pdfFileName = ""
         pdfFileSize = ""
         totalPages = 1
+        conversionReport = null
         progressController.reset()
         errorMessage = ""
         savedNotice = null
@@ -116,6 +121,7 @@ fun PdfToWordScreen(
                 activeJob?.cancel()
                 selectedPdfUri = uri
                 savedNotice = null
+                conversionReport = null
                 tempDocxFileState.clear()
 
                 activeJob = coroutineScope.launch(Dispatchers.IO) {
@@ -173,9 +179,10 @@ fun PdfToWordScreen(
         val runToken = ++activeRunToken
         activeJob?.cancel()
         stage = 3
+        conversionReport = null
         progressController.begin(
             initialFraction = 0.05f,
-            label = "Building Word (.docx) document...",
+            label = "Analyzing layout & building Word (.docx)...",
             detail = "Opening PDF..."
         )
         savedNotice = null
@@ -185,8 +192,14 @@ fun PdfToWordScreen(
 
         activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
+                lateinit var report: PdfToWordConversionReport
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "converted_document_", ".docx") { fos ->
-                    PdfUtils.convertPdfToWordDocx(context, uri, fos, onProgress = reportProgress)
+                    report = PdfUtils.convertPdfToWordWithReport(
+                        context = context,
+                        pdfUri = uri,
+                        outputStream = fos,
+                        onProgress = reportProgress
+                    )
                 }
                 if (runToken != activeRunToken) {
                     artifact.close()
@@ -195,9 +208,10 @@ fun PdfToWordScreen(
                 tempDocxFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
+                    conversionReport = report
                     progressController.finishCleanly(
                         finalLabel = "Complete!",
-                        finalDetail = "Converted $totalPages page(s) to .docx"
+                        finalDetail = "Converted $totalPages page(s) to structural .docx"
                     )
                     if (runToken != activeRunToken) return@withContext
                     stage = 4
@@ -212,7 +226,7 @@ fun PdfToWordScreen(
                     tempDocxFileState.clear()
                     errorMessage = pdfError.toUserMessage(
                         passwordLockedMessage = "This PDF is password-protected. Unlock it first before converting.",
-                        fallbackMessage = "Conversion failed. Unable to extract text into DOCX."
+                        fallbackMessage = "Conversion failed. Unable to extract document structure into DOCX."
                     )
                     stage = 5
                 }
@@ -245,31 +259,35 @@ fun PdfToWordScreen(
                 StitchToolEmptyState(
                     heroKind = ToolHeroKind.PDF_TO_WORD,
                     title = "PDF to Word",
-                    subtitle = "Extract embedded text from a PDF into an editable Word (.docx) file.",
+                    subtitle = "Convert PDFs into structured Word (.docx) files preserving headings, tables, lists, columns, and embedded images.",
                     primaryButtonText = "Choose PDF",
                     primaryButtonIcon = CandyIcons.Description,
                     onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
                     showDashedDropZone = true,
                     dropZoneTitle = "Tap to choose a PDF",
-                    dropZoneSubtitle = "100% offline • Standard .docx output",
+                    dropZoneSubtitle = "100% offline • Structural .docx output",
                     featureRows = listOf(
                         ToolFeatureHighlight(
                             icon = CandyIcons.Description,
                             badgeColor = colors.candyBlue,
-                            title = "Editable .docx paragraphs",
-                            description = "Extracts embedded text into OpenXML Word paragraphs."
+                            title = "Tables, headings & styling",
+                            description = "Reconstructs Word tables, bold/italic runs, headings, lists, and reading columns."
                         ),
                         ToolFeatureHighlight(
-                            icon = CandyIcons.TextSnippet,
+                            icon = CandyIcons.Image,
                             badgeColor = colors.candyYellow,
-                            title = "Best for text-based PDFs",
-                            description = "Works on selectable text (scanned image-only PDFs are not OCR'd)."
+                            title = "Embedded figures & layouts",
+                            description = "Preserves page images and multi-column reading order cleanly."
                         ),
                         ToolFeatureHighlight(
                             icon = CandyIcons.ShieldCheck,
                             badgeColor = colors.candyMint,
-                            title = "100% offline processing",
-                            description = "Generates your .docx directly on-device with zero uploads."
+                            title = "100% offline • Scanned-page aware",
+                            description = if (ocrAvailable) {
+                                "Offline OCR is active for scanned pages, with zero uploads."
+                            } else {
+                                "Offline OCR module is not yet installed; scanned pages preserve images and report a notice."
+                            }
                         )
                     )
                 )
@@ -293,12 +311,12 @@ fun PdfToWordScreen(
                         verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
                     ) {
                         Text(
-                            text = "OpenXML Word (.docx) Export",
+                            text = "Structural OpenXML (.docx) Export",
                             style = FlippTheme.typography.titleLg,
                             color = InkColor
                         )
                         Text(
-                            text = "Extracts embedded text paragraphs into a standard .docx file compatible with Microsoft Word, Google Docs, and LibreOffice.",
+                            text = "Reconstructs headings, styled runs (bold, italic, size), Word tables, bulleted/numbered lists, multi-column order, and embedded images directly on-device.",
                             style = FlippTheme.typography.bodyMd,
                             color = colors.onSurfaceVariant
                         )
@@ -306,10 +324,14 @@ fun PdfToWordScreen(
                 }
 
                 StitchInfoCallout(
-                    text = "Offline embedded-text conversion only: tables, images, and scanned-page OCR are not reconstructed."
+                    text = if (ocrAvailable) {
+                        "Offline OCR is enabled: image-only scanned pages will automatically run local text recognition."
+                    } else {
+                        "Digital text, tables, formatting & images convert structurally. Offline OCR is not yet installed — image-only scanned pages retain their images and include a diagnostic notice."
+                    }
                 )
 
-                com.example.ui.components.StitchPdfPagePreviewStrip(
+                StitchPdfPagePreviewStrip(
                     pdfUri = selectedPdfUri,
                     totalPages = totalPages,
                     testTagPrefix = "pdf_to_word"
@@ -318,18 +340,28 @@ fun PdfToWordScreen(
 
             3 -> {
                 StitchInlineProgressCard(
-                    label = progressController.statusLabel.ifEmpty { "Building Word (.docx) document..." },
+                    label = progressController.statusLabel.ifEmpty { "Analyzing layout & building Word (.docx)..." },
                     progress = progressController.progress,
-                    detail = progressController.detail.ifEmpty { "Extracting embedded text streams locally on device" }
+                    detail = progressController.detail.ifEmpty { "Reconstructing tables, headings, styling, and embedded images locally" }
                 )
             }
 
             4 -> {
                 val baseName = pdfFileName.substringBeforeLast(".").ifBlank { "document" }
                 val outSize = tempDocxFile?.length()?.let { formatByteSize(it) } ?: "Ready"
+                val report = conversionReport
+                val detailParts = buildList {
+                    add("$totalPages pages")
+                    add(".docx")
+                    add(outSize)
+                    if (report != null) {
+                        if (report.tablesDetected > 0) add("${report.tablesDetected} table(s)")
+                        if (report.imagesEmbedded > 0) add("${report.imagesEmbedded} image(s)")
+                    }
+                }
                 StitchCompletionCard(
                     title = "Word Document Ready!",
-                    metadata = "$totalPages pages • .docx • $outSize",
+                    metadata = detailParts.joinToString(" • "),
                     saveLabel = "Save Word (.docx)",
                     onSaveClick = { docxSaver.launch("$baseName.docx") },
                     onShareClick = {
@@ -344,6 +376,14 @@ fun PdfToWordScreen(
                     onResetClick = { resetState() },
                     savedNotice = savedNotice
                 )
+
+                if (report != null && report.warnings.isNotEmpty()) {
+                    Column(modifier = Modifier.testTag("pdf_to_word_warnings_callout")) {
+                        StitchInfoCallout(
+                            text = report.warnings.joinToString("\n")
+                        )
+                    }
+                }
             }
 
             5 -> {
