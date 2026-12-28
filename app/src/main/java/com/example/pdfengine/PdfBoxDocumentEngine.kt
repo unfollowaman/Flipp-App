@@ -11,6 +11,10 @@ import com.example.PdfPageGeometry
 import com.example.PdfPageInspectionResult
 import com.example.PdfRedactionRegion
 import com.example.PdfToWordConversionReport
+import com.example.ocr.OcrConfig
+import com.example.ocr.OcrDocumentResult
+import com.example.ocr.OcrPageExtractionResult
+import com.example.ocr.OcrProgress
 import com.example.ocr.OfflineOcrEngine
 import com.example.ocr.OfflineOcrRegistry
 import com.example.pdfengine.edit.PdfBoxDocumentEditCoordinator
@@ -125,6 +129,28 @@ object PdfBoxDocumentEngine {
         onProgress: (Int, Int) -> Unit
     ): String = PdfBoxManipulationAndAuthoring.extractTextFromPdf(context, pdfUri, onProgress)
 
+    fun extractTextFromPdfDetailed(
+        context: Context,
+        pdfUri: Uri,
+        config: OcrConfig = OcrConfig(),
+        ocrEngine: OfflineOcrEngine = OfflineOcrRegistry.getOrInitialize(context),
+        isCancelled: () -> Boolean = { false },
+        onProgress: (OcrProgress) -> Unit = {}
+    ): OcrDocumentResult = PdfBoxManipulationAndAuthoring.extractTextFromPdfDetailed(
+        context, pdfUri, config, ocrEngine, isCancelled, onProgress
+    )
+
+    fun extractTextFromImage(
+        context: Context,
+        imageUri: Uri,
+        config: OcrConfig = OcrConfig(),
+        ocrEngine: OfflineOcrEngine = OfflineOcrRegistry.getOrInitialize(context),
+        isCancelled: () -> Boolean = { false },
+        onProgress: (OcrProgress) -> Unit = {}
+    ): OcrPageExtractionResult = PdfBoxManipulationAndAuthoring.extractTextFromImage(
+        context, imageUri, config, ocrEngine, isCancelled, onProgress
+    )
+
     fun convertPdfToWordDocx(
         context: Context,
         pdfUri: Uri,
@@ -136,7 +162,7 @@ object PdfBoxDocumentEngine {
         context: Context,
         pdfUri: Uri,
         outputStream: OutputStream,
-        ocrEngine: OfflineOcrEngine = OfflineOcrRegistry.get(),
+        ocrEngine: OfflineOcrEngine = OfflineOcrRegistry.getOrInitialize(context),
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): PdfToWordConversionReport = PdfBoxManipulationAndAuthoring.convertPdfToWordWithReport(
         context, pdfUri, outputStream, ocrEngine, onProgress

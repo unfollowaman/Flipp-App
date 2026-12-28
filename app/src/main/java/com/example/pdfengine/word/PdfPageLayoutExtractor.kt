@@ -3,6 +3,8 @@ package com.example.pdfengine.word
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.PointF
+import com.example.ocr.ConfigurableOfflineOcrEngine
+import com.example.ocr.OcrConfig
 import com.example.ocr.OfflineOcrEngine
 import com.example.pdfengine.PdfBoxEngineRuntime
 import com.example.pdfengine.PdfBoxSecurityAndInspection
@@ -82,18 +84,36 @@ internal class PdfPageLayoutExtractor(
         var ocrMissingWarning: String? = null
 
         if (isScannedPage) {
+            PdfBoxEngineRuntime.checkNotInterrupted()
             if (ocrEngine.isAvailable) {
                 val ocrBitmap = renderPageForOcr(pageIndex0, displayW, displayH)
                 if (ocrBitmap != null) {
                     try {
-                        val ocrResult = ocrEngine.recognizePage(
-                            pageNumber = pageNumber,
-                            pageBitmap = ocrBitmap,
-                            pageWidthPt = displayW,
-                            pageHeightPt = displayH
-                        )
+                        PdfBoxEngineRuntime.checkNotInterrupted()
+                        val ocrResult = if (ocrEngine is ConfigurableOfflineOcrEngine) {
+                            ocrEngine.recognizePage(
+                                pageNumber = pageNumber,
+                                pageBitmap = ocrBitmap,
+                                pageWidthPt = displayW,
+                                pageHeightPt = displayH,
+                                config = OcrConfig()
+                            )
+                        } else {
+                            ocrEngine.recognizePage(
+                                pageNumber = pageNumber,
+                                pageBitmap = ocrBitmap,
+                                pageWidthPt = displayW,
+                                pageHeightPt = displayH
+                            )
+                        }
+                        PdfBoxEngineRuntime.checkNotInterrupted()
                         if (ocrResult.hasText) {
                             ocrApplied = true
+                            val confPct = (ocrResult.averageConfidence * 100f).roundToInt().coerceIn(0, 100)
+                            if (confPct < 60) {
+                                ocrMissingWarning =
+                                    "Page $pageNumber had low offline OCR confidence ($confPct%); review converted wording."
+                            }
                             finalSpans = ocrResult.blocks.flatMap { block ->
                                 block.lines.filter { it.text.isNotBlank() }.map { line ->
                                     val left = (line.bounds.left * displayW).coerceIn(0f, displayW)

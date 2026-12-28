@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.ocr.OcrException
 import com.example.pdfengine.PdfPasswordException
 import com.example.pdfengine.PdfUnsupportedEncryptionException
 import com.tom_roush.pdfbox.filter.MissingImageReaderException
@@ -38,7 +39,12 @@ object PdfErrorMapper {
             return PdfOperationError.UnsupportedEncryption
         }
 
-        if (chain.any { it is InvalidPasswordException || it is PdfPasswordException }) {
+        if (chain.any {
+                it is InvalidPasswordException ||
+                    it is PdfPasswordException ||
+                    it is OcrException.EncryptedDocumentException
+            }
+        ) {
             return if (passwordWasProvided) {
                 PdfOperationError.InvalidPassword
             } else {
@@ -61,7 +67,7 @@ object PdfErrorMapper {
             return PdfOperationError.ProcessingFailure(cause = throwable)
         }
 
-        if (chain.any { it is EOFException }) {
+        if (chain.any { it is EOFException || it is OcrException.UnreadableDocumentException }) {
             return PdfOperationError.CorruptedDocument
         }
 

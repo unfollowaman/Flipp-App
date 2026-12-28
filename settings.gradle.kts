@@ -19,6 +19,13 @@ dependencyResolutionManagement {
   repositories {
     google()
     maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
+    maven {
+      url = uri("https://jitpack.io")
+      content {
+        includeGroup("cz.adaptech.tesseract4android")
+        includeGroupByRegex("com\\.github\\.adaptech-cz.*")
+      }
+    }
   }
 }
 

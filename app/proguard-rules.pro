@@ -27,6 +27,22 @@
 -dontwarn com.gemalto.jp2.JP2Encoder
 # - Do NOT add blanket com.tom_roush.pdfbox.** or org.bouncycastle.** keeps.
 
+# Tesseract4Android 4.9.0 + Leptonica JNI R8 rules:
+# Preserve native methods, mNativeData/mNativePix handles, and C++ -> Java JNI callbacks.
+-keepclasseswithmembernames class com.googlecode.tesseract.android.** {
+    native <methods>;
+    long mNativeData;
+    long mNativePdfRenderer;
+}
+-keepclassmembers class com.googlecode.tesseract.android.TessBaseAPI {
+    protected void onProgressValues(int, int, int, int, int, int, int, int, int);
+}
+-keepclasseswithmembernames class com.googlecode.leptonica.android.** {
+    native <methods>;
+    long mNativePix;
+    long mNativePixa;
+}
+
 # Strip debug/info/verbose logging calls in R8 release builds
 -assumenosideeffects class android.util.Log {
     public static int d(...);

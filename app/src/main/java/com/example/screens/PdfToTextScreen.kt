@@ -13,10 +13,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +33,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.example.ocr.OcrConfig
+import com.example.ocr.OcrException
+import com.example.ocr.OcrProgress
+import com.example.ocr.OcrRepository
+import com.example.ocr.OcrSourceKind
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.CandyPillButton
 import com.example.ui.components.StitchCompletionCard
@@ -54,6 +61,25 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.util.Locale
+
+private val SUPPORTED_OCR_IMAGE_MIME_TYPES = arrayOf(
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/bmp"
+)
+
+private fun isImageSourceUri(context: Context, uri: Uri, resolvedName: String): Boolean {
+    val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()?.lowercase(Locale.US)
+    if (mime != null && mime.startsWith("image/")) return true
+    val lower = resolvedName.lowercase(Locale.US)
+    return lower.endsWith(".jpg") ||
+        lower.endsWith(".jpeg") ||
+        lower.endsWith(".png") ||
+        lower.endsWith(".webp") ||
+        lower.endsWith(".bmp")
+}
 
 @Composable
 fun PdfToTextScreen(
@@ -66,85 +92,117 @@ fun PdfToTextScreen(
 
     // 1: Idle, 2: Ready, 3: Processing, 4: Completed, 5: Error
     var stage by rememberSaveable { mutableIntStateOf(if (initialUri != null) 2 else 1) }
-    var selectedPdfUri by rememberSaveable { mutableStateOf(initialUri) }
+    var selectedUri by rememberSaveable { mutableStateOf(initialUri) }
+    var isImageSource by rememberSaveable { mutableStateOf(false) }
     var fileName by rememberSaveable { mutableStateOf("") }
     var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
 
     var extractedText by rememberToolTextState("pdf_text", "extracted")
+    var ocrPagesCount by rememberSaveable { mutableIntStateOf(0) }
+    var digitalPagesCount by rememberSaveable { mutableIntStateOf(0) }
+    var averageConfidence by rememberSaveable { mutableStateOf<Int?>(null) }
+    var isLowConfidence by rememberSaveable { mutableStateOf(false) }
+    var warningMessage by rememberSaveable { mutableStateOf<String?>(null) }
+
     val progressController = rememberToolProgressController()
     var errorMessage by rememberSaveable { mutableStateOf("") }
     var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
     var activeRunToken by remember { mutableIntStateOf(0) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
 
-    androidx.compose.runtime.LaunchedEffect(initialUri) {
-        if (initialUri != null && fileName.isEmpty()) {
-            val (resolvedName, resolvedSize, resolvedPages) = withContext(Dispatchers.IO) {
-                val name = FileUtils.getFileName(context, initialUri)
-                val size = FileUtils.getFileSizeString(context, initialUri)
-                val pages = try {
-                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
-                } catch (_: Exception) {
+    fun inspectPickedUri(uri: Uri, forcedImage: Boolean?) {
+        val pickToken = ++activeRunToken
+        activeJob?.cancel()
+        selectedUri = uri
+        extractedText = ""
+        savedNotice = null
+        ocrPagesCount = 0
+        digitalPagesCount = 0
+        averageConfidence = null
+        isLowConfidence = false
+        warningMessage = null
+        errorMessage = ""
+
+        activeJob = coroutineScope.launch(Dispatchers.IO) {
+            try {
+                val name = FileUtils.getFileName(context, uri)
+                val size = FileUtils.getFileSizeString(context, uri)
+                val detectedImage = forcedImage ?: isImageSourceUri(context, uri, name)
+                val pages = if (detectedImage) {
                     1
+                } else {
+                    try {
+                        PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
+                    } catch (_: Exception) {
+                        1
+                    }
                 }
-                Triple(name, size, pages)
+                withContext(Dispatchers.Main) {
+                    if (pickToken == activeRunToken) {
+                        fileName = name
+                        fileSizeStr = size
+                        isImageSource = detectedImage
+                        totalPages = pages
+                        stage = 2
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.w("PdfToTextScreen", "Error reading selected file", e)
             }
-            fileName = resolvedName
-            fileSizeStr = resolvedSize
-            totalPages = resolvedPages
+        }
+    }
+
+    LaunchedEffect(initialUri) {
+        if (initialUri != null && fileName.isEmpty()) {
+            inspectPickedUri(initialUri, forcedImage = null)
         }
     }
 
     fun resetState() {
         activeRunToken += 1
+        OcrRepository.cancelActive()
         activeJob?.cancel()
         activeJob = null
-        selectedPdfUri = null
+        selectedUri = null
+        isImageSource = false
         fileName = ""
         fileSizeStr = null
         totalPages = 1
         extractedText = ""
+        ocrPagesCount = 0
+        digitalPagesCount = 0
+        averageConfidence = null
+        isLowConfidence = false
+        warningMessage = null
         progressController.reset()
         errorMessage = ""
         savedNotice = null
         stage = 1
     }
 
+    fun cancelActiveExtraction() {
+        activeRunToken += 1
+        OcrRepository.cancelActive()
+        activeJob?.cancel()
+        activeJob = null
+        progressController.reset()
+        stage = if (selectedUri != null) 2 else 1
+    }
+
     val pdfPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
-            if (uri != null) {
-                val pickToken = ++activeRunToken
-                activeJob?.cancel()
-                selectedPdfUri = uri
-                extractedText = ""
-                savedNotice = null
+            if (uri != null) inspectPickedUri(uri, forcedImage = false)
+        }
+    )
 
-                activeJob = coroutineScope.launch(Dispatchers.IO) {
-                    try {
-                        val name = FileUtils.getFileName(context, uri)
-                        val size = FileUtils.getFileSizeString(context, uri)
-                        val pages = try {
-                            PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
-                        } catch (_: Exception) {
-                            1
-                        }
-                        withContext(Dispatchers.Main) {
-                            if (pickToken == activeRunToken) {
-                                fileName = name
-                                fileSizeStr = size
-                                totalPages = pages
-                                stage = 2
-                            }
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        AppLogger.w("PdfToTextScreen", "Error reading selected PDF", e)
-                    }
-                }
-            }
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri ->
+            if (uri != null) inspectPickedUri(uri, forcedImage = true)
         }
     )
 
@@ -186,44 +244,120 @@ fun PdfToTextScreen(
 
     fun startExtraction() {
         if (stage == 3) return
-        val uri = selectedPdfUri ?: return
+        val uri = selectedUri ?: return
         val runToken = ++activeRunToken
         activeJob?.cancel()
         stage = 3
-        progressController.begin(
-            initialFraction = 0.06f,
-            label = "Extracting text from PDF...",
-            detail = "Opening PDF..."
-        )
         savedNotice = null
-        val reportRange = progressController.createRangeThrottledDispatcher(
-            scope = coroutineScope,
-            startFraction = 0.08f,
-            endFraction = 0.96f,
-            detailFormatter = { current, total -> "Reading page $current of $total..." },
-            isStillActive = { runToken == activeRunToken && stage == 3 }
+        progressController.begin(
+            initialFraction = 0.05f,
+            label = if (isImageSource) "Running offline OCR..." else "Extracting text...",
+            detail = if (isImageSource) {
+                "Preparing image on device..."
+            } else {
+                "Checking embedded text and scanned pages..."
+            }
         )
+
+        var lastProgressEmitMs = 0L
+        fun handleOcrProgress(progress: OcrProgress) {
+            val now = System.currentTimeMillis()
+            if (now - lastProgressEmitMs < 80L && progress.fraction < 0.99f) return
+            lastProgressEmitMs = now
+            val pctFraction = (0.05f + progress.fraction * 0.92f).coerceIn(0.05f, 0.97f)
+            val labelText = if (progress.isUsingOcr) {
+                "Running offline OCR (${progress.currentPage}/${progress.totalPages})..."
+            } else {
+                "Extracting text (${progress.currentPage}/${progress.totalPages})..."
+            }
+            coroutineScope.launch(Dispatchers.Main) {
+                if (runToken == activeRunToken && stage == 3) {
+                    progressController.advance(
+                        fraction = pctFraction,
+                        label = labelText,
+                        detail = progress.message
+                    )
+                }
+            }
+        }
 
         activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
-                val text = PdfUtils.extractTextFromPdf(context, uri, onProgress = reportRange)
-                withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
-                    extractedText = text
-                    progressController.finishCleanly(
-                        finalLabel = "Complete!",
-                        finalDetail = "Processed $totalPages page(s)"
+                val config = OcrConfig()
+                if (isImageSource) {
+                    val pageResult = OcrRepository.recognizeImage(
+                        context = context,
+                        imageUri = uri,
+                        config = config,
+                        onProgress = ::handleOcrProgress
                     )
-                    if (runToken != activeRunToken) return@withContext
-                    stage = 4
+                    withContext(Dispatchers.Main) {
+                        if (runToken != activeRunToken) return@withContext
+                        extractedText = pageResult.text
+                        totalPages = 1
+                        digitalPagesCount = 0
+                        ocrPagesCount = if (pageResult.sourceKind == OcrSourceKind.IMAGE) 1 else 0
+                        averageConfidence = pageResult.confidencePercent
+                        isLowConfidence = pageResult.isLowConfidence
+                        warningMessage = pageResult.warning
+                        progressController.finishCleanly(
+                            finalLabel = "Complete!",
+                            finalDetail = "Processed image offline"
+                        )
+                        stage = 4
+                    }
+                } else {
+                    val docResult = OcrRepository.extractPdfText(
+                        context = context,
+                        pdfUri = uri,
+                        config = config,
+                        onProgress = ::handleOcrProgress
+                    )
+                    withContext(Dispatchers.Main) {
+                        if (runToken != activeRunToken) return@withContext
+                        extractedText = docResult.combinedText
+                        totalPages = docResult.totalPages.coerceAtLeast(1)
+                        digitalPagesCount = docResult.digitalPages
+                        ocrPagesCount = docResult.ocrPages
+                        averageConfidence = docResult.averageConfidencePercent
+                        isLowConfidence = docResult.hasLowConfidencePages
+                        warningMessage = docResult.warnings.takeIf { it.isNotEmpty() }?.joinToString("\n")
+                        val summaryDetail = buildString {
+                            append("Processed ${docResult.totalPages} page(s)")
+                            if (docResult.ocrPages > 0) {
+                                append(" (${docResult.ocrPages} via offline OCR)")
+                            }
+                        }
+                        progressController.finishCleanly(
+                            finalLabel = "Complete!",
+                            finalDetail = summaryDetail
+                        )
+                        stage = 4
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 AppLogger.e("PdfToTextScreen", "Text extraction failed", e)
+                val friendlyError = when (e) {
+                    is OcrException.EncryptedDocumentException ->
+                        e.message ?: "This PDF is password-protected. Unlock it first before extracting text."
+                    is OcrException.UnsupportedLanguageException ->
+                        e.message ?: "The requested OCR language pack is not bundled offline."
+                    is OcrException.ModelUnavailableException ->
+                        e.message ?: "Offline OCR model is unavailable on this device."
+                    is OcrException.UnreadableDocumentException ->
+                        e.message ?: "This document or image could not be read cleanly."
+                    else -> PdfErrorMapper.fromThrowable(e).toUserMessage(
+                        passwordLockedMessage = "This PDF is password-protected. Unlock it first before extracting text.",
+                        corruptedMessage = "This document appears corrupted or incomplete and cannot be processed.",
+                        permissionDeniedMessage = "Storage permission to read this file was lost. Please re-select the file.",
+                        fallbackMessage = "Failed to extract text. Please verify the file is valid and try again."
+                    )
+                }
                 withContext(Dispatchers.Main) {
                     if (runToken != activeRunToken) return@withContext
-                    errorMessage = "Failed to extract text. Is this a valid, unencrypted PDF?"
+                    errorMessage = friendlyError
                     stage = 5
                 }
             }
@@ -238,7 +372,7 @@ fun PdfToTextScreen(
         bottomBar = if (stage == 2) {
             {
                 StitchStickyActionFooter(
-                    text = "Extract Text",
+                    text = if (isImageSource) "Recognize Text (OCR)" else "Extract Text",
                     icon = CandyIcons.TextSnippet,
                     onClick = { startExtraction() },
                     containerColor = colors.candyYellow,
@@ -255,56 +389,111 @@ fun PdfToTextScreen(
                 StitchToolEmptyState(
                     heroKind = ToolHeroKind.PDF_TO_TEXT,
                     title = "PDF to Text",
-                    subtitle = "Extract selectable text from any unencrypted PDF directly on your device.",
+                    subtitle = "Extract digital PDF text or recognize scanned PDFs and photos offline.",
                     primaryButtonText = "Choose PDF",
                     primaryButtonIcon = CandyIcons.TextSnippet,
                     onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
                     showDashedDropZone = true,
                     dropZoneTitle = "Tap to choose a PDF",
-                    dropZoneSubtitle = "100% offline • Copy or save as .txt",
+                    dropZoneSubtitle = "Digital PDFs + scanned PDF OCR • 100% offline",
                     featureRows = listOf(
                         ToolFeatureHighlight(
                             icon = CandyIcons.TextSnippet,
                             badgeColor = colors.candyLavender,
-                            title = "Fast local text extraction",
-                            description = "Reads embedded PDF text streams right on your phone."
+                            title = "Digital text + offline OCR",
+                            description = "Reads selectable PDFs fast and runs on-device OCR on scanned pages and photos."
                         ),
                         ToolFeatureHighlight(
                             icon = CandyIcons.ContentCopy,
                             badgeColor = colors.candyYellow,
                             title = "Copy or edit in place",
-                            description = "Review and tweak extracted text before exporting."
+                            description = "Review confidence and tweak recognized text before saving."
                         ),
                         ToolFeatureHighlight(
                             icon = CandyIcons.Download,
                             badgeColor = colors.candyMint,
-                            title = "Save clean .txt files",
-                            description = "Export plain UTF-8 text via Android Files."
+                            title = "Zero cloud, zero telemetry",
+                            description = "Tesseract English recognition runs completely offline and exports UTF-8 .txt."
                         )
                     )
+                )
+
+                CandyPillButton(
+                    text = "Choose Image (JPG / PNG)",
+                    leadingIcon = CandyIcons.Image,
+                    onClick = { imagePicker.launch(SUPPORTED_OCR_IMAGE_MIME_TYPES) },
+                    containerColor = colors.surfaceContainerLowest,
+                    contentColor = InkColor,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "choose_image_ocr_button"
                 )
             }
 
             2 -> {
-                val meta = listOfNotNull("$totalPages pages", fileSizeStr).joinToString(" • ")
+                val meta = if (isImageSource) {
+                    listOfNotNull("Image (Offline OCR)", fileSizeStr).joinToString(" • ")
+                } else {
+                    listOfNotNull("$totalPages pages", fileSizeStr).joinToString(" • ")
+                }
                 StitchSelectedDocumentCard(
-                    fileName = fileName.ifEmpty { "document.pdf" },
+                    fileName = fileName.ifEmpty { if (isImageSource) "image.jpg" else "document.pdf" },
                     metadata = meta,
-                    badgeIcon = CandyIcons.TextSnippet,
+                    badgeIcon = if (isImageSource) CandyIcons.Image else CandyIcons.TextSnippet,
                     badgeColor = colors.candyLavender,
-                    onChangeClick = { pdfPicker.launch(arrayOf("application/pdf")) }
+                    onChangeClick = {
+                        if (isImageSource) {
+                            imagePicker.launch(SUPPORTED_OCR_IMAGE_MIME_TYPES)
+                        } else {
+                            pdfPicker.launch(arrayOf("application/pdf"))
+                        }
+                    }
                 )
 
                 StitchInfoCallout(
-                    text = "Extracts embedded text streams offline. Image-only scanned PDFs require OCR and will return empty text."
+                    text = if (isImageSource) {
+                        "Recognizes printed text in images 100% offline using bundled English OCR."
+                    } else {
+                        "Selectable pages extract instantly; scanned image-only pages automatically fall back to offline English OCR."
+                    }
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                ) {
+                    CandyPillButton(
+                        text = if (isImageSource) "Switch to PDF" else "Pick Image Instead",
+                        leadingIcon = if (isImageSource) CandyIcons.TextSnippet else CandyIcons.Image,
+                        onClick = {
+                            if (isImageSource) {
+                                pdfPicker.launch(arrayOf("application/pdf"))
+                            } else {
+                                imagePicker.launch(SUPPORTED_OCR_IMAGE_MIME_TYPES)
+                            }
+                        },
+                        containerColor = colors.surfaceContainerLowest,
+                        contentColor = InkColor,
+                        modifier = Modifier.weight(1f),
+                        testTag = "switch_ocr_input_type_button"
+                    )
+                }
             }
 
             3 -> {
                 StitchInlineProgressCard(
-                    label = progressController.statusLabel.ifEmpty { "Extracting text from PDF..." },
+                    label = progressController.statusLabel.ifEmpty { "Extracting text..." },
                     progress = progressController.progress,
-                    detail = progressController.detail.ifEmpty { "Parsing local text streams with zero cloud transfer" }
+                    detail = progressController.detail.ifEmpty { "Processing offline on your device" }
+                )
+
+                CandyPillButton(
+                    text = "Cancel",
+                    leadingIcon = Icons.Rounded.Close,
+                    onClick = { cancelActiveExtraction() },
+                    containerColor = colors.surfaceContainerLowest,
+                    contentColor = InkColor,
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "ocr_cancel_button"
                 )
             }
 
@@ -312,26 +501,57 @@ fun PdfToTextScreen(
                 val baseName = fileName.substringBeforeLast(".").ifBlank { "extracted_text" }
                 if (extractedText.isBlank()) {
                     StitchInfoCallout(
-                        text = "No selectable text was found in this PDF. It is likely a scanned or image-only document (offline OCR is not included).",
-                        containerColor = colors.warningSurface
+                        text = warningMessage
+                            ?: "No readable text was found in this document or image. The pages may be blank, handwritten, or too blurry for offline OCR.",
+                        containerColor = colors.warningSurface,
+                        modifier = Modifier.testTag("ocr_empty_text_callout")
                     )
                     CandyPillButton(
-                        text = "Try Another PDF",
+                        text = "Try Another File",
                         onClick = { resetState() },
                         containerColor = colors.candyYellow,
                         contentColor = InkColor,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "try_another_ocr_file_button"
                     )
                 } else {
+                    val completionMeta = buildList {
+                        add("${extractedText.length} characters")
+                        add(if (isImageSource) "1 image" else "$totalPages page(s)")
+                        if (ocrPagesCount > 0) {
+                            add("$ocrPagesCount OCR")
+                        }
+                        if (averageConfidence != null) {
+                            add("$averageConfidence% conf")
+                        }
+                    }.joinToString(" • ")
+
                     StitchCompletionCard(
-                        title = "Text Extracted!",
-                        metadata = "${extractedText.length} characters • $totalPages page(s)",
+                        title = if (ocrPagesCount > 0) "Text Recognized!" else "Text Extracted!",
+                        metadata = completionMeta,
                         saveLabel = "Save as .TXT",
                         onSaveClick = { txtSaver.launch("$baseName.txt") },
                         resetLabel = "Extract Another",
                         onResetClick = { resetState() },
                         savedNotice = savedNotice
                     )
+
+                    if (isLowConfidence) {
+                        StitchInfoCallout(
+                            text = "Some scanned areas had low OCR confidence (${averageConfidence ?: 0}%). Review the extracted text below before saving.",
+                            containerColor = colors.warningSurface,
+                            modifier = Modifier.testTag("ocr_low_confidence_callout")
+                        )
+                    }
+
+                    val nonEmptyWarning = warningMessage?.takeIf { it.isNotBlank() && !isLowConfidence }
+                    if (nonEmptyWarning != null) {
+                        StitchInfoCallout(
+                            text = nonEmptyWarning,
+                            containerColor = colors.warningSurface,
+                            modifier = Modifier.testTag("ocr_warnings_callout")
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -376,8 +596,8 @@ fun PdfToTextScreen(
 
             5 -> {
                 StitchErrorCard(
-                    message = errorMessage.ifEmpty { "Failed to extract text from the selected PDF." },
-                    retryLabel = "Select Another PDF",
+                    message = errorMessage.ifEmpty { "Failed to extract text from the selected file." },
+                    retryLabel = "Select Another File",
                     onRetry = { resetState() }
                 )
             }

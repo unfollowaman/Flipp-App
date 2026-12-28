@@ -81,8 +81,8 @@ All 17 tools below are registered in `FlippToolCatalog.kt` and routed in `MainAc
 | **PDF Scanner** | `pdf_scanner` (`PdfScannerScreen`) | Device camera (CameraX) and/or SAF multi-import (`PDF`, `JPG`, `PNG`, `WEBP`) | Real-time Sobel edge detection (`DocumentEdgeDetector`), optional hands-free stability capture, flash (`Off`/`Auto`/`On`), 4-corner projective homography unwarping (`PerspectiveTransformer`), 90° rotation, EXIF correction, presets (`Original`, `Document`, `Grayscale`, `B&W`), manual sliders (`Brightness`, `Contrast`, `Sharpness`, `Threshold`), multi-page reorder/duplicate/replace/delete, freehand pen/eraser with 40-step undo/redo | Fixed **A4 (`595 × 842 pt`)** `.pdf` (preserving aspect ratio + vector ink), `.jpg`/`.png` single image, or uncompressed `.zip` via SAF or `FileProvider` Share Sheet |
 | **PDF to Images** | `pdf_png` (`PdfToPngScreen`) | Single `.pdf` via SAF | Native `PdfRenderer` rasterization to `PNG` (`Deflater.NO_COMPRESSION`) or `JPG` (`85%` quality) at `1x`, `2x`, or `3x` scale via `PdfUtils.convertPdfToImages` | `.zip` archive of page PNG or JPG images |
 | **Images to PDF** | `image_pdf` (`ImagesToPdfScreen`) | Multiple images via SAF (`OpenMultipleDocuments`) | Reorderable image queue with `A4`, `Letter`, or `Auto` page sizing via PdfBox-Android | `.pdf` |
-| **PDF to Word** | `pdf_word` (`PdfToWordScreen`) | Single `.pdf` via SAF | Structural page-layout extraction via `PdfPageLayoutExtractor` + `PdfStructuralAnalyzer` + `DocxPackageWriter` (headings, bold/italic/size/color runs, alignment, ruled/borderless `<w:tbl>` tables, lists, column reading order, embedded `word/media/*` images, page breaks) plus `OfflineOcrEngine` hook for scanned pages | Structured editable `.docx` with embedded images/tables and honest conversion quality report |
-| **PDF to Text** | `pdf_text` (`PdfToTextScreen`) | Single `.pdf` via SAF | Extracts selectable embedded text page-by-page with live preview and clipboard copy; writes directly to SAF with zero temp files | Clipboard text or `.txt` |
+| **PDF to Word** | `pdf_word` (`PdfToWordScreen`) | Single `.pdf` via SAF | Structural page-layout extraction via `PdfPageLayoutExtractor` + `PdfStructuralAnalyzer` + `DocxPackageWriter` (headings, bold/italic/size/color runs, alignment, ruled/borderless `<w:tbl>` tables, lists, column reading order, embedded `word/media/*` images, page breaks) with automatic `TesseractOfflineOcrEngine` fallback for scanned pages | Structured editable `.docx` with embedded images/tables, OCR text on scanned pages, and conversion quality report |
+| **PDF to Text** | `pdf_text` (`PdfToTextScreen`) | Single `.pdf` or image (`JPG`/`PNG`/`WEBP`/`BMP`) via SAF | Extracts digital PDF text fast page-by-page and runs 100% offline Tesseract OCR (`eng.traineddata`) on scanned PDF pages and images with live progress, cancel support, and low-confidence warnings | Clipboard text or `.txt` |
 | **Text to PDF** | `text_pdf` (`TextToPdfScreen`) | Typed or pasted text | Configurable page size (`A4`, `Letter`), margins (`Small`, `Normal`, `Large`), font size (`8pt`–`24pt`), and alignment (`Left`, `Center`, `Right`, `Justified`) | `.pdf` |
 
 ### Organize (5 Tools)
@@ -185,6 +185,7 @@ All versions are centralized in [`gradle/libs.versions.toml`](gradle/libs.versio
 | `androidx.core:core-ktx` | `1.18.0` | `FileProvider`, `IntentCompat`, and AndroidX KTX extensions |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-android` / `core` | `1.10.2` | Off-main-thread file I/O, PDF processing, and bitmap rendering (`Dispatchers.IO` / `Dispatchers.Default`) |
 | `com.tom-roush:pdfbox-android` | `2.0.27.0` | PDF creation, merging, splitting, reordering, page deletion, page numbering, text extraction, object/image stream compression, vector annotation stamping, and RC4/AES-128/AES-256 (R=5/R=6) decryption & R=6 encryption |
+| `cz.adaptech.tesseract4android:tesseract4android` | `4.9.0` | Fully offline on-device OCR (`Tesseract 5.5.0` LSTM + `Leptonica 1.85.0`) backed by bundled `eng.traineddata` (`tessdata_fast`) for scanned PDFs and images |
 | `org.bouncycastle:bcprov-jdk15to18` / `bcpkix-jdk15to18` / `bcutil-jdk15to18` | `1.87` | Modern Bouncy Castle JCE/PKIX/ASN.1 providers backing AES-256 R=6 protection and decryption in PdfBox-Android |
 | `androidx.camera:camera-core` / `camera2` / `lifecycle` / `view` | `1.4.2` | Offline CameraX viewfinder (`PreviewView`), still image capture (`ImageCapture`), and live YUV frame analysis (`ImageAnalysis`) for PDF Scanner |
 | `androidx.exifinterface:exifinterface` | `1.3.7` | Reads camera/gallery EXIF orientation tags so scanned and imported images render upright |
@@ -297,13 +298,15 @@ Flipp/
 │       │   │   ├── EditPdfAnnotationViewModel.kt # Activity-scoped Edit PDF state
 │       │   │   ├── UiComponents.kt          # Reusable tool scaffold & brutalist controls
 │       │   │   ├── AppLogger.kt             # Privacy-safe logging wrapper
-│       │   │   ├── ocr/                     # OfflineOcrEngine contract & registry for scanned PDFs
+│       │   │   ├── ocr/                     # Offline OCR subsystem (TesseractOfflineOcrEngine, OcrProcessor, OcrRepository, Searchable PDF contract)
 │       │   │   ├── pdfengine/               # PdfBox engines, structural DOCX converter (word/), native content edit & redaction (edit/)
 │       │   │   ├── scanner/                 # Edge detector, homography warp, ViewModel, scanner UI
 │       │   │   ├── screens/                 # 16 tool screens, Home/Tools/Files/Settings, OpenSourceLicensesScreen, FlippToolCatalog
 │       │   │   └── ui/
 │       │   │       ├── components/          # CandyComponents.kt, CandyIcons.kt, ToolChrome.kt
 │       │   │       └── theme/               # Color.kt, DesignTokens.kt, Theme.kt, Type.kt
+│   │   │   ├── assets/
+│   │   │   │   └── tessdata/                # Bundled offline eng.traineddata LSTM OCR model (tessdata_fast, Apache-2.0)
 │       │   └── res/
 │       │       ├── font/                    # Locally bundled Bricolage Grotesque & Red Hat Mono .ttf files
 │       │       ├── raw/                     # Bundled offline agpl_3_0.txt & third_party_notices.txt
@@ -511,19 +514,20 @@ git push origin v1.0.1
 
 Based on direct code inspection:
 
-1. **Optical Character Recognition (OCR) Engine Pending:** `PDF to Word` exposes the `OfflineOcrEngine` contract for scanned or mixed pages, preserves page images, and reports unavailable OCR honestly when `UnavailableOfflineOcrEngine` is active; the bundled on-device OCR backend is planned next. `PDF to Text` and `PDF Scanner` extract embedded digital text / image scans only until that OCR backend ships.
+1. **Offline OCR Language & Handwritten Scope:** Bundled offline OCR (`tesseract4android:4.9.0` + `tessdata_fast`) currently includes the **English (`eng`)** printed-text LSTM model (`~4.1 MB`) to keep APK size compact; non-English traineddata packs are rejected honestly offline, and handwritten or heavily skewed text has lower recognition accuracy than clear printed documents. `ScannerPdfEngine` exposes `buildSearchableTextLayers` + `PdfBoxSearchableTextOverlay` (`RenderingMode.NEITHER`) for upcoming searchable-PDF scanner exports, while live scanner export currently writes standard A4 raster + vector-ink PDFs.
 2. **Edit PDF Complex Content Limits:** `Edit PDF` supports native PDF text block modification, deletion, and insertion (including rotated pages) plus permanent glyph/image/vector/annotation/metadata redaction, alongside vector overlay markup. Heavily encoded Type3/custom-CID glyph streams or non-standard ligature tables that cannot be re-encoded into standard fonts remain editable via deletion or permanent redaction rather than in-place font substitution.
 3. **Compress PDF Compression Scope:** `PdfCompressionEngine` recompresses eligible oversized raster images and writes cleaned PDF streams while skipping unsupported/encrypted structures safely.
 4. **PDF to Word Layout Fidelity:** Reconstructs headings, formatted runs, alignment, ruled/borderless tables, lists, multi-column flow, and embedded images into `.docx` (`word/media/*`, `<w:tbl>`), though complex overlapping CAD/poster vector art or non-rectangular text wraps may simplify into linear document flow.
 5. **On-Device Memory Bounds:** Processing very large documents (hundreds of high-DPI pages or many 50MP+ photos) is bounded by device RAM, though temp-file-only paging and streaming reduce peak heap pressure for 50–100 MB, 100-page PDFs.
 6. **External Hosting & Play Store Readiness:** `store-assets/` contains a 512×512 icon, 1024×500 feature graphic, listing copy, and static `privacy-policy.html`, but still requires genuine Android phone screenshots, a publicly hosted HTTPS Privacy Policy URL, and maintainer configuration of the live GitHub repository URL (`flipp_source_repository_url` in `strings.xml`) before public store submission.
-7. **Physical Device Verification:** Container/CI verification runs JVM and Robolectric tests only; on-device verification of CameraX, R8 release builds on ART, and OEM SAF providers must be performed on physical devices or emulators.
+7. **Physical Device Verification:** Container/CI verification runs JVM and Robolectric tests only; on-device verification of CameraX, native Tesseract JNI `.so` OCR accuracy/latency, R8 release builds on ART, and OEM SAF providers must be performed on physical devices or emulators.
 
 ---
 
 ## 17. Roadmap
 
-- **Offline On-Device OCR (Next):** Plug an offline text recognition backend into `OfflineOcrEngine` / `OfflineOcrRegistry` for scanned documents without cloud uploads.
+- **Searchable PDF Scanner Toggle (Next):** Wire the existing `ScannerPdfEngine.buildSearchableTextLayers` + `PdfBoxSearchableTextOverlay` pipeline behind a "Searchable PDF" export option in `PdfScannerScreen`.
+- **Optional Language Model Side-Loading:** Allow importing additional `tessdata_fast` `.traineddata` packs locally via SAF without network permissions.
 - **Tool Chaining (Future):** Passing outputs directly between Flipp utilities without intermediate user save/re-pick steps.
 
 ---
@@ -552,6 +556,7 @@ Flipp is free software licensed under the **GNU Affero General Public License, V
 Complete dependency inventories (all 108 release runtime artifacts, native `.so` binaries, test-only dependencies), compatibility notes, and verbatim license texts are maintained in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and bundled inside the app under **Settings → Open-Source Licenses & Notices**. Notable components include:
 
 - **PdfBox-Android (`com.tom-roush:pdfbox-android:2.0.27.0`):** **Apache License, Version 2.0**.
+- **Tesseract4Android (`cz.adaptech.tesseract4android:tesseract4android:4.9.0`), Tesseract OCR (`5.5.0`), & `tessdata_fast` (`eng.traineddata`):** **Apache License, Version 2.0**; bundled **Leptonica (`1.85.0`)**: **BSD 2-Clause License**.
 - **Bouncy Castle (`org.bouncycastle:bcprov-jdk15to18`, `bcpkix-jdk15to18`, `bcutil-jdk15to18` `1.87`):** **MIT / Bouncy Castle License**.
 - **AndroidX, Jetpack Compose, Material 3, CameraX (`libimage_processing_util_jni.so`, `libsurface_util_jni.so`), ExifInterface, Graphics-Path (`libandroidx.graphics.path.so`), Kotlin Stdlib & Kotlinx Coroutines:** **Apache License, Version 2.0**.
 - **Bricolage Grotesque & Red Hat Mono Fonts:** Bundled locally as static `.ttf` files under the **SIL Open Font License 1.1** (`Bricolage Grotesque Project Authors`, `Red Hat Project Authors`).

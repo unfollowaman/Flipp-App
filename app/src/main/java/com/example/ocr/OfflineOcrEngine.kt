@@ -1,10 +1,11 @@
 package com.example.ocr
 
+import android.content.Context
 import android.graphics.Bitmap
 
 /**
  * Axis-aligned bounding box in normalized 0..1 display-space coordinates (top-left origin)
- * relative to a rendered PDF page.
+ * relative to a rendered PDF page or source image.
  */
 data class OcrNormalizedBox(
     val left: Float,
@@ -43,7 +44,7 @@ data class OcrRecognizedBlock(
 )
 
 /**
- * Output of running offline OCR on a single rendered PDF page.
+ * Output of running offline OCR on a single rendered PDF page or raster image.
  */
 data class OcrPageResult(
     val pageNumber: Int,
@@ -53,14 +54,24 @@ data class OcrPageResult(
 ) {
     val hasText: Boolean
         get() = blocks.any { block -> block.lines.any { it.text.isNotBlank() } }
+
+    fun toPlainText(): String {
+        if (blocks.isEmpty()) return ""
+        return blocks.mapNotNull { block ->
+            val blockText = block.lines
+                .map { it.text.trim() }
+                .filter { it.isNotEmpty() }
+                .joinToString("\n")
+            blockText.takeIf { it.isNotEmpty() }
+        }.joinToString("\n\n")
+    }
 }
 
 /**
- * Shared offline OCR subsystem contract for Flipp (Problem 3 integration boundary).
+ * Shared offline OCR subsystem contract for Flipp (used by PDF-to-Word, PDF-to-Text, and Scanner).
  *
  * Implementations MUST operate 100% offline with zero network calls or remote uploads.
- * Callers (such as `PdfToWord` conversion) pass a single bounded page bitmap at a time so
- * memory remains predictable on 3–4 GB RAM devices.
+ * Callers pass a single bounded page bitmap at a time so memory remains predictable on 3–4 GB RAM devices.
  */
 interface OfflineOcrEngine {
     val engineId: String
@@ -76,11 +87,31 @@ interface OfflineOcrEngine {
 }
 
 /**
- * Default placeholder engine active until the dedicated offline OCR model/subsystem is installed.
+ * Extended offline OCR engine supporting language/segmentation configuration, engine progress,
+ * and cooperative cancellation (`stopCurrentRecognition`).
+ */
+interface ConfigurableOfflineOcrEngine : OfflineOcrEngine {
+    val supportedLanguageCodes: Set<String>
+
+    fun recognizePage(
+        pageNumber: Int,
+        pageBitmap: Bitmap,
+        pageWidthPt: Float,
+        pageHeightPt: Float,
+        config: OcrConfig,
+        onProgressPercent: (Int) -> Unit = {}
+    ): OcrPageResult
+
+    fun stopCurrentRecognition()
+}
+
+/**
+ * Default placeholder engine active only when no offline OCR backend has been initialized or
+ * when explicitly reset in isolated unit tests.
  */
 object UnavailableOfflineOcrEngine : OfflineOcrEngine {
     override val engineId: String = "unavailable"
-    override val displayName: String = "Offline OCR (not yet installed)"
+    override val displayName: String = "Offline OCR (unavailable)"
     override val isAvailable: Boolean = false
 
     override fun recognizePage(
@@ -97,19 +128,34 @@ object UnavailableOfflineOcrEngine : OfflineOcrEngine {
 }
 
 /**
- * Process-wide registry where an offline OCR implementation registers itself at startup or in tests.
+ * Process-wide registry where Flipp's offline OCR engine registers itself at startup or in tests.
  */
 object OfflineOcrRegistry {
     @Volatile
     private var currentEngine: OfflineOcrEngine = UnavailableOfflineOcrEngine
 
+    @Volatile
+    private var explicitlyReset: Boolean = false
+
     fun get(): OfflineOcrEngine = currentEngine
 
+    fun getOrInitialize(context: Context): OfflineOcrEngine {
+        val current = currentEngine
+        if (current.isAvailable || explicitlyReset) return current
+        return FlippOcrSubsystem.initializeIfBundled(context) ?: currentEngine
+    }
+
     fun register(engine: OfflineOcrEngine) {
+        explicitlyReset = false
         currentEngine = engine
     }
 
     fun reset() {
+        explicitlyReset = true
         currentEngine = UnavailableOfflineOcrEngine
+    }
+
+    internal fun clearResetFlag() {
+        explicitlyReset = false
     }
 }

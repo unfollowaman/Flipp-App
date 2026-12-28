@@ -140,6 +140,56 @@ object ScannerPdfEngine {
     }
 
     /**
+     * Foundation for Searchable PDF export in PDF Scanner (Problem 3 Goal #4):
+     * computes invisible text-layer geometry in A4 PDF points from each processed [ScannedPage]
+     * using Flipp's shared offline OCR pipeline (`OcrRepository` + `PdfBoxSearchableTextOverlay`).
+     */
+    suspend fun buildSearchableTextLayers(
+        context: Context,
+        pages: List<ScannedPage>,
+        config: com.example.ocr.OcrConfig = com.example.ocr.OcrConfig(),
+        maxImageDimension: Int = DocumentImageProcessor.EXPORT_MAX_DIMENSION
+    ): List<com.example.ocr.SearchablePdfPageLayer> {
+        val layers = mutableListOf<com.example.ocr.SearchablePdfPageLayer>()
+        pages.forEachIndexed { index, page ->
+            val bitmap = DocumentImageProcessor.renderProcessedPage(page, maxImageDimension) ?: return@forEachIndexed
+            try {
+                val fitted = fitContentToA4(bitmap.width.toFloat(), bitmap.height.toFloat())
+                val layer = com.example.ocr.OcrRepository.buildSearchableLayerForBitmap(
+                    context = context,
+                    pageNumber = index + 1,
+                    bitmap = bitmap,
+                    pageWidthPt = fitted.width,
+                    pageHeightPt = fitted.height,
+                    config = config
+                )
+                if (layer != null) {
+                    val mapped = layer.lines.map { line ->
+                        val normX = ((fitted.left + line.bounds.left * fitted.width) / A4_WIDTH_PT).coerceIn(0f, 1f)
+                        val normR = ((fitted.left + line.bounds.right * fitted.width) / A4_WIDTH_PT).coerceIn(normX, 1f)
+                        val topY = A4_HEIGHT_PT - (fitted.bottom + fitted.height)
+                        val normY = ((topY + line.bounds.top * fitted.height) / A4_HEIGHT_PT).coerceIn(0f, 1f)
+                        val normB = ((topY + line.bounds.bottom * fitted.height) / A4_HEIGHT_PT).coerceIn(normY, 1f)
+                        line.copy(bounds = com.example.ocr.OcrNormalizedBox(normX, normY, normR, normB))
+                    }
+                    layers.add(
+                        com.example.ocr.SearchablePdfPageLayer(
+                            pageNumber = index + 1,
+                            pageWidthPt = A4_WIDTH_PT,
+                            pageHeightPt = A4_HEIGHT_PT,
+                            lines = mapped,
+                            averageConfidence = layer.averageConfidence
+                        )
+                    )
+                }
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        return layers
+    }
+
+    /**
      * Renders a single [ScannedPage] with all edits and freehand annotations baked onto a Bitmap,
      * suitable for JPG/PNG export or sharing.
      */

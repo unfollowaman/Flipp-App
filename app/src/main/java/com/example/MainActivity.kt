@@ -84,6 +84,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         lifecycleScope.launch(Dispatchers.IO) {
             clearStaleScratchFiles(applicationContext)
+            com.example.ocr.FlippOcrSubsystem.initialize(applicationContext)
         }
         // Flipp is light-only Candy Brutalism: enforce dark icons on light system bars regardless of OS theme.
         enableEdgeToEdge(

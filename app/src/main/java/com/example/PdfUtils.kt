@@ -272,6 +272,38 @@ object PdfUtils {
         onProgress = onProgress
     )
 
+    fun extractTextFromPdfDetailed(
+        context: Context,
+        pdfUri: Uri,
+        config: com.example.ocr.OcrConfig = com.example.ocr.OcrConfig(),
+        ocrEngine: com.example.ocr.OfflineOcrEngine = com.example.ocr.OfflineOcrRegistry.getOrInitialize(context),
+        isCancelled: () -> Boolean = { false },
+        onProgress: (com.example.ocr.OcrProgress) -> Unit = {}
+    ): com.example.ocr.OcrDocumentResult = PdfBoxDocumentEngine.extractTextFromPdfDetailed(
+        context = context,
+        pdfUri = pdfUri,
+        config = config,
+        ocrEngine = ocrEngine,
+        isCancelled = isCancelled,
+        onProgress = onProgress
+    )
+
+    fun extractTextFromImage(
+        context: Context,
+        imageUri: Uri,
+        config: com.example.ocr.OcrConfig = com.example.ocr.OcrConfig(),
+        ocrEngine: com.example.ocr.OfflineOcrEngine = com.example.ocr.OfflineOcrRegistry.getOrInitialize(context),
+        isCancelled: () -> Boolean = { false },
+        onProgress: (com.example.ocr.OcrProgress) -> Unit = {}
+    ): com.example.ocr.OcrPageExtractionResult = PdfBoxDocumentEngine.extractTextFromImage(
+        context = context,
+        imageUri = imageUri,
+        config = config,
+        ocrEngine = ocrEngine,
+        isCancelled = isCancelled,
+        onProgress = onProgress
+    )
+
     /**
      * Streams rendered PDF pages (`PNG`/`JPG`) directly into a ZIP archive without writing per-page
      * scratch files or rendering extra thumbnail bitmaps.
@@ -493,7 +525,7 @@ object PdfUtils {
         context: Context,
         pdfUri: Uri,
         outputStream: OutputStream,
-        ocrEngine: com.example.ocr.OfflineOcrEngine = com.example.ocr.OfflineOcrRegistry.get(),
+        ocrEngine: com.example.ocr.OfflineOcrEngine = com.example.ocr.OfflineOcrRegistry.getOrInitialize(context),
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): PdfToWordConversionReport = PdfBoxDocumentEngine.convertPdfToWordWithReport(
         context = context,

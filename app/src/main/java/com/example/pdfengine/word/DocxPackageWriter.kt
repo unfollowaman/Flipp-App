@@ -34,7 +34,7 @@ internal object PdfBoxWordConverter {
         context: Context,
         pdfUri: Uri,
         outputStream: OutputStream,
-        ocrEngine: OfflineOcrEngine = OfflineOcrRegistry.get(),
+        ocrEngine: OfflineOcrEngine = OfflineOcrRegistry.getOrInitialize(context),
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): PdfToWordConversionReport {
         onProgress(0.06f, "Opening PDF...")

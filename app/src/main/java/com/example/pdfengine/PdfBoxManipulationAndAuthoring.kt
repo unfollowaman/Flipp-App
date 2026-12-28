@@ -8,6 +8,11 @@ import androidx.exifinterface.media.ExifInterface
 import com.example.ImageUtils
 import com.example.PdfToWordConversionReport
 import com.example.ScratchFileManager
+import com.example.ocr.OcrConfig
+import com.example.ocr.OcrDocumentResult
+import com.example.ocr.OcrPageExtractionResult
+import com.example.ocr.OcrProcessor
+import com.example.ocr.OcrProgress
 import com.example.ocr.OfflineOcrEngine
 import com.example.ocr.OfflineOcrRegistry
 import com.example.pdfengine.word.PdfBoxWordConverter
@@ -594,26 +599,53 @@ internal object PdfBoxManipulationAndAuthoring {
         pdfUri: Uri,
         onProgress: (Int, Int) -> Unit
     ): String {
-        return PdfBoxEngineRuntime.withLoadedDocument(context, pdfUri) { doc, _ ->
-            val numPages = doc.numberOfPages
-            val stripper = PDFTextStripper()
-            val sb = StringBuilder()
-            for (i in 1..numPages) {
-                PdfBoxEngineRuntime.checkNotInterrupted()
-                stripper.startPage = i
-                stripper.endPage = i
-                val pageText = stripper.getText(doc)
-                if (!pageText.isNullOrBlank()) {
-                    if (sb.isNotEmpty()) {
-                        sb.append('\n').append('\n')
-                    }
-                    sb.append(pageText.trim())
+        var lastReportedPage = 0
+        val result = OcrProcessor.extractPdfText(
+            context = context,
+            pdfUri = pdfUri,
+            config = OcrConfig(),
+            ocrEngine = OfflineOcrRegistry.getOrInitialize(context),
+            onProgress = { progress ->
+                if (progress.currentPage > lastReportedPage && progress.totalPages > 0) {
+                    lastReportedPage = progress.currentPage
+                    onProgress(progress.currentPage, progress.totalPages)
                 }
-                onProgress(i, numPages)
             }
-            sb.toString()
-        }
+        )
+        return result.combinedText
     }
+
+    fun extractTextFromPdfDetailed(
+        context: Context,
+        pdfUri: Uri,
+        config: OcrConfig = OcrConfig(),
+        ocrEngine: OfflineOcrEngine = OfflineOcrRegistry.getOrInitialize(context),
+        isCancelled: () -> Boolean = { false },
+        onProgress: (OcrProgress) -> Unit = {}
+    ): OcrDocumentResult = OcrProcessor.extractPdfText(
+        context = context,
+        pdfUri = pdfUri,
+        config = config,
+        ocrEngine = ocrEngine,
+        isCancelled = isCancelled,
+        onProgress = onProgress
+    )
+
+    fun extractTextFromImage(
+        context: Context,
+        imageUri: Uri,
+        config: OcrConfig = OcrConfig(),
+        ocrEngine: OfflineOcrEngine = OfflineOcrRegistry.getOrInitialize(context),
+        isCancelled: () -> Boolean = { false },
+        onProgress: (OcrProgress) -> Unit = {}
+    ): OcrPageExtractionResult = OcrProcessor.recognizeImageUri(
+        context = context,
+        imageUri = imageUri,
+        config = config,
+        ocrEngine = ocrEngine,
+        isCancelled = isCancelled,
+        onProgress = onProgress
+    )
 
     fun convertPdfToWordDocx(
         context: Context,
@@ -625,7 +657,7 @@ internal object PdfBoxManipulationAndAuthoring {
             context = context,
             pdfUri = pdfUri,
             outputStream = outputStream,
-            ocrEngine = OfflineOcrRegistry.get(),
+            ocrEngine = OfflineOcrRegistry.getOrInitialize(context),
             onProgress = onProgress
         )
     }
@@ -634,7 +666,7 @@ internal object PdfBoxManipulationAndAuthoring {
         context: Context,
         pdfUri: Uri,
         outputStream: OutputStream,
-        ocrEngine: OfflineOcrEngine = OfflineOcrRegistry.get(),
+        ocrEngine: OfflineOcrEngine = OfflineOcrRegistry.getOrInitialize(context),
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): PdfToWordConversionReport = PdfBoxWordConverter.convertPdfToWordDocx(
         context = context,
