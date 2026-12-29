@@ -71,10 +71,8 @@ import com.example.ui.theme.InkColor
 import com.example.ui.theme.rememberPrefersReducedMotion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -87,8 +85,12 @@ fun RearrangePdfScreen(
     val colors = FlippTheme.colors
     val haptic = LocalHapticFeedback.current
 
+    val workflow = rememberToolWorkflowHost(
+        toolKey = "rearrange_pdf",
+        initialStage = if (initialUri != null) 2 else 1
+    )
     // 1: Idle, 2: Reorder, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(if (initialUri != null) 2 else 1) }
+    var stage by workflow.stageState
     var selectedPdfUri by rememberSaveable { mutableStateOf(initialUri) }
     var pdfFileName by rememberSaveable { mutableStateOf("") }
     var pdfFileSize by rememberSaveable { mutableStateOf("") }
@@ -104,11 +106,9 @@ fun RearrangePdfScreen(
     var liftedPositionIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     val reducedMotion = rememberPrefersReducedMotion()
 
-    val progressController = rememberToolProgressController()
-    var errorMessage by rememberSaveable { mutableStateOf("") }
-    var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
-    var activeRunToken by remember { mutableIntStateOf(0) }
-    var activeJob by remember { mutableStateOf<Job?>(null) }
+    val progressController = workflow.progressController
+    var errorMessage by workflow.errorMessageState
+    var savedNotice by workflow.savedNoticeState
 
     val tempReorderedFileState = rememberToolScratchArtifactState("rearrange_pdf")
     var tempReorderedFile by tempReorderedFileState
@@ -214,6 +214,7 @@ fun RearrangePdfScreen(
     }
 
     LaunchedEffect(stage, tempReorderedFile) {
+        workflow.reconcileAfterRestore(hasSelectedInput = selectedPdfUri != null && pageOrderList.isNotEmpty())
         if (stage == 4 && !tempReorderedFileState.isAvailable) {
             stage = if (selectedPdfUri != null && pageOrderList.isNotEmpty()) 2 else 1
         }
@@ -255,9 +256,7 @@ fun RearrangePdfScreen(
     }
 
     fun resetState() {
-        activeRunToken += 1
-        activeJob?.cancel()
-        activeJob = null
+        workflow.reset(targetStage = 1)
         clearThumbnailsSafely()
         pageOrderList = emptyList()
         liftedPositionIndex = null
@@ -266,31 +265,25 @@ fun RearrangePdfScreen(
         pdfFileName = ""
         pdfFileSize = ""
         totalPages = 1
-        progressController.reset()
-        errorMessage = ""
-        savedNotice = null
-        stage = 1
     }
 
     val pdfPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
-                val pickToken = ++activeRunToken
-                activeJob?.cancel()
                 clearThumbnailsSafely()
                 selectedPdfUri = uri
                 liftedPositionIndex = null
                 savedNotice = null
                 tempReorderedFileState.clear()
 
-                activeJob = coroutineScope.launch(Dispatchers.IO) {
+                workflow.launchWork { pickToken ->
                     try {
                         val resolvedName = FileUtils.getFileName(context, uri)
                         val resolvedSize = FileUtils.getFileSizeString(context, uri) ?: ""
                         val count = PdfUtils.getPdfPageCount(context, uri)
                         withContext(Dispatchers.Main) {
-                            if (pickToken != activeRunToken) return@withContext
+                            if (!workflow.isCurrentRun(pickToken)) return@withContext
                             pdfFileName = resolvedName
                             pdfFileSize = resolvedSize
                             totalPages = count
@@ -308,7 +301,7 @@ fun RearrangePdfScreen(
                             fallbackMessage = "Could not open this PDF. It may be invalid, damaged, or unreadable."
                         )
                         withContext(Dispatchers.Main) {
-                            if (pickToken != activeRunToken) return@withContext
+                            if (!workflow.isCurrentRun(pickToken)) return@withContext
                             errorMessage = mapped
                             stage = 5
                         }
@@ -339,8 +332,6 @@ fun RearrangePdfScreen(
         val uri = selectedPdfUri ?: return
         if (pageOrderList.isEmpty()) return
         liftedPositionIndex = null
-        val runToken = ++activeRunToken
-        activeJob?.cancel()
         val orderSnapshot = pageOrderList.toList()
         stage = 3
         progressController.begin(
@@ -349,11 +340,10 @@ fun RearrangePdfScreen(
             detail = "Opening PDF..."
         )
         savedNotice = null
-        val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
-            runToken == activeRunToken && stage == 3
-        }
-
-        activeJob = coroutineScope.launch(Dispatchers.IO) {
+        workflow.launchWork { runToken ->
+            val reportProgress = progressController.createThrottledDispatcher(workflow.scope) {
+                workflow.isCurrentRun(runToken) && stage == 3
+            }
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "reordered_document_", ".pdf") { fos ->
                     PdfUtils.reorderPdfPages(
@@ -364,18 +354,18 @@ fun RearrangePdfScreen(
                         onProgress = reportProgress
                     )
                 }
-                if (runToken != activeRunToken) {
+                if (!workflow.isCurrentRun(runToken)) {
                     artifact.close()
-                    return@launch
+                    return@launchWork
                 }
                 tempReorderedFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     progressController.finishCleanly(
                         finalLabel = "Complete!",
                         finalDetail = "$totalPages pages ordered"
                     )
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -384,7 +374,7 @@ fun RearrangePdfScreen(
                 AppLogger.e("RearrangePdfScreen", "Reordering failed", e)
                 val pdfError = PdfErrorMapper.fromThrowable(e)
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     tempReorderedFileState.clear()
                     errorMessage = pdfError.toUserMessage(
                         passwordLockedMessage = "This PDF is password-protected. Unlock it first before rearranging pages.",

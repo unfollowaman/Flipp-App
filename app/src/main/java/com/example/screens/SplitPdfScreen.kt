@@ -92,8 +92,12 @@ fun SplitPdfScreen(
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
 
+    val workflow = rememberToolWorkflowHost(
+        toolKey = "split_pdf",
+        initialStage = if (initialUri != null) 2 else 1
+    )
     // 1: Idle, 2: Configured, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(if (initialUri != null) 2 else 1) }
+    var stage by workflow.stageState
     var selectedPdfUri by rememberSaveable { mutableStateOf(initialUri) }
     var fileName by rememberSaveable { mutableStateOf("") }
     var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
@@ -104,12 +108,10 @@ fun SplitPdfScreen(
     var endPageStr by rememberSaveable { mutableStateOf("1") }
     var selectedPagesList by rememberSaveable { mutableStateOf<List<Int>>(emptyList()) }
 
-    val progressController = rememberToolProgressController()
-    var errorMessage by rememberSaveable { mutableStateOf("") }
-    var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
+    val progressController = workflow.progressController
+    var errorMessage by workflow.errorMessageState
+    var savedNotice by workflow.savedNoticeState
     var completionSummary by rememberSaveable { mutableStateOf("") }
-    var activeRunToken by remember { mutableIntStateOf(0) }
-    var activeJob by remember { mutableStateOf<Job?>(null) }
 
     val tempPdfFileState = rememberToolScratchArtifactState("split_pdf")
     var tempPdfFile by tempPdfFileState
@@ -137,15 +139,14 @@ fun SplitPdfScreen(
     }
 
     LaunchedEffect(stage, tempPdfFile) {
+        workflow.reconcileAfterRestore(hasSelectedInput = selectedPdfUri != null)
         if (stage == 4 && !tempPdfFileState.isAvailable) {
             stage = if (selectedPdfUri != null) 2 else 1
         }
     }
 
     fun resetAll() {
-        activeRunToken += 1
-        activeJob?.cancel()
-        activeJob = null
+        workflow.reset(targetStage = 1)
         selectedPdfUri = null
         fileName = ""
         fileSizeStr = null
@@ -155,30 +156,24 @@ fun SplitPdfScreen(
         endPageStr = "1"
         selectedPagesList = emptyList()
         tempPdfFileState.clear()
-        progressController.reset()
-        errorMessage = ""
-        savedNotice = null
         completionSummary = ""
-        stage = 1
     }
 
     val pdfPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
-                val pickToken = ++activeRunToken
-                activeJob?.cancel()
                 selectedPdfUri = uri
                 savedNotice = null
                 tempPdfFileState.clear()
 
-                activeJob = coroutineScope.launch(Dispatchers.IO) {
+                workflow.launchWork { pickToken ->
                     try {
                         val resolvedName = FileUtils.getFileName(context, uri)
                         val resolvedSize = FileUtils.getFileSizeString(context, uri)
                         val pages = PdfUtils.getPdfPageCount(context, uri)
                         withContext(Dispatchers.Main) {
-                            if (pickToken != activeRunToken) return@withContext
+                            if (!workflow.isCurrentRun(pickToken)) return@withContext
                             fileName = resolvedName
                             fileSizeStr = resolvedSize
                             totalPages = pages
@@ -192,7 +187,7 @@ fun SplitPdfScreen(
                     } catch (e: Exception) {
                         AppLogger.e("SplitPdfScreen", "Failed to load PDF", e)
                         withContext(Dispatchers.Main) {
-                            if (pickToken != activeRunToken) return@withContext
+                            if (!workflow.isCurrentRun(pickToken)) return@withContext
                             errorMessage = "Failed to load PDF. Is it a valid, unencrypted document?"
                             stage = 5
                         }
@@ -230,18 +225,16 @@ fun SplitPdfScreen(
                 Toast.makeText(context, "Enter a valid page range (1–$totalPages).", Toast.LENGTH_LONG).show()
                 return
             }
-            val runToken = ++activeRunToken
-            activeJob?.cancel()
             stage = 3
             progressController.begin(
                 initialFraction = 0.06f,
                 label = "Splitting pages on device...",
                 detail = "Preparing pages $start–$end..."
             )
-            val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
-                runToken == activeRunToken && stage == 3
-            }
-            activeJob = coroutineScope.launch(Dispatchers.IO) {
+            workflow.launchWork { runToken ->
+                val reportProgress = progressController.createThrottledDispatcher(workflow.scope) {
+                    workflow.isCurrentRun(runToken) && stage == 3
+                }
                 try {
                     val artifact = ScratchFileManager.createArtifact(context.cacheDir, "split_", ".pdf") { fos ->
                         PdfUtils.splitPdf(
@@ -253,19 +246,19 @@ fun SplitPdfScreen(
                             onProgress = reportProgress
                         )
                     }
-                    if (runToken != activeRunToken) {
+                    if (!workflow.isCurrentRun(runToken)) {
                         artifact.close()
-                        return@launch
+                        return@launchWork
                     }
                     val bytes = artifact.length()
                     tempPdfFileState.publish(artifact)
                     withContext(Dispatchers.Main) {
-                        if (runToken != activeRunToken) return@withContext
+                        if (!workflow.isCurrentRun(runToken)) return@withContext
                         progressController.finishCleanly(
                             finalLabel = "Complete!",
                             finalDetail = "Pages $start–$end extracted"
                         )
-                        if (runToken != activeRunToken) return@withContext
+                        if (!workflow.isCurrentRun(runToken)) return@withContext
                         completionSummary = "Pages $start–$end extracted • ${formatByteSize(bytes)}"
                         stage = 4
                     }
@@ -275,7 +268,7 @@ fun SplitPdfScreen(
                     AppLogger.e("SplitPdfScreen", "Split range failed", e)
                     val pdfError = PdfErrorMapper.fromThrowable(e)
                     withContext(Dispatchers.Main) {
-                        if (runToken != activeRunToken) return@withContext
+                        if (!workflow.isCurrentRun(runToken)) return@withContext
                         tempPdfFileState.clear()
                         errorMessage = pdfError.toUserMessage(
                             passwordLockedMessage = "This PDF is password-protected. Unlock it first before splitting.",
@@ -291,18 +284,16 @@ fun SplitPdfScreen(
                 Toast.makeText(context, "Select at least one page to extract.", Toast.LENGTH_SHORT).show()
                 return
             }
-            val runToken = ++activeRunToken
-            activeJob?.cancel()
             stage = 3
             progressController.begin(
                 initialFraction = 0.06f,
                 label = "Splitting pages on device...",
                 detail = "Preparing ${pages.size} selected page(s)..."
             )
-            val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
-                runToken == activeRunToken && stage == 3
-            }
-            activeJob = coroutineScope.launch(Dispatchers.IO) {
+            workflow.launchWork { runToken ->
+                val reportProgress = progressController.createThrottledDispatcher(workflow.scope) {
+                    workflow.isCurrentRun(runToken) && stage == 3
+                }
                 try {
                     val artifact = ScratchFileManager.createArtifact(context.cacheDir, "split_pages_", ".pdf") { fos ->
                         PdfUtils.reorderPdfPages(
@@ -313,19 +304,19 @@ fun SplitPdfScreen(
                             onProgress = reportProgress
                         )
                     }
-                    if (runToken != activeRunToken) {
+                    if (!workflow.isCurrentRun(runToken)) {
                         artifact.close()
-                        return@launch
+                        return@launchWork
                     }
                     val bytes = artifact.length()
                     tempPdfFileState.publish(artifact)
                     withContext(Dispatchers.Main) {
-                        if (runToken != activeRunToken) return@withContext
+                        if (!workflow.isCurrentRun(runToken)) return@withContext
                         progressController.finishCleanly(
                             finalLabel = "Complete!",
                             finalDetail = "${pages.size} page(s) extracted"
                         )
-                        if (runToken != activeRunToken) return@withContext
+                        if (!workflow.isCurrentRun(runToken)) return@withContext
                         completionSummary = "${pages.size} page(s) extracted • ${formatByteSize(bytes)}"
                         stage = 4
                     }
@@ -335,7 +326,7 @@ fun SplitPdfScreen(
                     AppLogger.e("SplitPdfScreen", "Extract individual pages failed", e)
                     val pdfError = PdfErrorMapper.fromThrowable(e)
                     withContext(Dispatchers.Main) {
-                        if (runToken != activeRunToken) return@withContext
+                        if (!workflow.isCurrentRun(runToken)) return@withContext
                         tempPdfFileState.clear()
                         errorMessage = pdfError.toUserMessage(
                             passwordLockedMessage = "This PDF is password-protected. Unlock it first before splitting.",

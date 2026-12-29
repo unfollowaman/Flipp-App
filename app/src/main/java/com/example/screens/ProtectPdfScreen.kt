@@ -116,24 +116,27 @@ fun ProtectPdfScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
+    val workflow = rememberToolWorkflowHost(
+        toolKey = "protect_pdf",
+        initialStage = if (initialUri != null) 2 else 1
+    )
     // 1: Idle, 2: File Selected & Settings, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(if (initialUri != null) 2 else 1) }
+    var stage by workflow.stageState
     var selectedPdfUriString by rememberSaveable { mutableStateOf(initialUri?.toString()) }
     val selectedPdfUri = remember(selectedPdfUriString) { selectedPdfUriString?.let(Uri::parse) }
     var fileName by rememberSaveable { mutableStateOf("") }
     var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
-    var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
+    var savedNotice by workflow.savedNoticeState
 
+    // Keep sensitive PDF passwords strictly volatile (never stored in SavedStateHandle or Bundle)
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var isPasswordVisible by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
-    val progressController = rememberToolProgressController()
-    var errorMessage by rememberSaveable { mutableStateOf("") }
-    var activeRunToken by remember { mutableIntStateOf(0) }
-    var activeJob by remember { mutableStateOf<Job?>(null) }
+    val progressController = workflow.progressController
+    var errorMessage by workflow.errorMessageState
     val tempPdfFileState = rememberToolScratchArtifactState("protect_pdf")
     var tempPdfFile by tempPdfFileState
 
@@ -157,42 +160,35 @@ fun ProtectPdfScreen(
 
     // Recover gracefully if a configuration change disposed the in-memory scratch artifact
     LaunchedEffect(stage, tempPdfFile) {
+        workflow.reconcileAfterRestore(hasSelectedInput = selectedPdfUri != null)
         if (stage == 4 && !tempPdfFileState.isAvailable) {
             stage = if (selectedPdfUri != null) 2 else 1
         }
     }
 
     fun resetAll() {
-        activeRunToken += 1
-        activeJob?.cancel()
-        activeJob = null
+        workflow.reset(targetStage = 1)
         selectedPdfUriString = null
         fileName = ""
         fileSizeStr = null
         totalPages = 1
-        savedNotice = null
         password = ""
         confirmPassword = ""
         isPasswordVisible = false
         validationError = null
         tempPdfFile = null
-        progressController.reset()
-        errorMessage = ""
-        stage = 1
     }
 
     val pdfPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
-                val pickToken = ++activeRunToken
-                activeJob?.cancel()
                 tempPdfFile = null
                 savedNotice = null
                 selectedPdfUriString = uri.toString()
                 validationError = null
 
-                activeJob = coroutineScope.launch(Dispatchers.IO) {
+                workflow.launchWork { pickToken ->
                     try {
                         val resolvedName = FileUtils.getFileName(context, uri)
                         val resolvedSize = FileUtils.getFileSizeString(context, uri)
@@ -203,7 +199,7 @@ fun ProtectPdfScreen(
                             1
                         }
                         withContext(Dispatchers.Main) {
-                            if (pickToken == activeRunToken) {
+                            if (workflow.isCurrentRun(pickToken)) {
                                 fileName = resolvedName
                                 fileSizeStr = resolvedSize
                                 totalPages = pages
@@ -245,8 +241,6 @@ fun ProtectPdfScreen(
             validationError = error
             return
         }
-        val runToken = ++activeRunToken
-        activeJob?.cancel()
         validationError = null
         savedNotice = null
         stage = 3
@@ -255,11 +249,11 @@ fun ProtectPdfScreen(
             label = "Encrypting PDF...",
             detail = "Opening PDF..."
         )
-        val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
-            runToken == activeRunToken && stage == 3
-        }
 
-        activeJob = coroutineScope.launch(Dispatchers.IO) {
+        workflow.launchWork { runToken ->
+            val reportProgress = progressController.createThrottledDispatcher(workflow.scope) {
+                workflow.isCurrentRun(runToken) && stage == 3
+            }
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "protected_pdf_", ".pdf") { fos ->
                     PdfUtils.protectPdf(
@@ -270,13 +264,13 @@ fun ProtectPdfScreen(
                         onProgress = reportProgress
                     )
                 }
-                if (runToken != activeRunToken) {
+                if (!workflow.isCurrentRun(runToken)) {
                     artifact.close()
-                    return@launch
+                    return@launchWork
                 }
                 tempPdfFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     password = ""
                     confirmPassword = ""
                     isPasswordVisible = false
@@ -284,7 +278,7 @@ fun ProtectPdfScreen(
                         finalLabel = "Complete!",
                         finalDetail = "Applied 256-bit AES encryption"
                     )
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -292,7 +286,7 @@ fun ProtectPdfScreen(
             } catch (e: Exception) {
                 AppLogger.e("ProtectPdfScreen", "PDF encryption failed: ${e.javaClass.simpleName}")
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     tempPdfFile = null
                     errorMessage = if (e is SecurityException || e.message?.contains("password", ignoreCase = true) == true) {
                         "This PDF is already encrypted. Unlock it first before setting a new password."

@@ -77,8 +77,9 @@ fun AddPageNumScreen(onBack: () -> Unit) {
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
 
+    val workflow = rememberToolWorkflowHost(toolKey = "add_page_num", initialStage = 1)
     // 1: Idle, 2: File Selected & Settings, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(1) }
+    var stage by workflow.stageState
     var selectedPdfUriString by rememberSaveable { mutableStateOf<String?>(null) }
     val selectedPdfUri = remember(selectedPdfUriString) { selectedPdfUriString?.let(Uri::parse) }
     var fileName by rememberSaveable { mutableStateOf("") }
@@ -88,50 +89,42 @@ fun AddPageNumScreen(onBack: () -> Unit) {
     var position by rememberSaveable { mutableStateOf("bottom-center") }
     var startNumStr by rememberSaveable { mutableStateOf("1") }
 
-    val progressController = rememberToolProgressController()
-    var errorMessage by rememberSaveable { mutableStateOf("") }
+    val progressController = workflow.progressController
+    var errorMessage by workflow.errorMessageState
     var outputSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
     var savedCount by rememberSaveable { mutableIntStateOf(0) }
-    var activeRunToken by remember { mutableIntStateOf(0) }
-    var activeJob by remember { mutableStateOf<Job?>(null) }
 
     val tempPdfFileState = rememberToolScratchArtifactState("add_page_num")
     val tempPdfFile by tempPdfFileState
 
     LaunchedEffect(stage, tempPdfFile) {
+        workflow.reconcileAfterRestore(hasSelectedInput = selectedPdfUri != null)
         if (stage == 4 && !tempPdfFileState.isAvailable) {
             stage = if (selectedPdfUri != null) 2 else 1
         }
     }
 
     fun resetTool() {
-        activeRunToken += 1
-        activeJob?.cancel()
-        activeJob = null
+        workflow.reset(targetStage = 1)
         selectedPdfUriString = null
         fileName = ""
         fileSizeStr = null
         totalPages = 1
         position = "bottom-center"
         startNumStr = "1"
-        progressController.reset()
-        errorMessage = ""
         outputSizeBytes = 0L
         savedCount = 0
         tempPdfFileState.clear()
-        stage = 1
     }
 
     val pdfPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
-                val pickToken = ++activeRunToken
-                activeJob?.cancel()
                 tempPdfFileState.clear()
                 selectedPdfUriString = uri.toString()
                 savedCount = 0
-                activeJob = coroutineScope.launch(Dispatchers.IO) {
+                workflow.launchWork { pickToken ->
                     val resolvedName = FileUtils.getFileName(context, uri)
                     val resolvedSize = FileUtils.getFileSizeString(context, uri)
                     val pages = try {
@@ -142,7 +135,7 @@ fun AddPageNumScreen(onBack: () -> Unit) {
                         1
                     }
                     withContext(Dispatchers.Main) {
-                        if (pickToken != activeRunToken) return@withContext
+                        if (!workflow.isCurrentRun(pickToken)) return@withContext
                         fileName = resolvedName
                         fileSizeStr = resolvedSize
                         totalPages = pages
@@ -176,8 +169,6 @@ fun AddPageNumScreen(onBack: () -> Unit) {
         if (stage == 3) return
         val uri = selectedPdfUri ?: return
         val startNum = parsedStartNum?.takeIf { it >= 1 } ?: return
-        val runToken = ++activeRunToken
-        activeJob?.cancel()
         val positionSnapshot = position
         stage = 3
         progressController.begin(
@@ -186,10 +177,10 @@ fun AddPageNumScreen(onBack: () -> Unit) {
             detail = "Opening PDF..."
         )
         savedCount = 0
-        val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
-            runToken == activeRunToken && stage == 3
-        }
-        activeJob = coroutineScope.launch(Dispatchers.IO) {
+        workflow.launchWork { runToken ->
+            val reportProgress = progressController.createThrottledDispatcher(workflow.scope) {
+                workflow.isCurrentRun(runToken) && stage == 3
+            }
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "numbered_", ".pdf") { fos ->
                     PdfUtils.addPageNumbers(
@@ -201,20 +192,20 @@ fun AddPageNumScreen(onBack: () -> Unit) {
                         onProgress = reportProgress
                     )
                 }
-                if (runToken != activeRunToken) {
+                if (!workflow.isCurrentRun(runToken)) {
                     artifact.close()
-                    return@launch
+                    return@launchWork
                 }
                 val bytes = artifact.file.length()
                 tempPdfFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     outputSizeBytes = bytes
                     progressController.finishCleanly(
                         finalLabel = "Complete!",
                         finalDetail = "Stamped $totalPages page(s)"
                     )
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -223,7 +214,7 @@ fun AddPageNumScreen(onBack: () -> Unit) {
                 AppLogger.e(ADD_PAGE_NUM_TAG, "Page numbering failed", e)
                 val pdfError = PdfErrorMapper.fromThrowable(e)
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     tempPdfFileState.clear()
                     errorMessage = pdfError.toUserMessage(
                         passwordLockedMessage = "This PDF is password-protected. Unlock it first before adding page numbers.",

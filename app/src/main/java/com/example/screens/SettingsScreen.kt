@@ -1,0 +1,358 @@
+package com.example.screens
+
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
+import com.example.FileUtils
+import com.example.R
+import com.example.ScratchFileManager
+import com.example.ui.components.CandyComicSpark
+import com.example.ui.components.CandyIcons
+import com.example.ui.components.CandyPillButton
+import com.example.ui.components.CandyShadowSurface
+import com.example.ui.components.elasticVerticalScroll
+import com.example.ui.theme.FlippBorders
+import com.example.ui.theme.FlippRadius
+import com.example.ui.theme.FlippShadow
+import com.example.ui.theme.FlippSpacing
+import com.example.ui.theme.FlippTheme
+import com.example.ui.theme.InkColor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.nio.file.Files
+
+/**
+ * Stitch Settings & Privacy Preferences Screen (`f._settings_privacy_preferences` — File 06).
+ * Preserves Light-only Candy Brutalism (D1 Option A) and per-save SAF output (D3 Option A).
+ */
+@Composable
+fun SettingsScreen(
+    onOpenLicenses: () -> Unit = {},
+    contentPadding: PaddingValues = PaddingValues(0.dp)
+) {
+    val context = LocalContext.current
+    val colors = FlippTheme.colors
+    val scope = rememberCoroutineScope()
+    val licenseName = stringResource(R.string.flipp_license_name)
+    val repoUrl = stringResource(R.string.flipp_source_repository_url)
+    var scratchBytes by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            val bytes = calculateScratchBytes(context.cacheDir)
+            withContext(Dispatchers.Main) {
+                scratchBytes = bytes
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(contentPadding),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = FlippSpacing.ContentMaxWidth)
+                .elasticVerticalScroll(rememberScrollState())
+                .padding(
+                    start = FlippSpacing.PageMargin,
+                    end = FlippSpacing.PageMargin,
+                    top = FlippSpacing.GutterSm,
+                    bottom = 28.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterLg)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterXs)
+            ) {
+                Text(
+                    text = "Settings & Privacy",
+                    style = FlippTheme.typography.headlineLg,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semantics { heading() }
+                )
+                CandyComicSpark()
+            }
+
+            // Storage & SAF Output Card (Honest per D3 Option A)
+            CandyShadowSurface(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = colors.surfaceContainerLowest,
+                borderColor = MaterialTheme.colorScheme.outline,
+                shadowColor = colors.shadow,
+                shadowOffset = FlippShadow.Md,
+                shape = RoundedCornerShape(FlippRadius.Xl)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(FlippSpacing.GutterLg),
+                    verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Output Save Behavior",
+                                style = FlippTheme.typography.titleMd,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Choose destination via Android file picker (SAF) on every save.",
+                                style = FlippTheme.typography.bodyMd,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(thickness = 2.dp, color = colors.surfaceContainerHigh)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Temporary Cache",
+                                style = FlippTheme.typography.titleMd,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "In use: ${FileUtils.formatFileSize(scratchBytes)}",
+                                style = FlippTheme.typography.monoSm,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                        CandyPillButton(
+                            text = "Clear",
+                            onClick = {
+                                scope.launch(Dispatchers.IO) {
+                                    ScratchFileManager.clearStaleScratchFiles(context.cacheDir)
+                                    val bytes = calculateScratchBytes(context.cacheDir)
+                                    withContext(Dispatchers.Main) {
+                                        scratchBytes = bytes
+                                        Toast.makeText(context, "Temporary cache cleared", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            containerColor = colors.candyCoral,
+                            contentColor = InkColor,
+                            shadowOffset = FlippShadow.Sm,
+                            visualHeight = 40.dp,
+                            testTag = "settings_clear_cache_button"
+                        )
+                    }
+                }
+            }
+
+            // Privacy Commitment Section
+            CandyPrivacyDetailsSection()
+
+            // Open-Source License, Repository Link & Third-Party Notices Card
+            CandyShadowSurface(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = colors.surfaceContainerLowest,
+                borderColor = MaterialTheme.colorScheme.outline,
+                shadowColor = colors.shadow,
+                shadowOffset = FlippShadow.Md,
+                shape = RoundedCornerShape(FlippRadius.Xl)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(FlippSpacing.GutterLg),
+                    verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Open Source & Licensing",
+                                style = FlippTheme.typography.titleLg,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.flipp_license_summary),
+                                style = FlippTheme.typography.bodyMd,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(colors.candyYellow)
+                                .border(FlippBorders.Compact, InkColor, CircleShape)
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .testTag("settings_license_badge")
+                        ) {
+                            Text(
+                                text = licenseName,
+                                style = FlippTheme.typography.labelSm.copy(fontWeight = FontWeight.ExtraBold),
+                                color = InkColor
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = repoUrl,
+                        style = FlippTheme.typography.monoSm,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    CandyPillButton(
+                        text = "Open-Source Licenses & Notices",
+                        leadingIcon = CandyIcons.Description,
+                        trailingIcon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        onClick = onOpenLicenses,
+                        containerColor = colors.candyYellow,
+                        contentColor = InkColor,
+                        shadowOffset = FlippShadow.Sm,
+                        visualHeight = 44.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "settings_open_source_licenses_button"
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                    ) {
+                        CandyPillButton(
+                            text = "Source Repository",
+                            leadingIcon = CandyIcons.ShieldCheck,
+                            onClick = { openExternalRepositoryUrl(context, repoUrl) },
+                            containerColor = colors.surfaceContainerLow,
+                            contentColor = InkColor,
+                            shadowOffset = FlippShadow.Sm,
+                            visualHeight = 44.dp,
+                            modifier = Modifier.weight(1f),
+                            testTag = "settings_source_repo_button"
+                        )
+                        CandyPillButton(
+                            text = "Copy URL",
+                            leadingIcon = CandyIcons.ContentCopy,
+                            onClick = {
+                                copyPlainText(context, "Flipp Repository URL", repoUrl, "Repository URL copied")
+                            },
+                            containerColor = colors.candyBlue,
+                            contentColor = InkColor,
+                            shadowOffset = FlippShadow.Sm,
+                            visualHeight = 44.dp,
+                            testTag = "settings_copy_repo_url_button"
+                        )
+                    }
+                }
+            }
+
+            // App Metadata Footer
+            CandyShadowSurface(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = colors.surfaceContainerLow,
+                borderColor = MaterialTheme.colorScheme.outline,
+                shadowColor = colors.shadow,
+                shadowOffset = FlippShadow.Sm,
+                shape = RoundedCornerShape(FlippRadius.Xl)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(FlippSpacing.GutterLg),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Flipp Android • v${BuildConfig.VERSION_NAME} • $licenseName",
+                        style = FlippTheme.typography.monoSm,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "0 NETWORK PERMISSIONS",
+                        style = FlippTheme.typography.monoSm,
+                        color = colors.success
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal fun calculateScratchBytes(cacheDir: File): Long {
+    if (!cacheDir.exists() || Files.isSymbolicLink(cacheDir.toPath())) return 0L
+    var total = 0L
+    val pending = ArrayDeque<File>()
+    pending.add(cacheDir)
+    while (pending.isNotEmpty()) {
+        val current = pending.removeFirst()
+        val children = current.listFiles() ?: continue
+        for (child in children) {
+            if (Files.isSymbolicLink(child.toPath())) continue
+            if (child.isDirectory) {
+                pending.add(child)
+            } else if (child.isFile) {
+                total += child.length()
+            }
+        }
+    }
+    return total
+}

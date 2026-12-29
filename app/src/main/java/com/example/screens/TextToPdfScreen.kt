@@ -68,8 +68,6 @@ import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val TEXT_TO_PDF_TAG = "TextToPdfScreen"
@@ -80,8 +78,12 @@ fun TextToPdfScreen(onBack: () -> Unit) {
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
 
+    val workflow = rememberToolWorkflowHost(
+        toolKey = "text_pdf",
+        initialStage = 1
+    )
     // 1: Composer, 2: Formatting Options, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(1) }
+    var stage by workflow.stageState
     var textInput by rememberToolTextState("text_pdf", "input")
 
     var pageSizeSelection by rememberSaveable { mutableStateOf("A4") }
@@ -89,37 +91,31 @@ fun TextToPdfScreen(onBack: () -> Unit) {
     var fontSizeStr by rememberSaveable { mutableStateOf("12") }
     var alignment by rememberSaveable { mutableStateOf("left") } // left, center, right, justified
 
-    val progressController = rememberToolProgressController()
-    var errorMessage by rememberSaveable { mutableStateOf("") }
+    val progressController = workflow.progressController
+    var errorMessage by workflow.errorMessageState
     var outputSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
     var savedCount by rememberSaveable { mutableIntStateOf(0) }
-    var activeRunToken by remember { mutableIntStateOf(0) }
-    var activeJob by remember { mutableStateOf<Job?>(null) }
 
     val tempPdfFileState = rememberToolScratchArtifactState("text_pdf")
     val tempPdfFile by tempPdfFileState
 
     LaunchedEffect(stage, tempPdfFile) {
+        workflow.reconcileAfterRestore(hasSelectedInput = textInput.isNotBlank())
         if (stage == 4 && !tempPdfFileState.isAvailable) {
             stage = if (textInput.isNotBlank()) 2 else 1
         }
     }
 
     fun resetTool() {
-        activeRunToken += 1
-        activeJob?.cancel()
-        activeJob = null
+        workflow.reset(targetStage = 1)
         textInput = ""
         pageSizeSelection = "A4"
         marginOption = "normal"
         fontSizeStr = "12"
         alignment = "left"
-        progressController.reset()
-        errorMessage = ""
         outputSizeBytes = 0L
         savedCount = 0
         tempPdfFileState.clear()
-        stage = 1
     }
 
     val pdfSaver = rememberLauncherForActivityResult(
@@ -149,8 +145,6 @@ fun TextToPdfScreen(onBack: () -> Unit) {
         val size = parsedFontSize?.takeIf { it in 6f..72f } ?: return
         val currentText = textInput
         if (currentText.isBlank()) return
-        val runToken = ++activeRunToken
-        activeJob?.cancel()
         stage = 3
         progressController.begin(
             initialFraction = 0.06f,
@@ -158,10 +152,10 @@ fun TextToPdfScreen(onBack: () -> Unit) {
             detail = "Preparing page layout..."
         )
         savedCount = 0
-        val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
-            runToken == activeRunToken && stage == 3
-        }
-        activeJob = coroutineScope.launch(Dispatchers.IO) {
+        workflow.launchWork { runToken ->
+            val reportProgress = progressController.createThrottledDispatcher(workflow.scope) {
+                workflow.isCurrentRun(runToken) && stage == 3
+            }
             try {
                 val marginFloat = when (marginOption) {
                     "small" -> 18f
@@ -183,20 +177,20 @@ fun TextToPdfScreen(onBack: () -> Unit) {
                     )
                 }
                 val bytes = artifact.file.length()
-                if (runToken != activeRunToken) {
+                if (!workflow.isCurrentRun(runToken)) {
                     artifact.close()
-                    return@launch
+                    return@launchWork
                 }
                 tempPdfFileState.publish(artifact)
 
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     outputSizeBytes = bytes
                     progressController.finishCleanly(
                         finalLabel = "Complete!",
                         finalDetail = "Ready (${formatByteSize(bytes)})"
                     )
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -204,7 +198,7 @@ fun TextToPdfScreen(onBack: () -> Unit) {
             } catch (e: Exception) {
                 AppLogger.e(TEXT_TO_PDF_TAG, "Text to PDF generation failed", e)
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     tempPdfFileState.clear()
                     errorMessage = "Could not generate PDF from this text. Check formatting values and try again."
                     stage = 5

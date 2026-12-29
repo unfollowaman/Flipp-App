@@ -82,21 +82,20 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
 
+    val workflow = rememberToolWorkflowHost(toolKey = "image_pdf", initialStage = 1)
     // 1: Idle, 2: Files Selected & Settings, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(1) }
+    var stage by workflow.stageState
     var selectedImageUriStrings by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     val selectedImageUris = remember(selectedImageUriStrings) {
         selectedImageUriStrings.map(Uri::parse)
     }
 
     var pageSizeSelection by rememberSaveable { mutableStateOf("AUTO") }
-    val progressController = rememberToolProgressController()
-    var errorMessage by rememberSaveable { mutableStateOf("") }
+    val progressController = workflow.progressController
+    var errorMessage by workflow.errorMessageState
     var outputSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
     var savedCount by rememberSaveable { mutableIntStateOf(0) }
     val imageMetaMap = remember { mutableStateMapOf<String, Pair<String, String?>>() }
-    var activeRunToken by remember { mutableIntStateOf(0) }
-    var activeJob by remember { mutableStateOf<Job?>(null) }
 
     val tempPdfFileState = rememberToolScratchArtifactState("image_pdf")
     val tempPdfFile by tempPdfFileState
@@ -116,24 +115,20 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
 
     // Recover cleanly if activity recreated and transient scratch file was cleared
     LaunchedEffect(stage, tempPdfFile) {
+        workflow.reconcileAfterRestore(hasSelectedInput = selectedImageUris.isNotEmpty())
         if (stage == 4 && !tempPdfFileState.isAvailable) {
             stage = if (selectedImageUris.isNotEmpty()) 2 else 1
         }
     }
 
     fun resetTool() {
-        activeRunToken += 1
-        activeJob?.cancel()
-        activeJob = null
+        workflow.reset(targetStage = 1)
         selectedImageUriStrings = emptyList()
         imageMetaMap.clear()
         pageSizeSelection = "AUTO"
-        progressController.reset()
-        errorMessage = ""
         outputSizeBytes = 0L
         savedCount = 0
         tempPdfFileState.clear()
-        stage = 1
     }
 
     val filePicker = rememberLauncherForActivityResult(
@@ -169,8 +164,6 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
     fun startConversion() {
         if (stage == 3) return
         if (selectedImageUris.isEmpty()) return
-        val runToken = ++activeRunToken
-        activeJob?.cancel()
         val urisSnapshot = selectedImageUris.toList()
         val sizeSnapshot = pageSizeSelection
         stage = 3
@@ -180,14 +173,14 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
             detail = "Preparing ${urisSnapshot.size} image(s)..."
         )
         savedCount = 0
-        val reportRange = progressController.createRangeThrottledDispatcher(
-            scope = coroutineScope,
-            startFraction = 0.08f,
-            endFraction = 0.96f,
-            detailFormatter = { current, total -> "Adding image $current of $total..." },
-            isStillActive = { runToken == activeRunToken && stage == 3 }
-        )
-        activeJob = coroutineScope.launch(Dispatchers.IO) {
+        workflow.launchWork { runToken ->
+            val reportRange = progressController.createRangeThrottledDispatcher(
+                scope = workflow.scope,
+                startFraction = 0.08f,
+                endFraction = 0.96f,
+                detailFormatter = { current, total -> "Adding image $current of $total..." },
+                isStillActive = { workflow.isCurrentRun(runToken) && stage == 3 }
+            )
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "combined_pdf_", ".pdf") { fos ->
                     PdfUtils.combineImagesToPdf(
@@ -198,20 +191,20 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
                         onProgress = reportRange
                     )
                 }
-                if (runToken != activeRunToken) {
+                if (!workflow.isCurrentRun(runToken)) {
                     artifact.close()
-                    return@launch
+                    return@launchWork
                 }
                 val bytes = artifact.file.length()
                 tempPdfFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     outputSizeBytes = bytes
                     progressController.finishCleanly(
                         finalLabel = "Complete!",
                         finalDetail = "Combined ${urisSnapshot.size} image(s)"
                     )
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -219,7 +212,7 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
             } catch (e: Exception) {
                 AppLogger.e(IMAGES_TO_PDF_TAG, "Image to PDF conversion failed", e)
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     tempPdfFileState.clear()
                     errorMessage = "Could not combine the selected images. Verify each file is a valid PNG or JPG."
                     stage = 5

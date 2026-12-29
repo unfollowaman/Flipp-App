@@ -1,29 +1,120 @@
 package com.example
 
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
+import androidx.core.net.toUri
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.screens.SessionInspectedFile
+import com.example.ui.components.ToolProgressController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlin.coroutines.CoroutineContext
 
 /**
- * Activity-scoped volatile session state holder for Flipp tool screens.
+ * Activity-scoped volatile + SavedStateHandle session owner for Flipp tool screens and session files.
  *
- * Keeps in-progress scratch artifacts, large text buffers, and transient drawn signatures alive
- * across configuration changes (screen rotation, dark/window-size changes) WITHOUT serializing
- * large strings, secrets, or binary data into the Android savedInstanceState Bundle.
- *
- * State is cleared explicitly when navigating back out of a tool or when the Activity finishes.
+ * Architectural boundaries:
+ * - Volatile heavy/large objects (Bitmaps, stroke geometry, extracted document buffers, ScratchArtifacts,
+ *   and active [viewModelScope] [Job]s) live strictly in [ViewModel] memory so configuration changes
+ *   never cancel an in-flight PDF operation and never exceed Binder transaction limits.
+ * - Lightweight identifiers (recent session SAF file URIs/metadata and active tool stage metadata) are
+ *   mirrored into [SavedStateHandle] so OS process death restores gracefully without fake infinite spinners.
  */
-class ToolSessionViewModel : ViewModel() {
+class ToolSessionViewModel @JvmOverloads constructor(
+    private val savedStateHandle: SavedStateHandle = SavedStateHandle()
+) : ViewModel() {
+
     private val lock = Any()
     private val artifactStates = mutableMapOf<String, ScratchArtifactState>()
     private val textStates = mutableMapOf<String, MutableState<String>>()
     private val bitmapStates = mutableMapOf<String, MutableState<Bitmap?>>()
     private val strokeStates = mutableMapOf<String, MutableState<List<List<Offset>>>>()
+    private val genericStates = mutableMapOf<String, MutableState<Any?>>()
+    private val workflowHosts = mutableMapOf<String, ToolWorkflowHost>()
+
+    private val _sessionFiles = MutableStateFlow(restoreSessionFiles())
+    val sessionFiles: StateFlow<List<SessionInspectedFile>> = _sessionFiles.asStateFlow()
+
+    private fun restoreSessionFiles(): List<SessionInspectedFile> {
+        val uris = savedStateHandle.get<ArrayList<String>>(KEY_FILES_URIS).orEmpty()
+        val names = savedStateHandle.get<ArrayList<String>>(KEY_FILES_NAMES).orEmpty()
+        val sizes = savedStateHandle.get<LongArray>(KEY_FILES_SIZES) ?: LongArray(0)
+        val mimes = savedStateHandle.get<ArrayList<String>>(KEY_FILES_MIMES).orEmpty()
+        val pages = savedStateHandle.get<IntArray>(KEY_FILES_PAGES) ?: IntArray(0)
+        val added = savedStateHandle.get<LongArray>(KEY_FILES_ADDED) ?: LongArray(0)
+
+        return uris.mapIndexedNotNull { index, rawUri ->
+            val parsedUri = runCatching { rawUri.toUri() }.getOrNull() ?: return@mapIndexedNotNull null
+            SessionInspectedFile(
+                uri = parsedUri,
+                name = names.getOrElse(index) { "document" },
+                sizeBytes = sizes.getOrElse(index) { 0L },
+                mimeType = mimes.getOrElse(index) { "application/octet-stream" },
+                pageCount = pages.getOrElse(index) { -1 }.takeIf { it >= 0 },
+                thumbnail = null,
+                addedAtMillis = added.getOrElse(index) { System.currentTimeMillis() }
+            )
+        }
+    }
+
+    private fun persistSessionFiles(list: List<SessionInspectedFile>) {
+        val capped = list.take(MAX_PERSISTED_SESSION_FILES)
+        savedStateHandle[KEY_FILES_URIS] = ArrayList(capped.map { it.uri.toString() })
+        savedStateHandle[KEY_FILES_NAMES] = ArrayList(capped.map { it.name })
+        savedStateHandle[KEY_FILES_SIZES] = LongArray(capped.size) { capped[it].sizeBytes }
+        savedStateHandle[KEY_FILES_MIMES] = ArrayList(capped.map { it.mimeType })
+        savedStateHandle[KEY_FILES_PAGES] = IntArray(capped.size) { capped[it].pageCount ?: -1 }
+        savedStateHandle[KEY_FILES_ADDED] = LongArray(capped.size) { capped[it].addedAtMillis }
+    }
+
+    fun addSessionFile(inspected: SessionInspectedFile) {
+        synchronized(lock) {
+            val next = buildList {
+                add(inspected)
+                _sessionFiles.value.forEach { existing ->
+                    if (existing.uri != inspected.uri) add(existing)
+                }
+            }
+            _sessionFiles.value = next
+            persistSessionFiles(next)
+        }
+    }
+
+    fun removeSessionFile(uri: Uri) {
+        synchronized(lock) {
+            val next = _sessionFiles.value.filterNot { it.uri == uri }
+            _sessionFiles.value = next
+            persistSessionFiles(next)
+        }
+    }
+
+    fun workflowHost(toolKey: String, initialStage: Int = 1): ToolWorkflowHost = synchronized(lock) {
+        workflowHosts.getOrPut(toolKey) {
+            ToolWorkflowHost(
+                toolKey = toolKey,
+                scope = viewModelScope,
+                savedStateHandle = savedStateHandle,
+                initialStage = initialStage
+            )
+        }
+    }
 
     fun artifactState(toolKey: String): ScratchArtifactState = synchronized(lock) {
         artifactStates.getOrPut(toolKey) { ScratchArtifactState(null) }
@@ -41,8 +132,14 @@ class ToolSessionViewModel : ViewModel() {
         strokeStates.getOrPut(key) { mutableStateOf(emptyList()) }
     }
 
+    @Suppress("UNCHECKED_CAST")
+    fun <T> sessionValueState(key: String, initialValue: T): MutableState<T> = synchronized(lock) {
+        genericStates.getOrPut(key) { mutableStateOf(initialValue) } as MutableState<T>
+    }
+
     fun clearTool(toolKey: String) {
         synchronized(lock) {
+            workflowHosts.remove(toolKey)?.reset(clearSavedState = true)
             artifactStates.remove(toolKey)?.dispose()
 
             val prefix = "$toolKey:"
@@ -66,11 +163,19 @@ class ToolSessionViewModel : ViewModel() {
             matchingStrokeKeys.forEach { key ->
                 strokeStates.remove(key)?.value = emptyList()
             }
+
+            val matchingGenericKeys = genericStates.keys.filter { it.startsWith(prefix) }
+            matchingGenericKeys.forEach { key ->
+                genericStates.remove(key)
+            }
         }
     }
 
     override fun onCleared() {
         synchronized(lock) {
+            workflowHosts.values.forEach { it.cancelWorkOnly() }
+            workflowHosts.clear()
+
             artifactStates.values.forEach { it.dispose() }
             artifactStates.clear()
 
@@ -88,8 +193,185 @@ class ToolSessionViewModel : ViewModel() {
 
             strokeStates.values.forEach { it.value = emptyList() }
             strokeStates.clear()
+            genericStates.clear()
         }
         super.onCleared()
+    }
+
+    private companion object {
+        const val MAX_PERSISTED_SESSION_FILES = 30
+        const val KEY_FILES_URIS = "flipp_session_files_uris"
+        const val KEY_FILES_NAMES = "flipp_session_files_names"
+        const val KEY_FILES_SIZES = "flipp_session_files_sizes"
+        const val KEY_FILES_MIMES = "flipp_session_files_mimes"
+        const val KEY_FILES_PAGES = "flipp_session_files_pages"
+        const val KEY_FILES_ADDED = "flipp_session_files_added"
+    }
+}
+
+/**
+ * Per-tool execution and workflow coordinator hosted on [ToolSessionViewModel.viewModelScope].
+ * Background document work launched through [launchWork] survives Activity rotation and config changes.
+ * If OS process death kills the VM mid-processing (`stage == 3` restored with no live [Job]),
+ * [reconcileAfterRestore] resets honestly to Idle/Ready instead of stranding the user on a dead spinner.
+ */
+@Stable
+class ToolWorkflowHost(
+    val toolKey: String,
+    val scope: CoroutineScope,
+    private val savedStateHandle: SavedStateHandle,
+    initialStage: Int = 1
+) {
+    private val stageKey = "flipp_tool_${toolKey}_stage"
+    private val errorKey = "flipp_tool_${toolKey}_error"
+    private val noticeKey = "flipp_tool_${toolKey}_notice"
+
+    private val restoredRawStage = savedStateHandle.get<Int>(stageKey) ?: initialStage
+    val restoredInterruptedProcessing: Boolean = restoredRawStage == 3
+    private var hasReconciledRestore: Boolean = false
+
+    private val rawStageState = mutableIntStateOf(
+        if (restoredInterruptedProcessing) 1 else restoredRawStage
+    )
+    val stageState: MutableIntState = object : MutableIntState {
+        override var intValue: Int
+            get() = rawStageState.intValue
+            set(value) {
+                rawStageState.intValue = value
+                savedStateHandle[stageKey] = value
+            }
+
+        override fun component1(): Int = intValue
+        override fun component2(): (Int) -> Unit = { intValue = it }
+    }
+    var stage: Int
+        get() = stageState.intValue
+        set(value) {
+            stageState.intValue = value
+        }
+
+    private val rawErrorState = mutableStateOf(
+        savedStateHandle.get<String>(errorKey).orEmpty()
+    )
+    val errorMessageState: MutableState<String> = object : MutableState<String> {
+        override var value: String
+            get() = rawErrorState.value
+            set(v) {
+                rawErrorState.value = v
+                savedStateHandle[errorKey] = v
+            }
+
+        override fun component1(): String = value
+        override fun component2(): (String) -> Unit = { value = it }
+    }
+    var errorMessage: String
+        get() = errorMessageState.value
+        set(value) {
+            errorMessageState.value = value
+        }
+
+    private val rawNoticeState = mutableStateOf(
+        savedStateHandle.get<String?>(noticeKey)
+    )
+    val savedNoticeState: MutableState<String?> = object : MutableState<String?> {
+        override var value: String?
+            get() = rawNoticeState.value
+            set(v) {
+                rawNoticeState.value = v
+                savedStateHandle[noticeKey] = v
+            }
+
+        override fun component1(): String? = value
+        override fun component2(): (String?) -> Unit = { value = it }
+    }
+    var savedNotice: String?
+        get() = savedNoticeState.value
+        set(value) {
+            savedNoticeState.value = value
+        }
+
+    val progressController: ToolProgressController = ToolProgressController()
+
+    private val lock = Any()
+    private var runToken: Int = 0
+    private var activeJob: Job? = null
+
+    val currentRunToken: Int
+        get() = synchronized(lock) { runToken }
+
+    val hasActiveJob: Boolean
+        get() = synchronized(lock) { activeJob?.isActive == true }
+
+    fun reconcileAfterRestore(hasSelectedInput: Boolean, onInterruptedMessage: String? = null) {
+        val shouldReconcile = (stage == 3 || (restoredInterruptedProcessing && !hasReconciledRestore)) && !hasActiveJob
+        if (shouldReconcile) {
+            hasReconciledRestore = true
+            progressController.reset()
+            stage = if (hasSelectedInput) 2 else 1
+            if (!onInterruptedMessage.isNullOrBlank()) {
+                savedNotice = onInterruptedMessage
+            }
+        } else if (!hasReconciledRestore) {
+            hasReconciledRestore = true
+        }
+    }
+
+    fun isCurrentRun(token: Int): Boolean = synchronized(lock) { token == runToken }
+
+    fun cancelWorkOnly(): Int = synchronized(lock) {
+        runToken += 1
+        activeJob?.cancel()
+        activeJob = null
+        runToken
+    }
+
+    fun launchWork(
+        context: CoroutineContext = Dispatchers.IO,
+        block: suspend CoroutineScope.(runToken: Int) -> Unit
+    ): Int {
+        val token: Int
+        synchronized(lock) {
+            token = ++runToken
+            activeJob?.cancel()
+            activeJob = scope.launch(context) {
+                block(token)
+            }
+        }
+        return token
+    }
+
+    fun reset(targetStage: Int = 1, clearSavedState: Boolean = false) {
+        cancelWorkOnly()
+        progressController.reset()
+        errorMessage = ""
+        savedNotice = null
+        stage = targetStage
+        if (clearSavedState) {
+            savedStateHandle.remove<Int>(stageKey)
+            savedStateHandle.remove<String>(errorKey)
+            savedStateHandle.remove<String?>(noticeKey)
+        }
+    }
+}
+
+@Composable
+fun rememberToolWorkflowHost(
+    toolKey: String,
+    initialStage: Int = 1
+): ToolWorkflowHost {
+    val owner = LocalViewModelStoreOwner.current
+    if (owner != null) {
+        val vm: ToolSessionViewModel = viewModel(viewModelStoreOwner = owner)
+        return remember(vm, toolKey) { vm.workflowHost(toolKey, initialStage) }
+    }
+    val fallbackScope = androidx.compose.runtime.rememberCoroutineScope()
+    return remember(toolKey) {
+        ToolWorkflowHost(
+            toolKey = toolKey,
+            scope = fallbackScope,
+            savedStateHandle = SavedStateHandle(),
+            initialStage = initialStage
+        )
     }
 }
 
@@ -110,7 +392,7 @@ fun rememberToolTextState(toolKey: String, fieldKey: String, initialValue: Strin
         val vm: ToolSessionViewModel = viewModel(viewModelStoreOwner = owner)
         return vm.textState("$toolKey:$fieldKey", initialValue)
     }
-    return androidx.compose.runtime.remember { mutableStateOf(initialValue) }
+    return remember { mutableStateOf(initialValue) }
 }
 
 @Composable
@@ -120,7 +402,7 @@ fun rememberToolBitmapState(toolKey: String, fieldKey: String): MutableState<Bit
         val vm: ToolSessionViewModel = viewModel(viewModelStoreOwner = owner)
         return vm.bitmapState("$toolKey:$fieldKey")
     }
-    return androidx.compose.runtime.remember { mutableStateOf(null) }
+    return remember { mutableStateOf(null) }
 }
 
 @Composable
@@ -128,10 +410,21 @@ fun rememberToolStrokesState(toolKey: String, fieldKey: String): MutableState<Li
     val owner = LocalViewModelStoreOwner.current
     if (owner != null) {
         val vm: ToolSessionViewModel = viewModel(viewModelStoreOwner = owner)
-        return vm.strokeStatesKey("$toolKey:$fieldKey")
+        return vm.strokesState("$toolKey:$fieldKey")
     }
-    return androidx.compose.runtime.remember { mutableStateOf(emptyList()) }
+    return remember { mutableStateOf(emptyList()) }
 }
 
-private fun ToolSessionViewModel.strokeStatesKey(key: String): MutableState<List<List<Offset>>> =
-    strokesState(key)
+@Composable
+fun <T> rememberToolSessionValueState(
+    toolKey: String,
+    fieldKey: String,
+    initialValue: T
+): MutableState<T> {
+    val owner = LocalViewModelStoreOwner.current
+    if (owner != null) {
+        val vm: ToolSessionViewModel = viewModel(viewModelStoreOwner = owner)
+        return vm.sessionValueState("$toolKey:$fieldKey", initialValue)
+    }
+    return remember { mutableStateOf(initialValue) }
+}

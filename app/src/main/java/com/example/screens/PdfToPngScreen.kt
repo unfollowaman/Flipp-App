@@ -56,8 +56,12 @@ fun PdfToPngScreen(
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
 
+    val workflow = rememberToolWorkflowHost(
+        toolKey = "pdf_png",
+        initialStage = if (initialUri != null) 2 else 1
+    )
     // 1: Idle, 2: Configured, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(if (initialUri != null) 2 else 1) }
+    var stage by workflow.stageState
     var selectedPdfUri by rememberSaveable { mutableStateOf(initialUri) }
     var fileName by rememberSaveable { mutableStateOf("") }
     var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
@@ -66,11 +70,9 @@ fun PdfToPngScreen(
     var formatOption by rememberSaveable { mutableStateOf("PNG") } // "PNG" or "JPG"
     var scaleOption by rememberSaveable { mutableIntStateOf(2) } // 1, 2, 3
 
-    val progressController = rememberToolProgressController()
-    var errorMessage by rememberSaveable { mutableStateOf("") }
-    var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
-    var activeRunToken by remember { mutableIntStateOf(0) }
-    var activeJob by remember { mutableStateOf<Job?>(null) }
+    val progressController = workflow.progressController
+    var errorMessage by workflow.errorMessageState
+    var savedNotice by workflow.savedNoticeState
 
     val tempZipFileState = rememberToolScratchArtifactState("pdf_png")
     var tempZipFile by tempZipFileState
@@ -94,44 +96,37 @@ fun PdfToPngScreen(
     }
 
     LaunchedEffect(stage, tempZipFile) {
+        workflow.reconcileAfterRestore(hasSelectedInput = selectedPdfUri != null)
         if (stage == 4 && !tempZipFileState.isAvailable) {
             stage = if (selectedPdfUri != null) 2 else 1
         }
     }
 
     fun resetState() {
-        activeRunToken += 1
-        activeJob?.cancel()
-        activeJob = null
+        workflow.reset(targetStage = 1)
         tempZipFileState.clear()
         selectedPdfUri = null
         fileName = ""
         fileSizeStr = null
         totalPages = 0
-        progressController.reset()
-        errorMessage = ""
-        savedNotice = null
-        stage = 1
     }
 
     val pdfPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
-                val pickToken = ++activeRunToken
-                activeJob?.cancel()
                 selectedPdfUri = uri
                 savedNotice = null
                 tempZipFileState.clear()
 
                 // Open Stage 2 immediately once metadata & page count are known; previews stream lazily
-                activeJob = coroutineScope.launch(Dispatchers.IO) {
+                workflow.launchWork { pickToken ->
                     try {
                         val resolvedName = FileUtils.getFileName(context, uri)
                         val resolvedSize = FileUtils.getFileSizeString(context, uri)
                         val count = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
                         withContext(Dispatchers.Main) {
-                            if (pickToken != activeRunToken) return@withContext
+                            if (!workflow.isCurrentRun(pickToken)) return@withContext
                             fileName = resolvedName
                             fileSizeStr = resolvedSize
                             totalPages = count
@@ -143,7 +138,7 @@ fun PdfToPngScreen(
                         AppLogger.e("PdfToPngScreen", "Failed to open PDF", e)
                         val pdfError = PdfErrorMapper.fromThrowable(e)
                         withContext(Dispatchers.Main) {
-                            if (pickToken != activeRunToken) return@withContext
+                            if (!workflow.isCurrentRun(pickToken)) return@withContext
                             errorMessage = pdfError.toUserMessage(
                                 passwordLockedMessage = "This PDF is password-protected. Unlock it first before converting.",
                                 fallbackMessage = "Failed to load PDF. Is it a valid, unencrypted document?"
@@ -175,8 +170,6 @@ fun PdfToPngScreen(
     fun startConversion() {
         if (stage == 3) return
         val uri = selectedPdfUri ?: return
-        val runToken = ++activeRunToken
-        activeJob?.cancel()
         stage = 3
         progressController.begin(
             initialFraction = 0.06f,
@@ -184,15 +177,15 @@ fun PdfToPngScreen(
             detail = "Preparing ${scaleOption}× renderer..."
         )
         savedNotice = null
-        val reportRange = progressController.createRangeThrottledDispatcher(
-            scope = coroutineScope,
-            startFraction = 0.08f,
-            endFraction = 0.96f,
-            detailFormatter = { current, total -> "Exported page $current of $total ($formatOption)..." },
-            isStillActive = { runToken == activeRunToken && stage == 3 }
-        )
 
-        activeJob = coroutineScope.launch(Dispatchers.IO) {
+        workflow.launchWork { runToken ->
+            val reportRange = progressController.createRangeThrottledDispatcher(
+                scope = workflow.scope,
+                startFraction = 0.08f,
+                endFraction = 0.96f,
+                detailFormatter = { current, total -> "Exported page $current of $total ($formatOption)..." },
+                isStillActive = { workflow.isCurrentRun(runToken) && stage == 3 }
+            )
             try {
                 val zipArtifact = ScratchFileManager.createArtifact(context.cacheDir, "converted_images_", ".zip") { fos ->
                     PdfUtils.exportPdfToImagesZip(
@@ -204,18 +197,18 @@ fun PdfToPngScreen(
                         onProgress = reportRange
                     )
                 }
-                if (runToken != activeRunToken) {
+                if (!workflow.isCurrentRun(runToken)) {
                     zipArtifact.close()
-                    return@launch
+                    return@launchWork
                 }
                 tempZipFileState.publish(zipArtifact)
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     progressController.finishCleanly(
                         finalLabel = "Complete!",
                         finalDetail = "Packaged $totalPages $formatOption image(s) into ZIP"
                     )
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -224,7 +217,7 @@ fun PdfToPngScreen(
                 AppLogger.e("PdfToPngScreen", "PDF to Images conversion failed", e)
                 val pdfError = PdfErrorMapper.fromThrowable(e)
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     tempZipFileState.clear()
                     errorMessage = pdfError.toUserMessage(
                         passwordLockedMessage = "This PDF is password-protected. Unlock it first before converting.",

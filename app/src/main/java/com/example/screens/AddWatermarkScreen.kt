@@ -97,8 +97,12 @@ fun AddWatermarkScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
+    val workflow = rememberToolWorkflowHost(
+        toolKey = "add_watermark",
+        initialStage = if (initialUri != null) 2 else 1
+    )
     // 1: Idle, 2: File Selected & Settings, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(if (initialUri != null) 2 else 1) }
+    var stage by workflow.stageState
     var selectedFileUriString by rememberSaveable { mutableStateOf(initialUri?.toString()) }
     val selectedFileUri = remember(selectedFileUriString) { selectedFileUriString?.let(Uri::parse) }
     var isPdfTarget by rememberSaveable { mutableStateOf(true) }
@@ -106,7 +110,7 @@ fun AddWatermarkScreen(
     var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
     var previewPageIndex by rememberSaveable { mutableIntStateOf(0) }
-    var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
+    var savedNotice by workflow.savedNoticeState
 
     // Shared & PDF watermark settings
     var watermarkText by rememberSaveable { mutableStateOf("CONFIDENTIAL") }
@@ -125,10 +129,8 @@ fun AddWatermarkScreen(
     var imageRotation by rememberSaveable { mutableFloatStateOf(0f) }
     var imagePosition by rememberSaveable { mutableStateOf("center") }
 
-    val progressController = rememberToolProgressController()
-    var errorMessage by rememberSaveable { mutableStateOf("") }
-    var activeRunToken by remember { mutableIntStateOf(0) }
-    var activeJob by remember { mutableStateOf<Job?>(null) }
+    val progressController = workflow.progressController
+    var errorMessage by workflow.errorMessageState
     val tempResultFileState = rememberToolScratchArtifactState("add_watermark")
     var tempResultFile by tempResultFileState
 
@@ -160,39 +162,32 @@ fun AddWatermarkScreen(
 
     // Recover gracefully if configuration change disposed in-memory scratch file
     LaunchedEffect(stage, tempResultFile) {
+        workflow.reconcileAfterRestore(hasSelectedInput = selectedFileUri != null)
         if (stage == 4 && !tempResultFileState.isAvailable) {
             stage = if (selectedFileUri != null) 2 else 1
         }
     }
 
     fun resetAll() {
-        activeRunToken += 1
-        activeJob?.cancel()
-        activeJob = null
+        workflow.reset(targetStage = 1)
         selectedFileUriString = null
         fileName = ""
         fileSizeStr = null
         totalPages = 1
         previewPageIndex = 0
-        savedNotice = null
         watermarkImageUriString = null
         tempResultFileState.clear()
-        progressController.reset()
-        errorMessage = ""
-        stage = 1
     }
 
     val targetFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
-                val pickToken = ++activeRunToken
-                activeJob?.cancel()
                 tempResultFileState.clear()
                 savedNotice = null
                 selectedFileUriString = uri.toString()
 
-                activeJob = coroutineScope.launch(Dispatchers.IO) {
+                workflow.launchWork { pickToken ->
                     val resolvedName = FileUtils.getFileName(context, uri)
                     val mimeType = context.contentResolver.getType(uri)
                     val detectedPdf = mimeType?.contains("pdf", ignoreCase = true) == true ||
@@ -207,7 +202,7 @@ fun AddWatermarkScreen(
                         1
                     }
                     withContext(Dispatchers.Main) {
-                        if (pickToken != activeRunToken) return@withContext
+                        if (!workflow.isCurrentRun(pickToken)) return@withContext
                         isPdfTarget = detectedPdf
                         fileName = resolvedName
                         fileSizeStr = resolvedSize
@@ -281,8 +276,6 @@ fun AddWatermarkScreen(
             }
         }
 
-        val runToken = ++activeRunToken
-        activeJob?.cancel()
         savedNotice = null
         stage = 3
         progressController.begin(
@@ -290,9 +283,6 @@ fun AddWatermarkScreen(
             label = "Applying watermark...",
             detail = if (isPdfTarget) "Opening PDF..." else "Loading image..."
         )
-        val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
-            runToken == activeRunToken && stage == 3
-        }
 
         val isPdfSnapshot = isPdfTarget
         val textSnapshot = watermarkText.trim()
@@ -305,7 +295,10 @@ fun AddWatermarkScreen(
         val imageRotSnapshot = imageRotation
         val colorHexSnapshot = textColorHex
 
-        activeJob = coroutineScope.launch(Dispatchers.IO) {
+        workflow.launchWork { runToken ->
+            val reportProgress = progressController.createThrottledDispatcher(workflow.scope) {
+                workflow.isCurrentRun(runToken) && stage == 3
+            }
             try {
                 val artifact = if (isPdfSnapshot) {
                     ScratchFileManager.createArtifact(context.cacheDir, "watermarked_pdf_", ".pdf") { fos ->
@@ -343,18 +336,18 @@ fun AddWatermarkScreen(
                         reportProgress(0.92f, "Finalizing watermarked image...")
                     }
                 }
-                if (runToken != activeRunToken) {
+                if (!workflow.isCurrentRun(runToken)) {
                     artifact.close()
-                    return@launch
+                    return@launchWork
                 }
                 tempResultFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     progressController.finishCleanly(
                         finalLabel = "Complete!",
                         finalDetail = "Saved watermarked output locally"
                     )
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -363,7 +356,7 @@ fun AddWatermarkScreen(
                 AppLogger.e("AddWatermarkScreen", "Watermarking failed", e)
                 val pdfError = PdfErrorMapper.fromThrowable(e)
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     tempResultFileState.clear()
                     errorMessage = pdfError.toUserMessage(
                         passwordLockedMessage = "This PDF is password-protected. Unlock it first before adding a watermark.",

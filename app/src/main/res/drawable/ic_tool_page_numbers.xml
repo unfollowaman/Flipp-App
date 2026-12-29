@@ -1,0 +1,45 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+
+    <!-- Rounded square badge -->
+    <path
+        android:pathData="M12.0,6.0 L36.0,6.0 C39.3,6.0 42.0,8.7 42.0,12.0 L42.0,36.0 C42.0,39.3 39.3,42.0 36.0,42.0 L12.0,42.0 C8.7,42.0 6.0,39.3 6.0,36.0 L6.0,12.0 C6.0,8.7 8.7,6.0 12.0,6.0 Z"
+        android:strokeWidth="1.2"
+        android:strokeColor="#D0D0D0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="6"
+                android:startY="6"
+                android:endX="42"
+                android:endY="42"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#9C9C9C" />
+                <item android:offset="0.55" android:color="#747474" />
+                <item android:offset="1.0" android:color="#545454" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Bold chunky numeral '1' -->
+    <path
+        android:pathData="M21.0,19.8 L24.8,16.6 C25.4,16.1 26.2,16.5 26.2,17.3 L26.2,32.0"
+        android:strokeWidth="4.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="20"
+                android:startY="16"
+                android:endX="27"
+                android:endY="32"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#EEEEEE" />
+                <item android:offset="1.0" android:color="#C2C2C2" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

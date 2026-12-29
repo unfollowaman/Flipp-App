@@ -1,0 +1,66 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+
+    <!-- Document sheet body -->
+    <path
+        android:pathData="M12.5,4.5 L28.5,4.5 L39.0,15.0 L39.0,39.5 C39.0,41.7 37.2,43.5 35.0,43.5 L12.5,43.5 C10.3,43.5 8.5,41.7 8.5,39.5 L8.5,8.5 C8.5,6.3 10.3,4.5 12.5,4.5 Z"
+        android:strokeWidth="1.2"
+        android:strokeColor="#C8C8C8">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="9"
+                android:startY="5"
+                android:endX="38"
+                android:endY="43"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#969696" />
+                <item android:offset="0.55" android:color="#727272" />
+                <item android:offset="1.0" android:color="#545454" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Folded top-right dog-ear triangle -->
+    <path
+        android:pathData="M28.5,4.5 L39.0,15.0 L31.2,15.0 C29.7,15.0 28.5,13.8 28.5,12.3 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="29"
+                android:startY="5"
+                android:endX="38"
+                android:endY="15"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#EAEAEA" />
+                <item android:offset="1.0" android:color="#C2C2C2" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Bold chunky 'P' -->
+    <path
+        android:pathData="M13.2,34.2 L13.2,21.8 L16.2,21.8 C18.2,21.8 19.4,23.0 19.4,25.0 C19.4,27.0 18.2,28.2 16.2,28.2 L13.2,28.2"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeColor="#E6E6E6" />
+
+    <!-- Bold chunky 'D' -->
+    <path
+        android:pathData="M22.4,21.8 L24.6,21.8 C27.8,21.8 29.2,24.0 29.2,28.0 C29.2,32.0 27.8,34.2 24.6,34.2 L22.4,34.2 Z"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeColor="#E6E6E6" />
+
+    <!-- Bold chunky 'F' -->
+    <path
+        android:pathData="M32.4,34.2 L32.4,21.8 L36.6,21.8 M32.4,28.0 L35.8,28.0"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeColor="#E6E6E6" />
+</vector>

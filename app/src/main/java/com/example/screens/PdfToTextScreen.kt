@@ -90,8 +90,12 @@ fun PdfToTextScreen(
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
 
+    val workflow = rememberToolWorkflowHost(
+        toolKey = "pdf_text",
+        initialStage = if (initialUri != null) 2 else 1
+    )
     // 1: Idle, 2: Ready, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(if (initialUri != null) 2 else 1) }
+    var stage by workflow.stageState
     var selectedUri by rememberSaveable { mutableStateOf(initialUri) }
     var isImageSource by rememberSaveable { mutableStateOf(false) }
     var fileName by rememberSaveable { mutableStateOf("") }
@@ -105,15 +109,11 @@ fun PdfToTextScreen(
     var isLowConfidence by rememberSaveable { mutableStateOf(false) }
     var warningMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val progressController = rememberToolProgressController()
-    var errorMessage by rememberSaveable { mutableStateOf("") }
-    var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
-    var activeRunToken by remember { mutableIntStateOf(0) }
-    var activeJob by remember { mutableStateOf<Job?>(null) }
+    val progressController = workflow.progressController
+    var errorMessage by workflow.errorMessageState
+    var savedNotice by workflow.savedNoticeState
 
     fun inspectPickedUri(uri: Uri, forcedImage: Boolean?) {
-        val pickToken = ++activeRunToken
-        activeJob?.cancel()
         selectedUri = uri
         extractedText = ""
         savedNotice = null
@@ -124,7 +124,7 @@ fun PdfToTextScreen(
         warningMessage = null
         errorMessage = ""
 
-        activeJob = coroutineScope.launch(Dispatchers.IO) {
+        workflow.launchWork { pickToken ->
             try {
                 val name = FileUtils.getFileName(context, uri)
                 val size = FileUtils.getFileSizeString(context, uri)
@@ -139,7 +139,7 @@ fun PdfToTextScreen(
                     }
                 }
                 withContext(Dispatchers.Main) {
-                    if (pickToken == activeRunToken) {
+                    if (workflow.isCurrentRun(pickToken)) {
                         fileName = name
                         fileSizeStr = size
                         isImageSource = detectedImage
@@ -161,11 +161,13 @@ fun PdfToTextScreen(
         }
     }
 
+    LaunchedEffect(Unit) {
+        workflow.reconcileAfterRestore(hasSelectedInput = selectedUri != null)
+    }
+
     fun resetState() {
-        activeRunToken += 1
         OcrRepository.cancelActive()
-        activeJob?.cancel()
-        activeJob = null
+        workflow.reset(targetStage = 1)
         selectedUri = null
         isImageSource = false
         fileName = ""
@@ -177,17 +179,11 @@ fun PdfToTextScreen(
         averageConfidence = null
         isLowConfidence = false
         warningMessage = null
-        progressController.reset()
-        errorMessage = ""
-        savedNotice = null
-        stage = 1
     }
 
     fun cancelActiveExtraction() {
-        activeRunToken += 1
         OcrRepository.cancelActive()
-        activeJob?.cancel()
-        activeJob = null
+        workflow.cancelWorkOnly()
         progressController.reset()
         stage = if (selectedUri != null) 2 else 1
     }
@@ -245,8 +241,6 @@ fun PdfToTextScreen(
     fun startExtraction() {
         if (stage == 3) return
         val uri = selectedUri ?: return
-        val runToken = ++activeRunToken
-        activeJob?.cancel()
         stage = 3
         savedNotice = null
         progressController.begin(
@@ -260,28 +254,28 @@ fun PdfToTextScreen(
         )
 
         var lastProgressEmitMs = 0L
-        fun handleOcrProgress(progress: OcrProgress) {
-            val now = System.currentTimeMillis()
-            if (now - lastProgressEmitMs < 80L && progress.fraction < 0.99f) return
-            lastProgressEmitMs = now
-            val pctFraction = (0.05f + progress.fraction * 0.92f).coerceIn(0.05f, 0.97f)
-            val labelText = if (progress.isUsingOcr) {
-                "Running offline OCR (${progress.currentPage}/${progress.totalPages})..."
-            } else {
-                "Extracting text (${progress.currentPage}/${progress.totalPages})..."
-            }
-            coroutineScope.launch(Dispatchers.Main) {
-                if (runToken == activeRunToken && stage == 3) {
-                    progressController.advance(
-                        fraction = pctFraction,
-                        label = labelText,
-                        detail = progress.message
-                    )
+        workflow.launchWork { runToken ->
+            fun handleOcrProgress(progress: OcrProgress) {
+                val now = System.currentTimeMillis()
+                if (now - lastProgressEmitMs < 80L && progress.fraction < 0.99f) return
+                lastProgressEmitMs = now
+                val pctFraction = (0.05f + progress.fraction * 0.92f).coerceIn(0.05f, 0.97f)
+                val labelText = if (progress.isUsingOcr) {
+                    "Running offline OCR (${progress.currentPage}/${progress.totalPages})..."
+                } else {
+                    "Extracting text (${progress.currentPage}/${progress.totalPages})..."
+                }
+                workflow.scope.launch(Dispatchers.Main) {
+                    if (workflow.isCurrentRun(runToken) && stage == 3) {
+                        progressController.advance(
+                            fraction = pctFraction,
+                            label = labelText,
+                            detail = progress.message
+                        )
+                    }
                 }
             }
-        }
 
-        activeJob = coroutineScope.launch(Dispatchers.IO) {
             try {
                 val config = OcrConfig()
                 if (isImageSource) {
@@ -292,7 +286,7 @@ fun PdfToTextScreen(
                         onProgress = ::handleOcrProgress
                     )
                     withContext(Dispatchers.Main) {
-                        if (runToken != activeRunToken) return@withContext
+                        if (!workflow.isCurrentRun(runToken)) return@withContext
                         extractedText = pageResult.text
                         totalPages = 1
                         digitalPagesCount = 0
@@ -304,6 +298,7 @@ fun PdfToTextScreen(
                             finalLabel = "Complete!",
                             finalDetail = "Processed image offline"
                         )
+                        if (!workflow.isCurrentRun(runToken)) return@withContext
                         stage = 4
                     }
                 } else {
@@ -314,7 +309,7 @@ fun PdfToTextScreen(
                         onProgress = ::handleOcrProgress
                     )
                     withContext(Dispatchers.Main) {
-                        if (runToken != activeRunToken) return@withContext
+                        if (!workflow.isCurrentRun(runToken)) return@withContext
                         extractedText = docResult.combinedText
                         totalPages = docResult.totalPages.coerceAtLeast(1)
                         digitalPagesCount = docResult.digitalPages
@@ -332,6 +327,7 @@ fun PdfToTextScreen(
                             finalLabel = "Complete!",
                             finalDetail = summaryDetail
                         )
+                        if (!workflow.isCurrentRun(runToken)) return@withContext
                         stage = 4
                     }
                 }
@@ -356,7 +352,7 @@ fun PdfToTextScreen(
                     )
                 }
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     errorMessage = friendlyError
                     stage = 5
                 }

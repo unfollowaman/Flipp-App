@@ -1,0 +1,65 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+
+    <!-- Tapered disposal cup body -->
+    <path
+        android:pathData="M9.5,7.0 L38.5,7.0 C39.6,7.0 40.3,7.9 40.1,9.0 L36.8,36.8 C36.4,39.9 33.8,42.0 30.7,42.0 L17.3,42.0 C14.2,42.0 11.6,39.9 11.2,36.8 L7.9,9.0 C7.7,7.9 8.4,7.0 9.5,7.0 Z"
+        android:strokeWidth="1.2"
+        android:strokeColor="#D0D0D0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="10"
+                android:startY="7"
+                android:endX="38"
+                android:endY="42"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#989898" />
+                <item android:offset="0.5" android:color="#707070" />
+                <item android:offset="1.0" android:color="#525252" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Bright top rim highlight -->
+    <path
+        android:pathData="M9.5,7.5 L38.5,7.5"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeColor="#EAEAEA" />
+
+    <!-- Small bright detached paper corner scrap (top right) -->
+    <path
+        android:pathData="M26.2,12.5 L32.8,12.5 C33.7,12.5 34.2,13.5 33.7,14.2 L31.2,18.0 C30.8,18.6 29.9,18.7 29.4,18.2 L25.6,14.4 C25.0,13.8 25.4,12.5 26.2,12.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="26"
+                android:startY="12"
+                android:endX="34"
+                android:endY="18"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#F0F0F0" />
+                <item android:offset="1.0" android:color="#C0C0C0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Chunky bright crumpled/folded page polygon in center -->
+    <path
+        android:pathData="M20.4,18.2 C21.2,17.4 22.5,17.5 23.2,18.4 L25.2,21.0 C25.8,21.7 26.7,22.0 27.6,21.8 L31.2,21.0 C32.3,20.8 33.2,21.9 32.8,23.0 L30.2,30.2 C29.8,31.3 28.8,32.0 27.6,32.0 L19.6,32.0 C18.5,32.0 17.6,31.4 17.1,30.4 L15.2,26.6 C14.7,25.6 14.9,24.4 15.6,23.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="16"
+                android:startY="18"
+                android:endX="32"
+                android:endY="32"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#EEEEEE" />
+                <item android:offset="1.0" android:color="#C4C4C4" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

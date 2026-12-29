@@ -110,8 +110,9 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
 
+    val workflow = rememberToolWorkflowHost(toolKey = "unlock_pdf", initialStage = 1)
     // 1: Idle, 2: Password Setup, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(1) }
+    var stage by workflow.stageState
     var selectedPdfUriString by rememberSaveable { mutableStateOf<String?>(null) }
     val selectedPdfUri = remember(selectedPdfUriString) { selectedPdfUriString?.let(Uri::parse) }
     var pdfFileName by rememberSaveable { mutableStateOf("encrypted.pdf") }
@@ -123,26 +124,23 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
     var isPasswordVisible by remember { mutableStateOf(false) }
     var inlinePasswordError by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val progressController = rememberToolProgressController()
-    var errorMessage by rememberSaveable { mutableStateOf("") }
+    val progressController = workflow.progressController
+    var errorMessage by workflow.errorMessageState
     var outputSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
     var savedCount by rememberSaveable { mutableIntStateOf(0) }
-    var activeRunToken by remember { mutableIntStateOf(0) }
-    var activeJob by remember { mutableStateOf<Job?>(null) }
 
     val tempUnlockedFileState = rememberToolScratchArtifactState("unlock_pdf")
     val tempUnlockedFile by tempUnlockedFileState
 
     LaunchedEffect(stage, tempUnlockedFile) {
+        workflow.reconcileAfterRestore(hasSelectedInput = selectedPdfUri != null)
         if (stage == 4 && !tempUnlockedFileState.isAvailable) {
             stage = if (selectedPdfUri != null) 2 else 1
         }
     }
 
     fun resetTool() {
-        activeRunToken += 1
-        activeJob?.cancel()
-        activeJob = null
+        workflow.reset(targetStage = 1)
         selectedPdfUriString = null
         pdfFileName = "encrypted.pdf"
         pdfFileSizeStr = null
@@ -150,20 +148,15 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
         password = ""
         isPasswordVisible = false
         inlinePasswordError = null
-        progressController.reset()
-        errorMessage = ""
         outputSizeBytes = 0L
         savedCount = 0
         tempUnlockedFileState.clear()
-        stage = 1
     }
 
     val pdfPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
-                val pickToken = ++activeRunToken
-                activeJob?.cancel()
                 tempUnlockedFileState.clear()
                 selectedPdfUriString = uri.toString()
                 password = ""
@@ -172,13 +165,13 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
                 savedCount = 0
                 detectedEncrypted = null
                 stage = 2
-                activeJob = coroutineScope.launch(Dispatchers.IO) {
+                workflow.launchWork { pickToken ->
                     try {
                         val name = FileUtils.getFileName(context, uri)
                         val size = FileUtils.getFileSizeString(context, uri)
                         val encrypted = PdfUtils.isPdfEncrypted(context, uri)
                         withContext(Dispatchers.Main) {
-                            if (pickToken == activeRunToken) {
+                            if (workflow.isCurrentRun(pickToken)) {
                                 pdfFileName = name
                                 pdfFileSizeStr = size
                                 detectedEncrypted = encrypted
@@ -213,8 +206,6 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
     fun startUnlock() {
         if (stage == 3) return
         val uri = selectedPdfUri ?: return
-        val runToken = ++activeRunToken
-        activeJob?.cancel()
         inlinePasswordError = null
         stage = 3
         progressController.begin(
@@ -224,22 +215,22 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
         )
         savedCount = 0
         val currentPassword = password
-        val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
-            runToken == activeRunToken && stage == 3
-        }
-        activeJob = coroutineScope.launch(Dispatchers.IO) {
+        workflow.launchWork { runToken ->
+            val reportProgress = progressController.createThrottledDispatcher(workflow.scope) {
+                workflow.isCurrentRun(runToken) && stage == 3
+            }
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "unlocked_", ".pdf") { fos ->
                     PdfUtils.unlockPdf(context, uri, currentPassword, fos, onProgress = reportProgress)
                 }
                 val bytes = artifact.file.length()
-                if (runToken != activeRunToken) {
+                if (!workflow.isCurrentRun(runToken)) {
                     artifact.close()
-                    return@launch
+                    return@launchWork
                 }
                 tempUnlockedFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     password = ""
                     isPasswordVisible = false
                     outputSizeBytes = bytes
@@ -247,7 +238,7 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
                         finalLabel = "Complete!",
                         finalDetail = "Unrestricted PDF ready"
                     )
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -257,7 +248,7 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
                 AppLogger.e(UNLOCK_PDF_TAG, "PDF unlock failed: ${e.javaClass.simpleName}")
                 val classified = classifyUnlockFailure(e, passwordWasBlank = currentPassword.isEmpty())
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     tempUnlockedFileState.clear()
                     if (classified.isPasswordError) {
                         inlinePasswordError = classified.message

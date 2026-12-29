@@ -57,18 +57,20 @@ fun PdfToWordScreen(
     val colors = FlippTheme.colors
     val ocrAvailable = remember { OfflineOcrRegistry.get().isAvailable }
 
+    val workflow = rememberToolWorkflowHost(
+        toolKey = "pdf_word",
+        initialStage = if (initialUri != null) 2 else 1
+    )
     // 1: Idle, 2: Ready, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(if (initialUri != null) 2 else 1) }
+    var stage by workflow.stageState
     var selectedPdfUri by rememberSaveable { mutableStateOf(initialUri) }
     var pdfFileName by rememberSaveable { mutableStateOf("") }
     var pdfFileSize by rememberSaveable { mutableStateOf("") }
     var totalPages by rememberSaveable { mutableIntStateOf(1) }
-    val progressController = rememberToolProgressController()
-    var errorMessage by rememberSaveable { mutableStateOf("") }
-    var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
-    var conversionReport by remember { mutableStateOf<PdfToWordConversionReport?>(null) }
-    var activeRunToken by remember { mutableIntStateOf(0) }
-    var activeJob by remember { mutableStateOf<Job?>(null) }
+    val progressController = workflow.progressController
+    var errorMessage by workflow.errorMessageState
+    var savedNotice by workflow.savedNoticeState
+    var conversionReport by rememberToolSessionValueState<PdfToWordConversionReport?>("pdf_word", "report", null)
 
     val tempDocxFileState = rememberToolScratchArtifactState("pdf_word")
     var tempDocxFile by tempDocxFileState
@@ -92,45 +94,38 @@ fun PdfToWordScreen(
     }
 
     LaunchedEffect(stage, tempDocxFile) {
+        workflow.reconcileAfterRestore(hasSelectedInput = selectedPdfUri != null)
         if (stage == 4 && !tempDocxFileState.isAvailable) {
             stage = if (selectedPdfUri != null) 2 else 1
         }
     }
 
     fun resetState() {
-        activeRunToken += 1
-        activeJob?.cancel()
-        activeJob = null
+        workflow.reset(targetStage = 1)
         tempDocxFileState.clear()
         selectedPdfUri = null
         pdfFileName = ""
         pdfFileSize = ""
         totalPages = 1
         conversionReport = null
-        progressController.reset()
-        errorMessage = ""
-        savedNotice = null
-        stage = 1
     }
 
     val pdfPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) {
-                val pickToken = ++activeRunToken
-                activeJob?.cancel()
                 selectedPdfUri = uri
                 savedNotice = null
                 conversionReport = null
                 tempDocxFileState.clear()
 
-                activeJob = coroutineScope.launch(Dispatchers.IO) {
+                workflow.launchWork { pickToken ->
                     try {
                         val resolvedName = FileUtils.getFileName(context, uri)
                         val resolvedSize = FileUtils.getFileSizeString(context, uri) ?: ""
                         val count = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
                         withContext(Dispatchers.Main) {
-                            if (pickToken != activeRunToken) return@withContext
+                            if (!workflow.isCurrentRun(pickToken)) return@withContext
                             pdfFileName = resolvedName
                             pdfFileSize = resolvedSize
                             totalPages = count
@@ -145,7 +140,7 @@ fun PdfToWordScreen(
                             fallbackMessage = "Could not open this PDF. It may be invalid, damaged, or unreadable."
                         )
                         withContext(Dispatchers.Main) {
-                            if (pickToken != activeRunToken) return@withContext
+                            if (!workflow.isCurrentRun(pickToken)) return@withContext
                             errorMessage = mapped
                             stage = 5
                         }
@@ -176,8 +171,6 @@ fun PdfToWordScreen(
     fun startConversion() {
         if (stage == 3) return
         val uri = selectedPdfUri ?: return
-        val runToken = ++activeRunToken
-        activeJob?.cancel()
         stage = 3
         conversionReport = null
         progressController.begin(
@@ -186,11 +179,11 @@ fun PdfToWordScreen(
             detail = "Opening PDF..."
         )
         savedNotice = null
-        val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
-            runToken == activeRunToken && stage == 3
-        }
 
-        activeJob = coroutineScope.launch(Dispatchers.IO) {
+        workflow.launchWork { runToken ->
+            val reportProgress = progressController.createThrottledDispatcher(workflow.scope) {
+                workflow.isCurrentRun(runToken) && stage == 3
+            }
             try {
                 lateinit var report: PdfToWordConversionReport
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "converted_document_", ".docx") { fos ->
@@ -201,19 +194,19 @@ fun PdfToWordScreen(
                         onProgress = reportProgress
                     )
                 }
-                if (runToken != activeRunToken) {
+                if (!workflow.isCurrentRun(runToken)) {
                     artifact.close()
-                    return@launch
+                    return@launchWork
                 }
                 tempDocxFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     conversionReport = report
                     progressController.finishCleanly(
                         finalLabel = "Complete!",
                         finalDetail = "Converted $totalPages page(s) to structural .docx"
                     )
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -222,7 +215,7 @@ fun PdfToWordScreen(
                 AppLogger.e("PdfToWordScreen", "DOCX conversion failed", e)
                 val pdfError = PdfErrorMapper.fromThrowable(e)
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     tempDocxFileState.clear()
                     errorMessage = pdfError.toUserMessage(
                         passwordLockedMessage = "This PDF is password-protected. Unlock it first before converting.",

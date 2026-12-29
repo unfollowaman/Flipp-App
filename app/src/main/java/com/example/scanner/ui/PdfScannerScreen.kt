@@ -2,7 +2,8 @@ package com.example.scanner.ui
 
 import android.content.Intent
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
@@ -29,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import java.io.File
@@ -40,6 +42,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.navigation.predictiveBackPreviewTransform
 import com.example.scanner.PdfScannerViewModel
 import com.example.scanner.PreparedExportResult
 import com.example.scanner.ScannerExportFormat
@@ -56,6 +59,7 @@ import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
 import com.example.ui.theme.rememberPrefersReducedMotion
+import kotlinx.coroutines.CancellationException
 
 /**
  * Root coordinator for Flipp's offline PDF Scanner feature.
@@ -147,12 +151,35 @@ fun PdfScannerScreen(
         }
     }
 
-    BackHandler(onBack = ::handleBackPress)
+    val reducedMotion = rememberPrefersReducedMotion()
+    var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
+    var predictiveSwipeEdgeLeft by remember { mutableStateOf(true) }
+    val handleBackState by rememberUpdatedState(::handleBackPress)
+
+    PredictiveBackHandler(
+        enabled = !uiState.showDiscardDialog && uiState.pendingDeletePageId == null
+    ) { progressFlow ->
+        try {
+            progressFlow.collect { backEvent ->
+                predictiveSwipeEdgeLeft = backEvent.swipeEdge == BackEventCompat.EDGE_LEFT
+                predictiveBackProgress = backEvent.progress
+            }
+            predictiveBackProgress = 0f
+            handleBackState()
+        } catch (_: CancellationException) {
+            predictiveBackProgress = 0f
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
+            .predictiveBackPreviewTransform(
+                progress = predictiveBackProgress,
+                swipeEdgeLeft = predictiveSwipeEdgeLeft,
+                reducedMotion = reducedMotion
+            )
             .testTag("pdf_scanner_root")
     ) {
         when (uiState.step) {

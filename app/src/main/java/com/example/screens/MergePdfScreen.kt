@@ -112,8 +112,12 @@ fun MergePdfScreen(
     val colors = FlippTheme.colors
     val reducedMotion = rememberPrefersReducedMotion()
 
+    val workflow = rememberToolWorkflowHost(
+        toolKey = "merge_pdf",
+        initialStage = if (initialUris.isNotEmpty()) 2 else 1
+    )
     // 1: Idle, 2: Files Selected & Queue, 3: Processing, 4: Completed, 5: Error
-    var stage by rememberSaveable { mutableIntStateOf(if (initialUris.isNotEmpty()) 2 else 1) }
+    var stage by workflow.stageState
     var selectedPdfUriStrings by rememberSaveable { mutableStateOf(initialUris.map(Uri::toString)) }
     var nextQueueItemId by rememberSaveable { mutableLongStateOf(initialUris.size.toLong() + 1L) }
     var queueItemIds by rememberSaveable {
@@ -146,11 +150,9 @@ fun MergePdfScreen(
         }
     }
 
-    val progressController = rememberToolProgressController()
-    var errorMessage by rememberSaveable { mutableStateOf("") }
-    var savedNotice by rememberSaveable { mutableStateOf<String?>(null) }
-    var activeRunToken by remember { mutableIntStateOf(0) }
-    var activeJob by remember { mutableStateOf<Job?>(null) }
+    val progressController = workflow.progressController
+    var errorMessage by workflow.errorMessageState
+    var savedNotice by workflow.savedNoticeState
 
     val tempPdfFileState = rememberToolScratchArtifactState("merge_pdf")
     var tempPdfFile by tempPdfFileState
@@ -202,15 +204,14 @@ fun MergePdfScreen(
 
     // Recover cleanly after configuration changes if a completed scratch artifact was disposed
     LaunchedEffect(stage, tempPdfFile) {
+        workflow.reconcileAfterRestore(hasSelectedInput = selectedPdfUris.isNotEmpty())
         if (stage == 4 && !tempPdfFileState.isAvailable) {
             stage = if (selectedPdfUris.isNotEmpty()) 2 else 1
         }
     }
 
     fun resetAll() {
-        activeRunToken += 1
-        activeJob?.cancel()
-        activeJob = null
+        workflow.reset(targetStage = 1)
         liftedItemId = null
         draggingItemId = null
         dragOffsetY = 0f
@@ -219,10 +220,6 @@ fun MergePdfScreen(
         queueItemIds = emptyList()
         fileMetaMap.clear()
         tempPdfFileState.clear()
-        progressController.reset()
-        errorMessage = ""
-        savedNotice = null
-        stage = 1
     }
 
     val filePicker = rememberLauncherForActivityResult(
@@ -270,8 +267,6 @@ fun MergePdfScreen(
         liftedItemId = null
         draggingItemId = null
         dragOffsetY = 0f
-        val runToken = ++activeRunToken
-        activeJob?.cancel()
         val urisToMerge = selectedPdfUris.toList()
         stage = 3
         progressController.begin(
@@ -280,11 +275,11 @@ fun MergePdfScreen(
             detail = "Preparing merge stream..."
         )
         savedNotice = null
-        val reportProgress = progressController.createThrottledDispatcher(coroutineScope) {
-            runToken == activeRunToken && stage == 3
-        }
 
-        activeJob = coroutineScope.launch(Dispatchers.IO) {
+        workflow.launchWork { runToken ->
+            val reportProgress = progressController.createThrottledDispatcher(workflow.scope) {
+                workflow.isCurrentRun(runToken) && stage == 3
+            }
             try {
                 val artifact = ScratchFileManager.createArtifact(context.cacheDir, "merged_pdf_", ".pdf") { fos ->
                     PdfUtils.mergePdfs(
@@ -294,18 +289,18 @@ fun MergePdfScreen(
                         onStageProgress = reportProgress
                     )
                 }
-                if (runToken != activeRunToken) {
+                if (!workflow.isCurrentRun(runToken)) {
                     artifact.close()
-                    return@launch
+                    return@launchWork
                 }
                 tempPdfFileState.publish(artifact)
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     progressController.finishCleanly(
                         finalLabel = "Complete!",
                         finalDetail = "Combined ${urisToMerge.size} PDF files"
                     )
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     stage = 4
                 }
             } catch (e: CancellationException) {
@@ -314,7 +309,7 @@ fun MergePdfScreen(
                 AppLogger.e("MergePdfScreen", "Merge failed", e)
                 val pdfError = PdfErrorMapper.fromThrowable(e)
                 withContext(Dispatchers.Main) {
-                    if (runToken != activeRunToken) return@withContext
+                    if (!workflow.isCurrentRun(runToken)) return@withContext
                     tempPdfFileState.clear()
                     errorMessage = pdfError.toUserMessage(
                         passwordLockedMessage = "One or more selected PDFs are password-protected. Unlock them first before merging.",
