@@ -3,12 +3,15 @@ package com.example
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.geometry.Offset
 import androidx.core.net.toUri
 import androidx.lifecycle.SavedStateHandle
@@ -48,6 +51,7 @@ class ToolSessionViewModel @JvmOverloads constructor(
     private val strokeStates = mutableMapOf<String, MutableState<List<List<Offset>>>>()
     private val genericStates = mutableMapOf<String, MutableState<Any?>>()
     private val workflowHosts = mutableMapOf<String, ToolWorkflowHost>()
+    private val cleanupHandlers = mutableMapOf<String, () -> Unit>()
 
     private val _sessionFiles = MutableStateFlow(restoreSessionFiles())
     val sessionFiles: StateFlow<List<SessionInspectedFile>> = _sessionFiles.asStateFlow()
@@ -105,6 +109,29 @@ class ToolSessionViewModel @JvmOverloads constructor(
         }
     }
 
+    fun updateSessionFileThumbnail(uri: Uri, thumbnail: Bitmap) {
+        synchronized(lock) {
+            var changed = false
+            val next = _sessionFiles.value.map { file ->
+                if (file.uri == uri && file.thumbnail !== thumbnail) {
+                    changed = true
+                    file.copy(thumbnail = thumbnail)
+                } else {
+                    file
+                }
+            }
+            if (changed) {
+                _sessionFiles.value = next
+            }
+        }
+    }
+
+    fun registerToolCleanup(toolKey: String, cleanup: () -> Unit) {
+        synchronized(lock) {
+            cleanupHandlers[toolKey] = cleanup
+        }
+    }
+
     fun workflowHost(toolKey: String, initialStage: Int = 1): ToolWorkflowHost = synchronized(lock) {
         workflowHosts.getOrPut(toolKey) {
             ToolWorkflowHost(
@@ -138,7 +165,9 @@ class ToolSessionViewModel @JvmOverloads constructor(
     }
 
     fun clearTool(toolKey: String) {
+        val cleanup: (() -> Unit)?
         synchronized(lock) {
+            cleanup = cleanupHandlers.remove(toolKey)
             workflowHosts.remove(toolKey)?.reset(clearSavedState = true)
             artifactStates.remove(toolKey)?.dispose()
 
@@ -169,10 +198,15 @@ class ToolSessionViewModel @JvmOverloads constructor(
                 genericStates.remove(key)
             }
         }
+        cleanup?.invoke()
     }
 
     override fun onCleared() {
+        val cleanups: List<() -> Unit>
         synchronized(lock) {
+            cleanups = cleanupHandlers.values.toList()
+            cleanupHandlers.clear()
+
             workflowHosts.values.forEach { it.cancelWorkOnly() }
             workflowHosts.clear()
 
@@ -195,6 +229,7 @@ class ToolSessionViewModel @JvmOverloads constructor(
             strokeStates.clear()
             genericStates.clear()
         }
+        cleanups.forEach { it.invoke() }
         super.onCleared()
     }
 
@@ -427,4 +462,14 @@ fun <T> rememberToolSessionValueState(
         return vm.sessionValueState("$toolKey:$fieldKey", initialValue)
     }
     return remember { mutableStateOf(initialValue) }
+}
+
+@Composable
+fun RegisterToolCleanup(toolKey: String, cleanup: () -> Unit) {
+    val owner = LocalViewModelStoreOwner.current ?: return
+    val vm: ToolSessionViewModel = viewModel(viewModelStoreOwner = owner)
+    val currentCleanup by rememberUpdatedState(cleanup)
+    LaunchedEffect(vm, toolKey) {
+        vm.registerToolCleanup(toolKey) { currentCleanup() }
+    }
 }

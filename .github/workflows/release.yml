@@ -112,9 +112,14 @@ jobs:
 
       - name: Verify and Prepare Release Artifacts
         run: |
-          APK_PATH="app/build/outputs/apk/release/app-release.apk"
-          if [ ! -f "$APK_PATH" ]; then
-            echo "Error: Release APK not found at $APK_PATH"
+          UNIVERSAL_APK_PATH="app/build/outputs/apk/release/app-universal-release.apk"
+          LEGACY_APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          if [ -f "$UNIVERSAL_APK_PATH" ]; then
+            APK_PATH="$UNIVERSAL_APK_PATH"
+          elif [ -f "$LEGACY_APK_PATH" ]; then
+            APK_PATH="$LEGACY_APK_PATH"
+          else
+            echo "Error: Release APK not found at $UNIVERSAL_APK_PATH or $LEGACY_APK_PATH"
             exit 1
           fi
           if [ ! -s "$APK_PATH" ]; then
@@ -133,20 +138,31 @@ jobs:
           fi
 
           VERSION="${GITHUB_REF_NAME}"
-          RELEASE_APK="app/build/outputs/apk/release/Flipp-${VERSION}.apk"
+          RELEASE_APK="app/build/outputs/apk/release/Flipp-${VERSION}-universal.apk"
           RELEASE_AAB="app/build/outputs/bundle/release/Flipp-${VERSION}.aab"
 
           cp "$APK_PATH" "$RELEASE_APK"
           cp "$AAB_PATH" "$RELEASE_AAB"
 
-          echo "RELEASE_APK=$RELEASE_APK" >> $GITHUB_ENV
-          echo "RELEASE_AAB=$RELEASE_AAB" >> $GITHUB_ENV
+          RELEASE_ASSETS="${RELEASE_APK}"$'\n'"${RELEASE_AAB}"
+          for ABI in arm64-v8a armeabi-v7a x86 x86_64; do
+            ABI_APK="app/build/outputs/apk/release/app-${ABI}-release.apk"
+            if [ -s "$ABI_APK" ]; then
+              NAMED_ABI_APK="app/build/outputs/apk/release/Flipp-${VERSION}-${ABI}.apk"
+              cp "$ABI_APK" "$NAMED_ABI_APK"
+              RELEASE_ASSETS="${RELEASE_ASSETS}"$'\n'"${NAMED_ABI_APK}"
+            fi
+          done
 
-      - name: Upload Release APK
+          echo "RELEASE_ASSETS<<EOF" >> $GITHUB_ENV
+          echo "$RELEASE_ASSETS" >> $GITHUB_ENV
+          echo "EOF" >> $GITHUB_ENV
+
+      - name: Upload Release APKs
         uses: actions/upload-artifact@v4
         with:
-          name: app-release
-          path: app/build/outputs/apk/release/app-release.apk
+          name: app-release-apks
+          path: app/build/outputs/apk/release/*.apk
 
       - name: Upload Release AAB
         uses: actions/upload-artifact@v4
@@ -184,7 +200,5 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          files: |
-            ${{ env.RELEASE_APK }}
-            ${{ env.RELEASE_AAB }}
+          files: ${{ env.RELEASE_ASSETS }}
           generate_release_notes: true

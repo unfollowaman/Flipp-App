@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -172,7 +173,7 @@ private fun RearrangeLayoutToggleOption(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = InkColor,
+                tint = if (selected) InkColor else colors.onSurfaceVariant,
                 modifier = Modifier.size(16.dp)
             )
             Text(
@@ -315,7 +316,7 @@ private fun ProgressivePageThumbnailBox(
         modifier = modifier
             .clip(cornerShape)
             .background(if (hasValidBitmap) Color.White else colors.surfaceContainerLow)
-            .border(1.5.dp, InkColor, cornerShape)
+            .border(1.5.dp, if (hasValidBitmap) InkColor else MaterialTheme.colorScheme.outline, cornerShape)
             .drawWithContent {
                 drawContent()
                 if (!hasValidBitmap && isLoadingPreviews && shimmerPhase >= -0.5f) {
@@ -447,13 +448,13 @@ private fun ProgressivePageThumbnailBox(
                         Icon(
                             imageVector = CandyIcons.Description,
                             contentDescription = null,
-                            tint = InkColor,
+                            tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(24.dp)
                         )
                         Text(
                             text = "Page $originalPageNum",
                             style = FlippTheme.typography.labelSm,
-                            color = InkColor
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -628,7 +629,7 @@ fun RearrangePageListView(
                             Text(
                                 text = "Page $originalPageNum",
                                 style = FlippTheme.typography.titleMd,
-                                color = InkColor
+                                color = if (isLifted) InkColor else MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = when {
@@ -676,7 +677,11 @@ fun RearrangePageListView(
                                             if (positionIndex > 0) colors.candyMint else colors.surfaceContainerLow,
                                             CircleShape
                                         )
-                                        .border(FlippBorders.Ui, InkColor, CircleShape),
+                                        .border(
+                                            FlippBorders.Ui,
+                                            if (positionIndex > 0) InkColor else MaterialTheme.colorScheme.outline,
+                                            CircleShape
+                                        ),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
@@ -705,7 +710,11 @@ fun RearrangePageListView(
                                             if (positionIndex < pageOrderList.lastIndex) colors.candyMint else colors.surfaceContainerLow,
                                             CircleShape
                                         )
-                                        .border(FlippBorders.Ui, InkColor, CircleShape),
+                                        .border(
+                                            FlippBorders.Ui,
+                                            if (positionIndex < pageOrderList.lastIndex) InkColor else MaterialTheme.colorScheme.outline,
+                                            CircleShape
+                                        ),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
@@ -864,26 +873,26 @@ fun RearrangePageGridView(
                                     Box(
                                         modifier = Modifier
                                             .background(colors.surfaceContainerLowest, CircleShape)
-                                            .border(FlippBorders.Compact, InkColor, CircleShape)
+                                            .border(FlippBorders.Compact, MaterialTheme.colorScheme.outline, CircleShape)
                                             .padding(horizontal = 8.dp, vertical = 3.dp)
                                     ) {
                                         Text(
                                             text = "Lifted",
                                             style = FlippTheme.typography.monoSm,
-                                            color = InkColor
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 } else {
                                     Box(
                                         modifier = Modifier
                                             .background(colors.surfaceContainerLow, CircleShape)
-                                            .border(FlippBorders.Compact, InkColor, CircleShape)
+                                            .border(FlippBorders.Compact, MaterialTheme.colorScheme.outline, CircleShape)
                                             .padding(horizontal = 8.dp, vertical = 3.dp)
                                     ) {
                                         Text(
                                             text = "p.$originalPageNum",
                                             style = FlippTheme.typography.monoSm,
-                                            color = InkColor
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
@@ -907,7 +916,7 @@ fun RearrangePageGridView(
                                 Text(
                                     text = "Page $originalPageNum",
                                     style = FlippTheme.typography.titleMd,
-                                    color = InkColor,
+                                    color = if (isLifted) InkColor else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     textAlign = TextAlign.Center
                                 )
@@ -970,7 +979,11 @@ fun RearrangePageGridView(
                                                         if (positionIndex > 0) colors.candyMint else colors.surfaceContainerLow,
                                                         CircleShape
                                                     )
-                                                    .border(FlippBorders.Ui, InkColor, CircleShape),
+                                                    .border(
+                                                        FlippBorders.Ui,
+                                                        if (positionIndex > 0) InkColor else MaterialTheme.colorScheme.outline,
+                                                        CircleShape
+                                                    ),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Icon(
@@ -999,7 +1012,11 @@ fun RearrangePageGridView(
                                                         if (positionIndex < pageOrderList.lastIndex) colors.candyMint else colors.surfaceContainerLow,
                                                         CircleShape
                                                     )
-                                                    .border(FlippBorders.Ui, InkColor, CircleShape),
+                                                    .border(
+                                                        FlippBorders.Ui,
+                                                        if (positionIndex < pageOrderList.lastIndex) InkColor else MaterialTheme.colorScheme.outline,
+                                                        CircleShape
+                                                    ),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Icon(

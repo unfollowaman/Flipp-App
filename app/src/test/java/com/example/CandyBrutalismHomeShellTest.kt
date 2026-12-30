@@ -7,12 +7,14 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -137,14 +139,22 @@ class CandyBrutalismHomeShellTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("My Files").assertExists()
         composeTestRule.onNodeWithTag("files_open_saf_button").assertExists()
+        composeTestRule.onNodeWithTag("files_hub_list")
+            .performScrollToNode(hasTestTag("files_clear_cache_button"))
         composeTestRule.onNodeWithTag("files_clear_cache_button").assertExists()
 
-        // Switch to Settings tab (light-only, no dark mode toggle)
+        // Switch to Settings tab and verify System / Light / Dark appearance chips
         composeTestRule.onNodeWithTag("bottom_nav_settings").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Settings & Privacy").assertExists()
         composeTestRule.onNodeWithTag("settings_clear_cache_button").assertExists()
-        composeTestRule.onNodeWithTag("settings_theme_dark").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("settings_theme_system").assertExists().assertIsSelected()
+        composeTestRule.onNodeWithTag("settings_theme_light").assertExists()
+        composeTestRule.onNodeWithTag("settings_theme_dark").assertExists().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_theme_dark").assertIsSelected()
+        composeTestRule.onNodeWithTag("settings_theme_system").performClick()
+        composeTestRule.waitForIdle()
     }
 
     @Test
@@ -186,25 +196,38 @@ class CandyBrutalismHomeShellTest {
     }
 
     @Test
-    fun filesHubResetsOnDeviceFilterToSessionWhenDocumentPickerCancels() {
+    fun filesHubRendersSessionBadgeAndForwardsFileUriToQuickActionTools() {
+        val sampleUri = android.net.Uri.parse("content://com.example.test/sample.pdf")
+        val sampleFile = com.example.screens.SessionInspectedFile(
+            uri = sampleUri,
+            name = "invoice_q4.pdf",
+            sizeBytes = 1024L,
+            mimeType = "application/pdf",
+            pageCount = 4,
+            thumbnail = null
+        )
+        var launchedTool: Pair<String, android.net.Uri>? = null
+
         composeTestRule.setContent {
             MyApplicationTheme(darkTheme = false) {
                 com.example.screens.FilesHubScreen(
-                    sessionFiles = emptyList(),
+                    sessionFiles = listOf(sampleFile),
                     onFileInspected = {},
                     onRemoveFile = {},
-                    onToolClick = {}
+                    onToolClick = {},
+                    onToolWithFileClick = { toolKey, uri -> launchedTool = toolKey to uri }
                 )
             }
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("files_filter_session").assertIsSelected()
-        composeTestRule.onNodeWithTag("files_filter_device").performClick()
+        composeTestRule.onNodeWithTag("files_session_count_badge").assertExists()
+        composeTestRule.onNodeWithTag("files_filter_device").assertDoesNotExist()
+        composeTestRule.onNodeWithText("invoice_q4.pdf").assertExists()
+        composeTestRule.onNodeWithTag("session_file_action_compress").performClick()
         composeTestRule.waitForIdle()
-        // Under Robolectric without a returning document activity result, cancelling resets selection cleanly
-        composeTestRule.onNodeWithTag("files_filter_session").assertIsSelected()
-        composeTestRule.onNodeWithTag("files_filter_device").assertIsNotSelected()
+
+        org.junit.Assert.assertEquals("compress_pdf" to sampleUri, launchedTool)
     }
 
     @Test

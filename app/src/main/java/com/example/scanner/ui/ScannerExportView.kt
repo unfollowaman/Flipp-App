@@ -113,7 +113,7 @@ fun ScannerExportView(
                 Text(
                     text = "Export & Share",
                     style = FlippTheme.typography.headlineMd,
-                    color = InkColor
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 CandyComicSpark()
             }
@@ -138,7 +138,7 @@ fun ScannerExportView(
                 CandyShadowSurface(
                     modifier = Modifier.fillMaxWidth(),
                     containerColor = colors.candyLavender,
-                    borderColor = InkColor,
+                    borderColor = MaterialTheme.colorScheme.outline,
                     shadowColor = colors.shadow,
                     shadowOffset = FlippShadow.Md,
                     shape = RoundedCornerShape(FlippRadius.Lg)
@@ -195,7 +195,7 @@ fun ScannerExportView(
                 CandyShadowSurface(
                     modifier = Modifier.fillMaxWidth(),
                     containerColor = colors.surfaceContainerLowest,
-                    borderColor = InkColor,
+                    borderColor = MaterialTheme.colorScheme.outline,
                     shadowColor = colors.shadow,
                     shadowOffset = FlippShadow.Sm,
                     shape = RoundedCornerShape(FlippRadius.Md)
@@ -209,7 +209,7 @@ fun ScannerExportView(
                         Text(
                             text = "File Name",
                             style = FlippTheme.typography.labelLg,
-                            color = InkColor
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Box(
                             modifier = Modifier
@@ -217,7 +217,7 @@ fun ScannerExportView(
                                 .sizeIn(minHeight = 48.dp)
                                 .clip(RoundedCornerShape(FlippRadius.Default))
                                 .background(colors.surfaceContainerLow)
-                                .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default))
+                                .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, RoundedCornerShape(FlippRadius.Default))
                                 .padding(horizontal = FlippSpacing.GutterMd, vertical = 12.dp),
                             contentAlignment = Alignment.CenterStart
                         ) {
@@ -225,7 +225,7 @@ fun ScannerExportView(
                                 value = documentName,
                                 onValueChange = onDocumentNameChange,
                                 singleLine = true,
-                                textStyle = FlippTheme.typography.bodyLg.copy(color = InkColor),
+                                textStyle = FlippTheme.typography.bodyLg.copy(color = MaterialTheme.colorScheme.onSurface),
                                 cursorBrush = SolidColor(ShadowPinkColor),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -240,7 +240,7 @@ fun ScannerExportView(
                 CandyShadowSurface(
                     modifier = Modifier.fillMaxWidth(),
                     containerColor = colors.surfaceContainerLowest,
-                    borderColor = InkColor,
+                    borderColor = MaterialTheme.colorScheme.outline,
                     shadowColor = colors.shadow,
                     shadowOffset = FlippShadow.Sm,
                     shape = RoundedCornerShape(FlippRadius.Md)
@@ -254,7 +254,7 @@ fun ScannerExportView(
                         Text(
                             text = "Export Format",
                             style = FlippTheme.typography.labelLg,
-                            color = InkColor
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -352,7 +352,7 @@ fun ScannerExportView(
                     CandyShadowSurface(
                         modifier = Modifier.fillMaxWidth(),
                         containerColor = colors.surfaceContainerLow,
-                        borderColor = InkColor,
+                        borderColor = MaterialTheme.colorScheme.outline,
                         shadowColor = colors.shadow,
                         shadowOffset = FlippShadow.Sm,
                         shape = RoundedCornerShape(FlippRadius.Md)
@@ -366,7 +366,7 @@ fun ScannerExportView(
                             Text(
                                 text = "Share Individual Pages",
                                 style = FlippTheme.typography.labelLg,
-                                color = InkColor
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             pages.forEachIndexed { idx, page ->
                                 Row(
@@ -377,7 +377,7 @@ fun ScannerExportView(
                                     Text(
                                         text = "Page ${idx + 1} • ${page.sourceLabel}",
                                         style = FlippTheme.typography.bodyMd,
-                                        color = InkColor,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.weight(1f)
                                     )
                                     CandyPillButton(
@@ -385,7 +385,7 @@ fun ScannerExportView(
                                         leadingIcon = Icons.Rounded.Share,
                                         onClick = { onShareIndividualPage(page.id) },
                                         containerColor = colors.surfaceContainerLowest,
-                                        contentColor = InkColor,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
                                         visualHeight = 36.dp,
                                         testTag = "export_share_single_page_${idx + 1}"
                                     )
@@ -400,7 +400,7 @@ fun ScannerExportView(
                     leadingIcon = CandyIcons.CameraAlt,
                     onClick = onStartNewScan,
                     containerColor = colors.surfaceContainerLow,
-                    contentColor = InkColor,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.fillMaxWidth(),
                     testTag = "export_new_session_button"
                 )

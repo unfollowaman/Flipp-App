@@ -192,7 +192,7 @@ fun OpenSourceLicensesScreen(
                                 onClick = { selectedTabIndex = index }
                             ),
                         containerColor = if (isSelected) colors.candyYellow else colors.surfaceContainerLowest,
-                        borderColor = InkColor,
+                        borderColor = MaterialTheme.colorScheme.outline,
                         shadowColor = colors.shadow,
                         shadowOffset = if (isSelected) FlippShadow.Sm else FlippShadow.None,
                         shape = CircleShape
@@ -207,7 +207,7 @@ fun OpenSourceLicensesScreen(
                             Text(
                                 text = tab.label,
                                 style = FlippTheme.typography.labelMd.copy(fontWeight = FontWeight.ExtraBold),
-                                color = InkColor,
+                                color = if (isSelected) InkColor else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -236,7 +236,7 @@ fun OpenSourceLicensesScreen(
                             CandyShadowSurface(
                                 modifier = Modifier.fillMaxWidth(),
                                 containerColor = colors.candyYellow,
-                                borderColor = InkColor,
+                                borderColor = MaterialTheme.colorScheme.outline,
                                 shadowColor = colors.shadow,
                                 shadowOffset = FlippShadow.Md,
                                 shape = RoundedCornerShape(FlippRadius.Xl)
@@ -296,7 +296,7 @@ fun OpenSourceLicensesScreen(
                                             trailingIcon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                             onClick = { openExternalRepositoryUrl(context, repoUrl) },
                                             containerColor = colors.surfaceContainerLowest,
-                                            contentColor = InkColor,
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
                                             visualHeight = 44.dp,
                                             modifier = Modifier.weight(1f),
                                             testTag = "licenses_open_repo_button"

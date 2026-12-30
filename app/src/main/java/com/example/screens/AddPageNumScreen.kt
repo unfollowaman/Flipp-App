@@ -72,30 +72,58 @@ import kotlinx.coroutines.withContext
 private const val ADD_PAGE_NUM_TAG = "AddPageNumScreen"
 
 @Composable
-fun AddPageNumScreen(onBack: () -> Unit) {
+fun AddPageNumScreen(
+    onBack: () -> Unit,
+    initialUri: Uri? = null
+) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
 
-    val workflow = rememberToolWorkflowHost(toolKey = "add_page_num", initialStage = 1)
+    val workflow = rememberToolWorkflowHost(
+        toolKey = "add_page_num",
+        initialStage = if (initialUri != null) 2 else 1
+    )
     // 1: Idle, 2: File Selected & Settings, 3: Processing, 4: Completed, 5: Error
     var stage by workflow.stageState
-    var selectedPdfUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedPdfUriString by rememberSaveable { mutableStateOf(initialUri?.toString()) }
     val selectedPdfUri = remember(selectedPdfUriString) { selectedPdfUriString?.let(Uri::parse) }
-    var fileName by rememberSaveable { mutableStateOf("") }
-    var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
-    var totalPages by rememberSaveable { mutableIntStateOf(1) }
+    var fileName by rememberToolTextState("add_page_num", "fileName", "")
+    var fileSizeStr by rememberToolSessionValueState<String?>("add_page_num", "fileSizeStr", null)
+    var totalPages by rememberToolSessionValueState("add_page_num", "totalPages", 1)
 
     var position by rememberSaveable { mutableStateOf("bottom-center") }
     var startNumStr by rememberSaveable { mutableStateOf("1") }
 
     val progressController = workflow.progressController
     var errorMessage by workflow.errorMessageState
-    var outputSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
-    var savedCount by rememberSaveable { mutableIntStateOf(0) }
+    var outputSizeBytes by rememberToolSessionValueState("add_page_num", "outputSizeBytes", 0L)
+    var savedCount by rememberToolSessionValueState("add_page_num", "savedCount", 0)
 
     val tempPdfFileState = rememberToolScratchArtifactState("add_page_num")
     val tempPdfFile by tempPdfFileState
+
+    LaunchedEffect(initialUri) {
+        if (initialUri != null && fileName.isEmpty()) {
+            selectedPdfUriString = initialUri.toString()
+            withContext(Dispatchers.IO) {
+                val resolvedName = FileUtils.getFileName(context, initialUri)
+                val resolvedSize = FileUtils.getFileSizeString(context, initialUri)
+                val pages = try {
+                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    1
+                }
+                withContext(Dispatchers.Main) {
+                    fileName = resolvedName
+                    fileSizeStr = resolvedSize
+                    totalPages = pages
+                }
+            }
+        }
+    }
 
     LaunchedEffect(stage, tempPdfFile) {
         workflow.reconcileAfterRestore(hasSelectedInput = selectedPdfUri != null)
@@ -323,11 +351,14 @@ fun AddPageNumScreen(onBack: () -> Unit) {
                             singleLine = true,
                             shape = RoundedCornerShape(FlippRadius.Default),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = InkColor,
-                                unfocusedBorderColor = InkColor,
+                                focusedBorderColor = MaterialTheme.colorScheme.outline,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                                 errorBorderColor = MaterialTheme.colorScheme.error,
                                 focusedContainerColor = colors.surfaceContainerLow,
-                                unfocusedContainerColor = colors.surfaceContainerLow
+                                unfocusedContainerColor = colors.surfaceContainerLow,
+                                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                cursorColor = MaterialTheme.colorScheme.primary
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -395,7 +426,7 @@ fun AddPageNumScreen(onBack: () -> Unit) {
                                                 Text(
                                                     text = label,
                                                     style = FlippTheme.typography.labelMd,
-                                                    color = InkColor,
+                                                    color = if (selected) InkColor else MaterialTheme.colorScheme.onSurface,
                                                     textAlign = TextAlign.Center
                                                 )
                                             }

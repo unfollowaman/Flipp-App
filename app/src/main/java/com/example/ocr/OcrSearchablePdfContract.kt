@@ -1,5 +1,6 @@
 package com.example.ocr
 
+import com.example.pdfengine.PdfBoxEngineRuntime
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
@@ -115,18 +116,16 @@ object PdfBoxSearchableTextOverlay : PdfSearchableTextLayerBuilder {
 
     private fun filterWinAnsi(font: PDType1Font, text: String): String {
         val sb = StringBuilder(text.length)
-        for (ch in text) {
-            if (ch == '\n' || ch == '\r') {
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            val charCount = Character.charCount(cp)
+            if (cp == '\n'.code || cp == '\r'.code) {
                 sb.append(' ')
-                continue
+            } else if (PdfBoxEngineRuntime.canEncodeCodePoint(font, cp)) {
+                sb.appendCodePoint(cp)
             }
-            val ok = try {
-                font.encode(ch.toString())
-                true
-            } catch (_: Exception) {
-                false
-            }
-            if (ok) sb.append(ch)
+            i += charCount
         }
         return sb.toString().trim()
     }

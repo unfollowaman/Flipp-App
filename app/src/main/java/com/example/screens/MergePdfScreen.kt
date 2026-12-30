@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -392,7 +393,7 @@ fun MergePdfScreen(
                     Text(
                         text = "Document order",
                         style = FlippTheme.typography.titleLg,
-                        color = InkColor
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Box(
                         modifier = Modifier
@@ -410,6 +411,8 @@ fun MergePdfScreen(
 
                 if (canReorder) {
                     val hintBg = if (liftedIndex != null) colors.candyYellow else colors.surfaceContainerLow
+                    val hintBorder = if (liftedIndex != null) InkColor else colors.border
+                    val hintTextColor = if (liftedIndex != null) InkColor else MaterialTheme.colorScheme.onSurface
                     val hintText = if (liftedIndex != null) {
                         val liftedNum = String.format(Locale.US, "%02d", liftedIndex + 1)
                         "Moving #$liftedNum — drag or tap any position to place"
@@ -420,7 +423,7 @@ fun MergePdfScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(hintBg, RoundedCornerShape(FlippRadius.Default))
-                            .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default))
+                            .border(FlippBorders.Ui, hintBorder, RoundedCornerShape(FlippRadius.Default))
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                             .testTag("merge_reorder_hint"),
                         verticalAlignment = Alignment.CenterVertically,
@@ -434,20 +437,20 @@ fun MergePdfScreen(
                             Icon(
                                 imageVector = CandyIcons.SwapVert,
                                 contentDescription = null,
-                                tint = InkColor,
+                                tint = hintTextColor,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = hintText,
                                 style = FlippTheme.typography.labelMd,
-                                color = InkColor
+                                color = hintTextColor
                             )
                         }
                         if (liftedIndex != null && draggingItemId == null) {
                             Text(
                                 text = "Tap tile to drop",
                                 style = FlippTheme.typography.labelSm,
-                                color = colors.onSurfaceVariant,
+                                color = InkColor,
                                 modifier = Modifier.padding(start = 8.dp)
                             )
                         }
@@ -528,6 +531,7 @@ fun MergePdfScreen(
                                 }
                             }
 
+                            val cardContentColor = if (isLifted) InkColor else MaterialTheme.colorScheme.onSurface
                             val cardBg = when {
                                 isLifted -> colors.candyYellow
                                 isTargetSlot -> colors.surfaceContainerLow
@@ -677,14 +681,14 @@ fun MergePdfScreen(
                                             Text(
                                                 text = numberLabel,
                                                 style = FlippTheme.typography.monoSm,
-                                                color = InkColor
+                                                color = if (isLifted) MaterialTheme.colorScheme.onSurface else InkColor
                                             )
                                         }
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = displayName,
                                                 style = FlippTheme.typography.titleMd,
-                                                color = InkColor,
+                                                color = cardContentColor,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -755,7 +759,7 @@ fun MergePdfScreen(
                                                     Icon(
                                                         imageVector = CandyIcons.DragHandle,
                                                         contentDescription = null,
-                                                        tint = InkColor,
+                                                        tint = cardContentColor,
                                                         modifier = Modifier.size(20.dp)
                                                     )
                                                 }
@@ -783,7 +787,7 @@ fun MergePdfScreen(
                                             Icon(
                                                 imageVector = Icons.Rounded.Close,
                                                 contentDescription = "Remove file ${index + 1}",
-                                                tint = InkColor
+                                                tint = cardContentColor
                                             )
                                         }
                                     }
@@ -798,7 +802,7 @@ fun MergePdfScreen(
                     leadingIcon = Icons.Rounded.Add,
                     onClick = { filePicker.launch(arrayOf("application/pdf")) },
                     containerColor = colors.surfaceContainerLowest,
-                    contentColor = InkColor,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.fillMaxWidth(),
                     testTag = "add_more_pdfs_button"
                 )

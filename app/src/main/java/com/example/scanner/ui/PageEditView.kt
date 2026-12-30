@@ -131,7 +131,7 @@ fun PageEditView(
                 Text(
                     text = "Adjust Page",
                     style = FlippTheme.typography.titleLg,
-                    color = InkColor
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = page.sourceLabel,
@@ -260,7 +260,7 @@ fun PageEditView(
                 leadingIcon = Icons.Rounded.Refresh,
                 onClick = onRevertOriginal,
                 containerColor = colors.surfaceContainerLow,
-                contentColor = InkColor,
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 testTag = "page_edit_revert_button"
             )
             CandyPillButton(
@@ -288,7 +288,7 @@ private fun PagePreviewCanvasPane(
     CandyShadowSurface(
         modifier = Modifier.fillMaxSize(),
         containerColor = colors.surfaceContainerLow,
-        borderColor = InkColor,
+        borderColor = MaterialTheme.colorScheme.outline,
         shadowColor = colors.shadow,
         shadowOffset = FlippShadow.Sm,
         shape = RoundedCornerShape(FlippRadius.Lg)
@@ -502,7 +502,7 @@ private fun PageEditControlsPane(
         CandyShadowSurface(
             modifier = Modifier.fillMaxWidth(),
             containerColor = colors.surfaceContainerLowest,
-            borderColor = InkColor,
+            borderColor = MaterialTheme.colorScheme.outline,
             shadowColor = colors.shadow,
             shadowOffset = FlippShadow.Sm,
             shape = RoundedCornerShape(FlippRadius.Md)
@@ -536,7 +536,7 @@ private fun PageEditControlsPane(
                         text = "Full Frame",
                         onClick = onFullFrameQuad,
                         containerColor = colors.surfaceContainerLow,
-                        contentColor = InkColor,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         visualHeight = 40.dp,
                         modifier = Modifier.weight(1f),
                         testTag = "crop_full_frame_button"
@@ -548,7 +548,7 @@ private fun PageEditControlsPane(
         CandyShadowSurface(
             modifier = Modifier.fillMaxWidth(),
             containerColor = colors.surfaceContainerLowest,
-            borderColor = InkColor,
+            borderColor = MaterialTheme.colorScheme.outline,
             shadowColor = colors.shadow,
             shadowOffset = FlippShadow.Sm,
             shape = RoundedCornerShape(FlippRadius.Md)
@@ -562,7 +562,7 @@ private fun PageEditControlsPane(
                 Text(
                     text = "Enhancement Preset",
                     style = FlippTheme.typography.labelLg,
-                    color = InkColor
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -635,7 +635,7 @@ private fun AdjustmentSliderRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = label, style = FlippTheme.typography.labelMd, color = InkColor)
+            Text(text = label, style = FlippTheme.typography.labelMd, color = MaterialTheme.colorScheme.onSurface)
             Text(text = valueText, style = FlippTheme.typography.monoSm, color = colors.onSurfaceVariant)
         }
         Slider(
@@ -643,7 +643,7 @@ private fun AdjustmentSliderRow(
             onValueChange = onValueChange,
             valueRange = valueRange,
             colors = SliderDefaults.colors(
-                thumbColor = InkColor,
+                thumbColor = MaterialTheme.colorScheme.onSurface,
                 activeTrackColor = colors.shadowPink,
                 inactiveTrackColor = colors.surfaceContainer
             ),

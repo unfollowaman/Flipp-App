@@ -570,7 +570,7 @@ private fun QuickMenuActionRow(
                         .size(14.dp)
                         .clip(CircleShape)
                         .background(accent)
-                        .border(1.5.dp, InkColor, CircleShape)
+                        .border(1.5.dp, MaterialTheme.colorScheme.outline, CircleShape)
                 )
                 Text(
                     text = label,

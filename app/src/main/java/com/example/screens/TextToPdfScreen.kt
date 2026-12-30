@@ -93,8 +93,8 @@ fun TextToPdfScreen(onBack: () -> Unit) {
 
     val progressController = workflow.progressController
     var errorMessage by workflow.errorMessageState
-    var outputSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
-    var savedCount by rememberSaveable { mutableIntStateOf(0) }
+    var outputSizeBytes by rememberToolSessionValueState("text_pdf", "outputSizeBytes", 0L)
+    var savedCount by rememberToolSessionValueState("text_pdf", "savedCount", 0)
 
     val tempPdfFileState = rememberToolScratchArtifactState("text_pdf")
     val tempPdfFile by tempPdfFileState
@@ -273,7 +273,7 @@ fun TextToPdfScreen(onBack: () -> Unit) {
                         Text(
                             text = "Text to PDF",
                             style = FlippTheme.typography.displayLgMobile,
-                            color = InkColor,
+                            color = MaterialTheme.colorScheme.onSurface,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.padding(horizontal = FlippSpacing.GutterXs)
                         )
@@ -327,10 +327,13 @@ fun TextToPdfScreen(onBack: () -> Unit) {
                                 .semantics { contentDescription = "Text content for PDF" },
                             shape = RoundedCornerShape(FlippRadius.Default),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = InkColor,
-                                unfocusedBorderColor = InkColor,
+                                focusedBorderColor = colors.border,
+                                unfocusedBorderColor = colors.border,
                                 focusedContainerColor = colors.surfaceContainerLow,
-                                unfocusedContainerColor = colors.surfaceContainerLow
+                                unfocusedContainerColor = colors.surfaceContainerLow,
+                                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                cursorColor = MaterialTheme.colorScheme.primary
                             )
                         )
 
@@ -445,11 +448,14 @@ fun TextToPdfScreen(onBack: () -> Unit) {
                                 singleLine = true,
                                 shape = RoundedCornerShape(FlippRadius.Default),
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = InkColor,
-                                    unfocusedBorderColor = InkColor,
+                                    focusedBorderColor = colors.border,
+                                    unfocusedBorderColor = colors.border,
                                     errorBorderColor = MaterialTheme.colorScheme.error,
                                     focusedContainerColor = colors.surfaceContainerLow,
-                                    unfocusedContainerColor = colors.surfaceContainerLow
+                                    unfocusedContainerColor = colors.surfaceContainerLow,
+                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    cursorColor = MaterialTheme.colorScheme.primary
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -546,7 +552,7 @@ private fun TextOptionPillRow(
                     Text(
                         text = label,
                         style = FlippTheme.typography.labelMd,
-                        color = InkColor,
+                        color = if (selected) InkColor else MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center
                     )
                 }

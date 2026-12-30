@@ -115,6 +115,7 @@ fun ProtectPdfScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val colors = FlippTheme.colors
 
     val workflow = rememberToolWorkflowHost(
         toolKey = "protect_pdf",
@@ -124,9 +125,9 @@ fun ProtectPdfScreen(
     var stage by workflow.stageState
     var selectedPdfUriString by rememberSaveable { mutableStateOf(initialUri?.toString()) }
     val selectedPdfUri = remember(selectedPdfUriString) { selectedPdfUriString?.let(Uri::parse) }
-    var fileName by rememberSaveable { mutableStateOf("") }
-    var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
-    var totalPages by rememberSaveable { mutableIntStateOf(1) }
+    var fileName by rememberToolTextState("protect_pdf", "fileName")
+    var fileSizeStr by rememberToolSessionValueState<String?>("protect_pdf", "fileSizeStr", null)
+    var totalPages by rememberToolSessionValueState("protect_pdf", "totalPages", 1)
     var savedNotice by workflow.savedNoticeState
 
     // Keep sensitive PDF passwords strictly volatile (never stored in SavedStateHandle or Bundle)
@@ -381,7 +382,7 @@ fun ProtectPdfScreen(
                             Text(
                                 text = "Document password",
                                 style = FlippTheme.typography.labelLg,
-                                color = InkColor
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             OutlinedTextField(
                                 value = password,
@@ -411,18 +412,18 @@ fun ProtectPdfScreen(
                                         Icon(
                                             imageVector = if (isPasswordVisible) CandyIcons.VisibilityOff else CandyIcons.Visibility,
                                             contentDescription = if (isPasswordVisible) "Hide password" else "Show password",
-                                            tint = InkColor
+                                            tint = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 },
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = LightSurfaceContainerLow,
-                                    unfocusedContainerColor = LightSurfaceContainerLow,
-                                    focusedBorderColor = InkColor,
-                                    unfocusedBorderColor = InkColor,
-                                    focusedTextColor = InkColor,
-                                    unfocusedTextColor = InkColor,
-                                    cursorColor = InkColor
+                                    focusedContainerColor = colors.surfaceContainerLow,
+                                    unfocusedContainerColor = colors.surfaceContainerLow,
+                                    focusedBorderColor = colors.border,
+                                    unfocusedBorderColor = colors.border,
+                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    cursorColor = MaterialTheme.colorScheme.primary
                                 )
                             )
                         }
@@ -431,7 +432,7 @@ fun ProtectPdfScreen(
                             Text(
                                 text = "Confirm password",
                                 style = FlippTheme.typography.labelLg,
-                                color = InkColor
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             OutlinedTextField(
                                 value = confirmPassword,
@@ -454,13 +455,13 @@ fun ProtectPdfScreen(
                                     .testTag("protect_confirm_password_input")
                                     .semantics { contentDescription = "Confirm encryption password" },
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = LightSurfaceContainerLow,
-                                    unfocusedContainerColor = LightSurfaceContainerLow,
-                                    focusedBorderColor = InkColor,
-                                    unfocusedBorderColor = InkColor,
-                                    focusedTextColor = InkColor,
-                                    unfocusedTextColor = InkColor,
-                                    cursorColor = InkColor
+                                    focusedContainerColor = colors.surfaceContainerLow,
+                                    unfocusedContainerColor = colors.surfaceContainerLow,
+                                    focusedBorderColor = colors.border,
+                                    unfocusedBorderColor = colors.border,
+                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    cursorColor = MaterialTheme.colorScheme.primary
                                 )
                             )
                         }
@@ -484,20 +485,24 @@ fun ProtectPdfScreen(
                             Text(
                                 text = "Strength",
                                 style = FlippTheme.typography.labelMd,
-                                color = InkColor
+                                color = MaterialTheme.colorScheme.onSurface
                             )
+                            val isStrengthEmpty = strength == PasswordStrengthLevel.EMPTY
+                            val badgeBg = if (isStrengthEmpty) colors.surfaceContainerLow else strength.badgeColor
+                            val badgeBorder = if (isStrengthEmpty) colors.border else InkColor
+                            val badgeText = if (isStrengthEmpty) MaterialTheme.colorScheme.onSurface else InkColor
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(strength.badgeColor)
-                                    .border(2.dp, InkColor, CircleShape)
+                                    .background(badgeBg)
+                                    .border(2.dp, badgeBorder, CircleShape)
                                     .padding(horizontal = 12.dp, vertical = 4.dp)
                                     .testTag("protect_strength_badge")
                             ) {
                                 Text(
                                     text = strength.label,
                                     style = FlippTheme.typography.labelSm.copy(fontWeight = FontWeight.Bold),
-                                    color = InkColor
+                                    color = badgeText
                                 )
                             }
                         }

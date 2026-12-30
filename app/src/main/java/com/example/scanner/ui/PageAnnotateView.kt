@@ -145,7 +145,7 @@ fun PageAnnotateView(
                     Icon(
                         imageVector = CandyIcons.Undo,
                         contentDescription = "Undo annotation",
-                        tint = if (page.annotations.canUndo) InkColor else colors.outlineVariant
+                        tint = if (page.annotations.canUndo) MaterialTheme.colorScheme.onSurface else colors.outlineVariant
                     )
                 }
                 IconButton(
@@ -158,7 +158,7 @@ fun PageAnnotateView(
                     Icon(
                         imageVector = CandyIcons.Redo,
                         contentDescription = "Redo annotation",
-                        tint = if (page.annotations.canRedo) InkColor else colors.outlineVariant
+                        tint = if (page.annotations.canRedo) MaterialTheme.colorScheme.onSurface else colors.outlineVariant
                     )
                 }
                 IconButton(
@@ -193,7 +193,7 @@ fun PageAnnotateView(
                 .fillMaxWidth()
                 .padding(horizontal = FlippSpacing.PageMargin),
             containerColor = colors.surfaceContainerLow,
-            borderColor = InkColor,
+            borderColor = MaterialTheme.colorScheme.outline,
             shadowColor = colors.shadow,
             shadowOffset = FlippShadow.Sm,
             shape = RoundedCornerShape(FlippRadius.Lg)
@@ -324,7 +324,7 @@ fun PageAnnotateView(
                 .fillMaxWidth()
                 .padding(FlippSpacing.PageMargin),
             containerColor = colors.surfaceContainerLowest,
-            borderColor = InkColor,
+            borderColor = MaterialTheme.colorScheme.outline,
             shadowColor = colors.shadow,
             shadowOffset = FlippShadow.Sm,
             shape = RoundedCornerShape(FlippRadius.Md)
@@ -386,7 +386,7 @@ fun PageAnnotateView(
                                     .background(Color(colorArgb))
                                     .border(
                                         width = if (isSelected) 3.dp else FlippBorders.Ui,
-                                        color = if (isSelected) colors.shadowPink else InkColor,
+                                        color = if (isSelected) colors.shadowPink else MaterialTheme.colorScheme.outline,
                                         shape = CircleShape
                                     )
                             )
@@ -403,14 +403,14 @@ fun PageAnnotateView(
                     Text(
                         text = "Size",
                         style = FlippTheme.typography.labelMd,
-                        color = InkColor
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Slider(
                         value = activeWidthRatio.coerceIn(0.004f, 0.045f),
                         onValueChange = onWidthRatioChanged,
                         valueRange = 0.004f..0.045f,
                         colors = SliderDefaults.colors(
-                            thumbColor = InkColor,
+                            thumbColor = MaterialTheme.colorScheme.onSurface,
                             activeTrackColor = colors.shadowPink,
                             inactiveTrackColor = colors.surfaceContainer
                         ),

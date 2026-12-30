@@ -71,7 +71,7 @@ fun CandyPrivacyDetailsSection() {
         CandyShadowSurface(
             modifier = Modifier.fillMaxWidth(),
             containerColor = colors.candyLavender,
-            borderColor = InkColor,
+            borderColor = MaterialTheme.colorScheme.outline,
             shadowColor = colors.shadow,
             shadowOffset = FlippShadow.Md,
             shape = RoundedCornerShape(FlippRadius.Xl)
@@ -184,7 +184,7 @@ fun CandyPrivacyDetailsSection() {
                         leadingIcon = CandyIcons.ShieldCheck,
                         onClick = { openExternalRepositoryUrl(context, privacyPolicyUrl) },
                         containerColor = colors.surfaceContainerLow,
-                        contentColor = InkColor,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         shadowOffset = FlippShadow.Sm,
                         visualHeight = 44.dp,
                         modifier = Modifier.weight(1f),
@@ -216,14 +216,14 @@ fun CandyPrivacyDetailsSection() {
         AlertDialog(
             onDismissRequest = { showPrivacyDialog = false },
             containerColor = colors.surfaceContainerLowest,
-            titleContentColor = InkColor,
-            textContentColor = InkColor,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.testTag("privacy_policy_dialog"),
             title = {
                 Text(
                     text = "Flipp Privacy Policy",
                     style = FlippTheme.typography.headlineMd,
-                    color = InkColor
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             },
             text = {

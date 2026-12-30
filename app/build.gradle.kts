@@ -4,28 +4,33 @@ plugins {
   // alias(libs.plugins.roborazzi) // Skip test-only screenshot plugin during assembleDebug
 }
 
+val resolvedVersionCode: Int = run {
+  val rawProp = if (providers.gradleProperty("versionCode").isPresent) {
+    providers.gradleProperty("versionCode").get()
+  } else {
+    findProperty("versionCode")?.toString()
+  }
+
+  if (rawProp == null) {
+    1
+  } else {
+    val code = rawProp.toIntOrNull()
+      ?: throw GradleException("Invalid versionCode '$rawProp': must be a positive integer within 1..2147483647.")
+    if (code <= 0) {
+      throw GradleException("Invalid versionCode '$rawProp': must be a positive integer within 1..2147483647.")
+    }
+    code
+  }
+}
+
+val enableAbiSplits = gradle.startParameter.taskNames.any { task ->
+  task.contains("Release", ignoreCase = true) ||
+    task.contains("R8Validation", ignoreCase = true)
+}
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
-
-  val resolvedVersionCode: Int = run {
-    val rawProp = if (providers.gradleProperty("versionCode").isPresent) {
-      providers.gradleProperty("versionCode").get()
-    } else {
-      findProperty("versionCode")?.toString()
-    }
-
-    if (rawProp == null) {
-      1
-    } else {
-      val code = rawProp.toIntOrNull()
-        ?: throw GradleException("Invalid versionCode '$rawProp': must be a positive integer within 1..2147483647.")
-      if (code <= 0) {
-        throw GradleException("Invalid versionCode '$rawProp': must be a positive integer within 1..2147483647.")
-      }
-      code
-    }
-  }
 
   val resolvedVersionName: String = run {
     val rawProp = if (providers.gradleProperty("versionName").isPresent) {
@@ -96,6 +101,15 @@ android {
       matchingFallbacks += listOf("debug")
     }
   }
+  splits {
+    abi {
+      isEnable = enableAbiSplits
+      reset()
+      include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+      isUniversalApk = true
+    }
+  }
+
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11
     targetCompatibility = JavaVersion.VERSION_11
@@ -105,6 +119,29 @@ android {
     buildConfig = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
+}
+
+val abiVersionCodes = mapOf(
+  "armeabi-v7a" to 1,
+  "arm64-v8a" to 2,
+  "x86" to 3,
+  "x86_64" to 4
+)
+
+androidComponents {
+  onVariants { variant ->
+    if (enableAbiSplits) {
+      variant.outputs.forEach { output ->
+        val abiFilter = output.filters.find {
+          it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI
+        }
+        val abiCode = abiFilter?.identifier?.let { abiVersionCodes[it] }
+        if (abiCode != null) {
+          output.versionCode.set(abiCode * 100_000_000 + resolvedVersionCode)
+        }
+      }
+    }
+  }
 }
 
 

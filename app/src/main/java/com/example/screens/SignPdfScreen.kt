@@ -63,9 +63,9 @@ fun SignPdfScreen(
     var stage by workflow.stageState
     var selectedPdfUriString by rememberSaveable { mutableStateOf(initialUri?.toString()) }
     val selectedPdfUri = remember(selectedPdfUriString) { selectedPdfUriString?.let(Uri::parse) }
-    var pdfFileName by rememberSaveable { mutableStateOf("document.pdf") }
-    var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
-    var totalPages by rememberSaveable { mutableIntStateOf(1) }
+    var pdfFileName by rememberToolTextState("sign_pdf", "pdfFileName", "document.pdf")
+    var fileSizeStr by rememberToolSessionValueState<String?>("sign_pdf", "fileSizeStr", null)
+    var totalPages by rememberToolSessionValueState("sign_pdf", "totalPages", 1)
     var currentPageIndex by rememberSaveable { mutableIntStateOf(1) }
     var pageThumb by remember { mutableStateOf<Bitmap?>(null) }
     var viewportMaxEdgePx by remember { mutableIntStateOf(0) }
@@ -94,13 +94,15 @@ fun SignPdfScreen(
     // Upload mode (owned by ToolSessionViewModel across configuration changes)
     var uploadedSignatureBitmap by rememberToolBitmapState("sign_pdf", "uploaded_sig")
 
-    // Session-only saved signatures (D8 Option A — in-memory only, zero DB)
-    val sessionSignatures = remember {
-        mutableStateListOf(
+    // Session-only saved signatures (owned by ToolSessionViewModel across rotation — zero DB)
+    val sessionSignatures by rememberToolSessionValueState(
+        toolKey = "sign_pdf",
+        fieldKey = "session_signatures",
+        initialValue = mutableStateListOf(
             SessionSignaturePreset(id = "full_name", label = "Full Name", mode = "TYPE", typedText = "Alex Morgan"),
             SessionSignaturePreset(id = "initials", label = "Initials", mode = "TYPE", typedText = "A.M.")
         )
-    }
+    )
     var selectedPresetId by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Draggable placement in normalized [0..1] page coordinates

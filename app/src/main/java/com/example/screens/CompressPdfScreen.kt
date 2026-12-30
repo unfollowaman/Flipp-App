@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -83,12 +84,12 @@ fun CompressPdfScreen(
     // 1: Idle, 2: Ready, 3: Processing, 4: Completed, 5: Error
     var stage by workflow.stageState
     var selectedPdfUri by rememberSaveable { mutableStateOf(initialUri) }
-    var pdfFileName by rememberSaveable { mutableStateOf("") }
-    var originalSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
-    var compressedSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
-    var totalPages by rememberSaveable { mutableIntStateOf(1) }
+    var pdfFileName by rememberToolTextState("compress_pdf", "pdfFileName")
+    var originalSizeBytes by rememberToolSessionValueState("compress_pdf", "originalSizeBytes", 0L)
+    var compressedSizeBytes by rememberToolSessionValueState("compress_pdf", "compressedSizeBytes", 0L)
+    var totalPages by rememberToolSessionValueState("compress_pdf", "totalPages", 1)
     var selectedPresetName by rememberSaveable { mutableStateOf(PdfCompressionPreset.RECOMMENDED.apiLevel) }
-    var optimizedImageCount by rememberSaveable { mutableIntStateOf(0) }
+    var optimizedImageCount by rememberToolSessionValueState("compress_pdf", "optimizedImageCount", 0)
 
     val progressController = workflow.progressController
     var errorMessage by workflow.errorMessageState
@@ -366,7 +367,7 @@ fun CompressPdfScreen(
                         Text(
                             text = "Compression Level",
                             style = FlippTheme.typography.titleLg,
-                            color = InkColor
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = "Choose how aggressively embedded images and internal streams are compressed.",
@@ -387,7 +388,7 @@ fun CompressPdfScreen(
                                     )
                                     .border(
                                         width = if (isSelected) 2.dp else 1.dp,
-                                        color = if (isSelected) InkColor else colors.outlineVariant,
+                                        color = if (isSelected) colors.border else colors.outlineVariant,
                                         shape = RoundedCornerShape(FlippRadius.Md)
                                     )
                                     .selectable(
@@ -405,14 +406,14 @@ fun CompressPdfScreen(
                                 Box(
                                     modifier = Modifier
                                         .size(20.dp)
-                                        .border(2.dp, InkColor, CircleShape)
+                                        .border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
                                         .padding(4.dp)
                                 ) {
                                     if (isSelected) {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .background(InkColor, CircleShape)
+                                                .background(MaterialTheme.colorScheme.onSurface, CircleShape)
                                         )
                                     }
                                 }
@@ -427,7 +428,7 @@ fun CompressPdfScreen(
                                         Text(
                                             text = preset.title,
                                             style = FlippTheme.typography.titleMd,
-                                            color = InkColor
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                         if (preset == PdfCompressionPreset.RECOMMENDED) {
                                             Box(
@@ -512,7 +513,7 @@ fun CompressPdfScreen(
                                     .height(14.dp)
                                     .clip(CircleShape)
                                     .background(colors.surfaceContainerLow, CircleShape)
-                                    .border(FlippBorders.Ui, InkColor, CircleShape)
+                                    .border(FlippBorders.Ui, colors.border, CircleShape)
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -529,7 +530,7 @@ fun CompressPdfScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text("Original Size", style = FlippTheme.typography.bodyMd, color = colors.onSurfaceVariant)
-                                Text(formatByteSize(originalSizeBytes), style = FlippTheme.typography.monoSm, color = InkColor)
+                                Text(formatByteSize(originalSizeBytes), style = FlippTheme.typography.monoSm, color = MaterialTheme.colorScheme.onSurface)
                             }
                         }
                         Row(
@@ -562,7 +563,7 @@ fun CompressPdfScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text("Images Optimized", style = FlippTheme.typography.bodyMd, color = colors.onSurfaceVariant)
-                                Text("$optimizedImageCount", style = FlippTheme.typography.monoSm, color = InkColor)
+                                Text("$optimizedImageCount", style = FlippTheme.typography.monoSm, color = MaterialTheme.colorScheme.onSurface)
                             }
                         }
                     }

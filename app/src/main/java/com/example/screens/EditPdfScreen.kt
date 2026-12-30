@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -91,8 +92,8 @@ fun EditPdfScreen(
     var stage by workflow.stageState
     var selectedPdfUriString by rememberSaveable { mutableStateOf(initialUri?.toString()) }
     val selectedPdfUri = remember(selectedPdfUriString) { selectedPdfUriString?.let(Uri::parse) }
-    var pdfFileName by rememberSaveable { mutableStateOf("") }
-    var totalPages by rememberSaveable { mutableIntStateOf(1) }
+    var pdfFileName by rememberToolTextState("edit_pdf", "pdfFileName")
+    var totalPages by rememberToolSessionValueState("edit_pdf", "totalPages", 1)
     var currentPageIndex by rememberSaveable { mutableIntStateOf(1) }
     var currentPageBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var viewportMaxEdgePx by remember { mutableIntStateOf(0) }
@@ -111,6 +112,9 @@ fun EditPdfScreen(
     }
 
     val annotationState: EditPdfAnnotationViewModel = viewModel()
+    RegisterToolCleanup("edit_pdf") {
+        annotationState.clearAll()
+    }
     val annotationsByPage = annotationState.annotationsByPage
     val currentPageAnnotations = annotationsByPage[currentPageIndex] ?: PageAnnotationSet()
     val strokes = currentPageAnnotations.strokes
@@ -131,11 +135,11 @@ fun EditPdfScreen(
     }
 
     // Selected native PDF text block editing states
-    var selectedTextBlockId by remember(currentPageIndex) { mutableStateOf<String?>(null) }
-    var editingBlockText by remember(currentPageIndex) { mutableStateOf("") }
+    var selectedTextBlockId by rememberSaveable(currentPageIndex) { mutableStateOf<String?>(null) }
+    var editingBlockText by rememberSaveable(currentPageIndex) { mutableStateOf("") }
     var insertNativeMode by rememberSaveable { mutableStateOf(false) }
-    var insertPosition by remember(currentPageIndex) { mutableStateOf<PagePoint?>(null) }
-    var insertTextValue by remember { mutableStateOf("") }
+    var insertPosition by rememberToolSessionValueState<PagePoint?>("edit_pdf", "insert_pos_$currentPageIndex", null)
+    var insertTextValue by rememberToolTextState("edit_pdf", "insert_text_$currentPageIndex")
     var insertFontSizePt by rememberSaveable { mutableFloatStateOf(14f) }
     var insertBold by rememberSaveable { mutableStateOf(false) }
 
@@ -581,7 +585,7 @@ fun EditPdfScreen(
                         Text(
                             text = "Page $currentPageIndex of $totalPages",
                             style = FlippTheme.typography.labelLg,
-                            color = InkColor
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         CandyIconButton(
                             icon = Icons.AutoMirrored.Rounded.ArrowForward,

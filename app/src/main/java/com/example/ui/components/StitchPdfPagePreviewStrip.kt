@@ -165,18 +165,18 @@ fun StitchPdfPagePreviewStrip(
             Text(
                 text = "Page preview",
                 style = FlippTheme.typography.titleMd,
-                color = InkColor
+                color = MaterialTheme.colorScheme.onSurface
             )
             Box(
                 modifier = Modifier
                     .background(colors.surfaceContainerLowest, CircleShape)
-                    .border(FlippBorders.Ui, InkColor, CircleShape)
+                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
                 Text(
                     text = if (totalPages == 1) "1 page" else "All $totalPages pages",
                     style = FlippTheme.typography.labelSm,
-                    color = InkColor
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
         }
@@ -340,7 +340,7 @@ private fun PreviewPageCardBody(
             .fillMaxSize()
             .clip(RoundedCornerShape(14.dp))
             .background(colors.surfaceContainerLowest)
-            .border(FlippBorders.Ui, InkColor, RoundedCornerShape(14.dp))
+            .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
     ) {
         if (thumb != null) {
             Image(

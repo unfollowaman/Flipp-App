@@ -118,6 +118,17 @@ object FlippMotion {
         }
 }
 
+internal fun prefersReducedMotion(context: android.content.Context): Boolean = try {
+    val scale = Settings.Global.getFloat(
+        context.contentResolver,
+        Settings.Global.ANIMATOR_DURATION_SCALE,
+        1f
+    )
+    scale == 0f
+} catch (_: Exception) {
+    false
+}
+
 /**
  * Checks Android's system reduced-motion setting (`ANIMATOR_DURATION_SCALE == 0f`)
  * so tactile press animations, sheets, and progress bars fall back cleanly.
@@ -125,16 +136,5 @@ object FlippMotion {
 @Composable
 fun rememberPrefersReducedMotion(): Boolean {
     val context = LocalContext.current
-    return remember(context) {
-        try {
-            val scale = Settings.Global.getFloat(
-                context.contentResolver,
-                Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f
-            )
-            scale == 0f
-        } catch (_: Exception) {
-            false
-        }
-    }
+    return remember(context) { prefersReducedMotion(context) }
 }

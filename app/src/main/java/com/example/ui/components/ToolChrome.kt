@@ -73,6 +73,7 @@ import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
+import com.example.ui.theme.contentColorForCandyOrSurface
 import com.example.ui.theme.rememberPrefersReducedMotion
 import kotlinx.coroutines.CancellationException
 
@@ -188,7 +189,7 @@ fun StitchToolScaffold(
                             contentDescription = "More options",
                             onClick = { menuExpanded = true },
                             containerColor = colors.surfaceContainerLowest,
-                            contentColor = InkColor,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             shadowOffset = FlippShadow.Sm,
                             visualSize = 44.dp,
                             testTag = "tool_overflow_button"
@@ -198,7 +199,7 @@ fun StitchToolScaffold(
                             onDismissRequest = { menuExpanded = false },
                             modifier = Modifier
                                 .background(colors.surfaceContainerLowest)
-                                .border(FlippBorders.Ui, InkColor, RoundedCornerShape(16.dp))
+                                .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
                         ) {
                             if (onReset != null) {
                                 DropdownMenuItem(
@@ -206,14 +207,14 @@ fun StitchToolScaffold(
                                         Text(
                                             text = resetLabel,
                                             style = FlippTheme.typography.labelLg,
-                                            color = InkColor
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     },
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Rounded.Refresh,
                                             contentDescription = null,
-                                            tint = InkColor,
+                                            tint = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     },
@@ -361,12 +362,15 @@ fun StitchToolEmptyState(
                             .fillMaxWidth()
                             .padding(bottom = 3.dp)
                             .height(12.dp)
-                            .background(colors.candyYellow, CircleShape)
+                            .background(
+                                colors.candyYellow.copy(alpha = if (colors.isDark) 0.28f else 1f),
+                                CircleShape
+                            )
                     )
                     Text(
                         text = title,
                         style = FlippTheme.typography.displayLgMobile,
-                        color = InkColor,
+                        color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = FlippSpacing.GutterXs)
                     )
@@ -442,7 +446,7 @@ fun StitchToolEmptyState(
                             Text(
                                 text = row.title,
                                 style = FlippTheme.typography.titleMd,
-                                color = InkColor
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = row.description,
@@ -484,6 +488,7 @@ fun StitchDashedUploadCard(
                 .offset(x = shadowOffset, y = shadowOffset)
                 .background(colors.shadow, shape)
         )
+        val dashedBorderColor = MaterialTheme.colorScheme.outline
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -493,7 +498,7 @@ fun StitchDashedUploadCard(
                     val strokePx = FlippBorders.Ui.toPx()
                     val half = strokePx / 2f
                     drawRoundRect(
-                        color = InkColor,
+                        color = dashedBorderColor,
                         topLeft = Offset(half, half),
                         size = Size(size.width - strokePx, size.height - strokePx),
                         cornerRadius = CornerRadius(FlippRadius.Xl.toPx()),
@@ -532,7 +537,7 @@ fun StitchDashedUploadCard(
             Text(
                 text = title,
                 style = FlippTheme.typography.titleMd,
-                color = InkColor,
+                color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center
             )
             Text(
@@ -604,7 +609,7 @@ fun StitchSelectedDocumentCard(
                     Text(
                         text = fileName.ifBlank { "document.pdf" },
                         style = FlippTheme.typography.titleLg,
-                        color = InkColor,
+                        color = contentColorForCandyOrSurface(containerColor),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -639,14 +644,14 @@ fun StitchSelectedDocumentCard(
                             if (changePressed) colors.candyYellow else colors.surfaceContainerLow,
                             CircleShape
                         )
-                        .border(FlippBorders.Ui, InkColor, CircleShape)
+                        .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = changeLabel,
                         style = FlippTheme.typography.labelMd,
-                        color = InkColor
+                        color = if (changePressed) InkColor else MaterialTheme.colorScheme.onSurface
                     )
                 }
             }

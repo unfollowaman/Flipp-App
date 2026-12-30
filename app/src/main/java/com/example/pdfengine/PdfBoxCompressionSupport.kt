@@ -11,6 +11,7 @@ import android.net.Uri
 import com.example.PdfCompressionMetrics
 import com.example.PdfCompressionPreset
 import com.example.ScratchFileManager
+import com.example.ScratchOperation
 import com.tom_roush.pdfbox.cos.COSArray
 import com.tom_roush.pdfbox.cos.COSBoolean
 import com.tom_roush.pdfbox.cos.COSName
@@ -47,6 +48,8 @@ internal object PdfBoxCompressionSupport {
     private const val IO_BUFFER_BYTES = 64 * 1024
     private const val MAX_RAW_FLATE_PIXELS = 24_000_000L
     private const val SMALL_JPEG_SKIP_BYTES = 24 * 1024
+    private const val SMALL_NON_IMAGE_IN_MEMORY_BYTES = 256 * 1024L
+    private const val MAX_NON_IMAGE_STREAM_COMPRESS_BYTES = 32L * 1024L * 1024L
     private const val MAX_BATCH_IMAGES = 8
     private const val MAX_BATCH_MEMORY_BUDGET_BYTES = 16L * 1024L * 1024L
 
@@ -173,13 +176,8 @@ internal object PdfBoxCompressionSupport {
                     } else {
                         val streamType = stream.getCOSName(COSName.TYPE)
                         val isSystemStream = streamType == COSName.XREF || streamType == COSName.OBJ_STM
-                        if (!isSystemStream && stream.filters == null && stream.length > 128L) {
-                            val raw = stream.createRawInputStream().use { it.readBytes() }
-                            if (raw.size > 128) {
-                                stream.createOutputStream(COSName.FLATE_DECODE).use { out ->
-                                    out.write(raw)
-                                }
-                            }
+                        if (!isSystemStream && stream.filters == null && stream.length in 129L..MAX_NON_IMAGE_STREAM_COMPRESS_BYTES) {
+                            compressNonImageStreamBounded(stream, operation)
                         }
                     }
                 }
@@ -573,6 +571,75 @@ internal object PdfBoxCompressionSupport {
         } finally {
             if (!finalBitmap.isRecycled) finalBitmap.recycle()
         }
+    }
+
+    private fun compressNonImageStreamBounded(
+        stream: COSStream,
+        operation: ScratchOperation
+    ) {
+        val declaredLen = stream.length
+        if (declaredLen <= 128L || declaredLen > MAX_NON_IMAGE_STREAM_COMPRESS_BYTES) return
+        if (declaredLen <= SMALL_NON_IMAGE_IN_MEMORY_BYTES) {
+            val baos = ByteArrayOutputStream(declaredLen.toInt().coerceAtLeast(128))
+            val actualBytes = stream.createRawInputStream().use { input ->
+                val buf = ByteArray(IO_BUFFER_BYTES.coerceAtMost(declaredLen.toInt().coerceAtLeast(1024)))
+                var total = 0L
+                while (true) {
+                    PdfBoxEngineRuntime.checkNotInterrupted("PDF compression interrupted")
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > SMALL_NON_IMAGE_IN_MEMORY_BYTES) return
+                    baos.write(buf, 0, n)
+                }
+                total
+            }
+            if (actualBytes > 128L) {
+                stream.createOutputStream(COSName.FLATE_DECODE).use { out ->
+                    baos.writeTo(out)
+                }
+            }
+            return
+        }
+
+        val stagedRaw = operation.createTempFile("raw_stream_", ".bin")
+        try {
+            val actualBytes = stream.createRawInputStream().use { input ->
+                FileOutputStream(stagedRaw).use { out ->
+                    copyStreamBufferedBounded(input, out, MAX_NON_IMAGE_STREAM_COMPRESS_BYTES)
+                }
+            }
+            if (actualBytes in 129L..MAX_NON_IMAGE_STREAM_COMPRESS_BYTES) {
+                FileInputStream(stagedRaw).use { input ->
+                    stream.createOutputStream(COSName.FLATE_DECODE).use { out ->
+                        copyStreamBuffered(input, out)
+                    }
+                }
+            }
+        } finally {
+            stagedRaw.delete()
+        }
+    }
+
+    private fun copyStreamBufferedBounded(
+        input: java.io.InputStream,
+        output: OutputStream,
+        maxBytes: Long
+    ): Long {
+        val buf = ByteArray(IO_BUFFER_BYTES)
+        var total = 0L
+        while (true) {
+            PdfBoxEngineRuntime.checkNotInterrupted("PDF compression interrupted")
+            val n = input.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > maxBytes) {
+                return -1L
+            }
+            output.write(buf, 0, n)
+        }
+        output.flush()
+        return total
     }
 
     private fun copyStreamBuffered(input: java.io.InputStream, output: OutputStream): Long {

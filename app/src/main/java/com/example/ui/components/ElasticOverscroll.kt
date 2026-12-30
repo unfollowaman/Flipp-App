@@ -7,8 +7,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -20,25 +18,42 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.nestedScrollModifierNode
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.modifier.ModifierLocalMap
+import androidx.compose.ui.modifier.ModifierLocalModifierNode
+import androidx.compose.ui.modifier.modifierLocalMapOf
+import androidx.compose.ui.modifier.modifierLocalOf
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DelegatingNode
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.prefersReducedMotion
 import com.example.ui.theme.rememberPrefersReducedMotion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -50,6 +65,7 @@ import kotlin.math.sign
 
 private val OvershootOutEasing = CubicBezierEasing(0.05f, 0.7f, 0.25f, 1f)
 private val MaxCrossAxisShadowSlack = 32.dp
+private val DefaultMinFlingVelocity = 180.dp
 
 /**
  * Clips strictly along the vertical scroll bounds `[0, size.height]` while leaving generous
@@ -166,14 +182,20 @@ internal object ElasticOverscrollPhysics {
 
 @Stable
 class ElasticOverscrollState(
-    private val orientation: Orientation,
+    orientation: Orientation,
     private val scope: CoroutineScope,
-    val maxOverscrollPx: Float,
-    val minFlingOvershootVelocityPx: Float,
+    maxOverscrollPx: Float,
+    minFlingOvershootVelocityPx: Float,
     var enabled: Boolean = true,
     var allowStartEdge: Boolean = true,
     var allowEndEdge: Boolean = true
 ) {
+    internal var orientation: Orientation = orientation
+    var maxOverscrollPx: Float = maxOverscrollPx
+        internal set
+    var minFlingOvershootVelocityPx: Float = minFlingOvershootVelocityPx
+        internal set
+
     var offsetPx by mutableFloatStateOf(0f)
         private set
 
@@ -397,6 +419,12 @@ class ElasticOverscrollState(
     }
 }
 
+private class ElasticOverscrollStateHolder {
+    var state: ElasticOverscrollState? = null
+}
+
+private val ModifierLocalElasticOverscrollHolder = modifierLocalOf { ElasticOverscrollStateHolder() }
+
 @Composable
 fun rememberElasticOverscrollState(
     orientation: Orientation,
@@ -433,48 +461,28 @@ fun rememberElasticOverscrollState(
 }
 
 /**
- * Adds elastic touch interruption + nested scroll wiring + GPU `graphicsLayer` translation
- * directly to a `LazyColumn`, `LazyRow`, or `LazyVerticalGrid`.
- * Pair its immediate parent viewport with [Modifier.clipVerticalViewport] or [Modifier.clipHorizontalViewport]
- * so stretched items stay bounded without clipping Neo-Brutalist shadows.
+ * Adds elastic touch interruption + nested scroll wiring + GPU layer translation
+ * directly to a `LazyColumn`, `LazyRow`, or `LazyVerticalGrid` via a zero-overhead `Modifier.Node`.
  */
 fun Modifier.elasticOverscroll(
     orientation: Orientation,
     maxOverscroll: Dp = if (orientation == Orientation.Vertical) 52.dp else 32.dp,
     enabled: Boolean? = null
-): Modifier = composed {
-    val resolvedEnabled = enabled ?: !rememberPrefersReducedMotion()
-    val state = rememberElasticOverscrollState(
-        orientation = orientation,
-        maxOverscroll = maxOverscroll,
-        enabled = resolvedEnabled
-    )
-    this
-        .elasticOverscrollConnection(state)
-        .elasticOverscrollLayer(state, orientation)
-}
+): Modifier = this.then(ElasticOverscrollElement(orientation, maxOverscroll, enabled))
 
 /**
  * Drop-in replacement for `Modifier.verticalScroll(scrollState)` with elastic rubber-band overscroll.
- * Applies `nestedScroll` + touch-catch outside `.verticalScroll` and applies `graphicsLayer` inside
- * `.verticalScroll` so Compose's scrollable container bounds clip cleanly without cutting card shadows.
+ * Applies nested scroll + touch-catch outside `.verticalScroll` and translates inside `.verticalScroll`
+ * using `ModifierLocalModifierNode` with zero `Modifier.composed` allocations.
  */
 fun Modifier.elasticVerticalScroll(
     state: ScrollState,
     maxOverscroll: Dp = 52.dp,
     enabled: Boolean? = null
-): Modifier = composed {
-    val resolvedEnabled = enabled ?: !rememberPrefersReducedMotion()
-    val overscrollState = rememberElasticOverscrollState(
-        orientation = Orientation.Vertical,
-        maxOverscroll = maxOverscroll,
-        enabled = resolvedEnabled
-    )
-    this
-        .elasticOverscrollConnection(overscrollState)
-        .verticalScroll(state)
-        .elasticOverscrollLayer(overscrollState, Orientation.Vertical)
-}
+): Modifier = this
+    .then(ElasticConnectionElement(Orientation.Vertical, maxOverscroll, enabled))
+    .verticalScroll(state)
+    .then(ElasticProvidedLayerElement(Orientation.Vertical))
 
 /**
  * Drop-in replacement for `Modifier.horizontalScroll(scrollState)` with elastic rubber-band overscroll.
@@ -483,44 +491,387 @@ fun Modifier.elasticHorizontalScroll(
     state: ScrollState,
     maxOverscroll: Dp = 32.dp,
     enabled: Boolean? = null
-): Modifier = composed {
-    val resolvedEnabled = enabled ?: !rememberPrefersReducedMotion()
-    val overscrollState = rememberElasticOverscrollState(
-        orientation = Orientation.Horizontal,
-        maxOverscroll = maxOverscroll,
-        enabled = resolvedEnabled
-    )
-    this
-        .elasticOverscrollConnection(overscrollState)
-        .horizontalScroll(state)
-        .elasticOverscrollLayer(overscrollState, Orientation.Horizontal)
-}
+): Modifier = this
+    .then(ElasticConnectionElement(Orientation.Horizontal, maxOverscroll, enabled))
+    .horizontalScroll(state)
+    .then(ElasticProvidedLayerElement(Orientation.Horizontal))
 
 fun Modifier.elasticOverscrollConnection(state: ElasticOverscrollState): Modifier =
-    this
-        .nestedScroll(state.nestedScrollConnection)
-        .pointerInput(state) {
-            awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                state.onTouchDown()
-                do {
-                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                } while (event.changes.any { it.pressed })
-                state.onTouchRelease()
-            }
-        }
+    this.then(ExplicitElasticConnectionElement(state))
 
 fun Modifier.elasticOverscrollLayer(
     state: ElasticOverscrollState,
     orientation: Orientation
-): Modifier = this.graphicsLayer {
-    if (orientation == Orientation.Vertical) {
-        translationY = state.offsetPx
-    } else {
-        translationX = state.offsetPx
-    }
-}
+): Modifier = this.then(ExplicitElasticLayerElement(state, orientation))
 
 fun Modifier.clipVerticalViewport(): Modifier = clip(VerticalViewportClipShape)
 
 fun Modifier.clipHorizontalViewport(): Modifier = clip(HorizontalViewportClipShape)
+
+// -----------------------------------------------------------------------------
+// Modifier.Node Implementations
+// -----------------------------------------------------------------------------
+
+private data class ElasticOverscrollElement(
+    val orientation: Orientation,
+    val maxOverscroll: Dp,
+    val enabled: Boolean?
+) : ModifierNodeElement<ElasticOverscrollNode>() {
+    override fun create(): ElasticOverscrollNode = ElasticOverscrollNode(orientation, maxOverscroll, enabled)
+
+    override fun update(node: ElasticOverscrollNode) {
+        node.updateParams(orientation, maxOverscroll, enabled)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "elasticOverscroll"
+        properties["orientation"] = orientation
+        properties["maxOverscroll"] = maxOverscroll
+        properties["enabled"] = enabled
+    }
+}
+
+private class ElasticOverscrollNode(
+    private var orientation: Orientation,
+    private var maxOverscroll: Dp,
+    private var enabledOverride: Boolean?
+) : DelegatingNode(),
+    CompositionLocalConsumerModifierNode,
+    LayoutModifierNode,
+    PointerInputModifierNode {
+
+    private var state: ElasticOverscrollState? = null
+    private var nestedScrollDelegate: DelegatableNode? = null
+    private var isTouching: Boolean = false
+
+    override fun onAttach() {
+        val density = currentValueOf(LocalDensity)
+        val context = currentValueOf(LocalContext)
+        val maxPx = with(density) { maxOverscroll.toPx() }
+        val minVelPx = with(density) { DefaultMinFlingVelocity.toPx() }
+        val resolvedEnabled = enabledOverride ?: !prefersReducedMotion(context)
+        val created = ElasticOverscrollState(
+            orientation = orientation,
+            scope = coroutineScope,
+            maxOverscrollPx = maxPx,
+            minFlingOvershootVelocityPx = minVelPx,
+            enabled = resolvedEnabled
+        )
+        state = created
+        nestedScrollDelegate = delegate(nestedScrollModifierNode(created.nestedScrollConnection, dispatcher = null))
+    }
+
+    fun updateParams(orientation: Orientation, maxOverscroll: Dp, enabledOverride: Boolean?) {
+        this.orientation = orientation
+        this.maxOverscroll = maxOverscroll
+        this.enabledOverride = enabledOverride
+        val activeState = state ?: return
+        if (!isAttached) return
+        val density = currentValueOf(LocalDensity)
+        val context = currentValueOf(LocalContext)
+        activeState.orientation = orientation
+        activeState.maxOverscrollPx = with(density) { maxOverscroll.toPx() }
+        activeState.minFlingOvershootVelocityPx = with(density) { DefaultMinFlingVelocity.toPx() }
+        val resolvedEnabled = enabledOverride ?: !prefersReducedMotion(context)
+        activeState.enabled = resolvedEnabled
+        if (!resolvedEnabled && activeState.offsetPx != 0f) {
+            activeState.snapToZero()
+        }
+    }
+
+    override fun onPointerEvent(
+        pointerEvent: PointerEvent,
+        pass: PointerEventPass,
+        bounds: IntSize
+    ) {
+        if (pass != PointerEventPass.Initial) return
+        val anyPressed = pointerEvent.changes.any { it.pressed }
+        if (!isTouching && anyPressed) {
+            isTouching = true
+            state?.onTouchDown()
+        } else if (isTouching && !anyPressed) {
+            isTouching = false
+            state?.onTouchRelease()
+        }
+    }
+
+    override fun onCancelPointerInput() {
+        if (isTouching) {
+            isTouching = false
+            state?.onTouchRelease()
+        }
+    }
+
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            val activeState = state
+            val activeOrientation = orientation
+            placeable.placeRelativeWithLayer(0, 0) {
+                val offset = activeState?.offsetPx ?: 0f
+                if (activeOrientation == Orientation.Vertical) {
+                    translationY = offset
+                } else {
+                    translationX = offset
+                }
+            }
+        }
+    }
+
+    override fun onDetach() {
+        isTouching = false
+        state?.cancelAnimation()
+        nestedScrollDelegate?.let { undelegate(it) }
+        nestedScrollDelegate = null
+        state = null
+    }
+}
+
+private data class ElasticConnectionElement(
+    val orientation: Orientation,
+    val maxOverscroll: Dp,
+    val enabled: Boolean?
+) : ModifierNodeElement<ElasticConnectionNode>() {
+    override fun create(): ElasticConnectionNode = ElasticConnectionNode(orientation, maxOverscroll, enabled)
+
+    override fun update(node: ElasticConnectionNode) {
+        node.updateParams(orientation, maxOverscroll, enabled)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "elasticOverscrollConnection"
+        properties["orientation"] = orientation
+        properties["maxOverscroll"] = maxOverscroll
+        properties["enabled"] = enabled
+    }
+}
+
+private class ElasticConnectionNode(
+    private var orientation: Orientation,
+    private var maxOverscroll: Dp,
+    private var enabledOverride: Boolean?
+) : DelegatingNode(),
+    CompositionLocalConsumerModifierNode,
+    PointerInputModifierNode,
+    ModifierLocalModifierNode {
+
+    private val holder = ElasticOverscrollStateHolder()
+    override val providedValues: ModifierLocalMap = modifierLocalMapOf(
+        ModifierLocalElasticOverscrollHolder to holder
+    )
+
+    private var nestedScrollDelegate: DelegatableNode? = null
+    private var isTouching: Boolean = false
+
+    override fun onAttach() {
+        val density = currentValueOf(LocalDensity)
+        val context = currentValueOf(LocalContext)
+        val maxPx = with(density) { maxOverscroll.toPx() }
+        val minVelPx = with(density) { DefaultMinFlingVelocity.toPx() }
+        val resolvedEnabled = enabledOverride ?: !prefersReducedMotion(context)
+        val created = ElasticOverscrollState(
+            orientation = orientation,
+            scope = coroutineScope,
+            maxOverscrollPx = maxPx,
+            minFlingOvershootVelocityPx = minVelPx,
+            enabled = resolvedEnabled
+        )
+        holder.state = created
+        nestedScrollDelegate = delegate(nestedScrollModifierNode(created.nestedScrollConnection, dispatcher = null))
+    }
+
+    fun updateParams(orientation: Orientation, maxOverscroll: Dp, enabledOverride: Boolean?) {
+        this.orientation = orientation
+        this.maxOverscroll = maxOverscroll
+        this.enabledOverride = enabledOverride
+        val activeState = holder.state ?: return
+        if (!isAttached) return
+        val density = currentValueOf(LocalDensity)
+        val context = currentValueOf(LocalContext)
+        activeState.orientation = orientation
+        activeState.maxOverscrollPx = with(density) { maxOverscroll.toPx() }
+        activeState.minFlingOvershootVelocityPx = with(density) { DefaultMinFlingVelocity.toPx() }
+        val resolvedEnabled = enabledOverride ?: !prefersReducedMotion(context)
+        activeState.enabled = resolvedEnabled
+        if (!resolvedEnabled && activeState.offsetPx != 0f) {
+            activeState.snapToZero()
+        }
+    }
+
+    override fun onPointerEvent(
+        pointerEvent: PointerEvent,
+        pass: PointerEventPass,
+        bounds: IntSize
+    ) {
+        if (pass != PointerEventPass.Initial) return
+        val anyPressed = pointerEvent.changes.any { it.pressed }
+        if (!isTouching && anyPressed) {
+            isTouching = true
+            holder.state?.onTouchDown()
+        } else if (isTouching && !anyPressed) {
+            isTouching = false
+            holder.state?.onTouchRelease()
+        }
+    }
+
+    override fun onCancelPointerInput() {
+        if (isTouching) {
+            isTouching = false
+            holder.state?.onTouchRelease()
+        }
+    }
+
+    override fun onDetach() {
+        isTouching = false
+        holder.state?.cancelAnimation()
+        nestedScrollDelegate?.let { undelegate(it) }
+        nestedScrollDelegate = null
+        holder.state = null
+    }
+}
+
+private data class ElasticProvidedLayerElement(
+    val orientation: Orientation
+) : ModifierNodeElement<ElasticProvidedLayerNode>() {
+    override fun create(): ElasticProvidedLayerNode = ElasticProvidedLayerNode(orientation)
+
+    override fun update(node: ElasticProvidedLayerNode) {
+        node.orientation = orientation
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "elasticProvidedLayer"
+        properties["orientation"] = orientation
+    }
+}
+
+private class ElasticProvidedLayerNode(
+    var orientation: Orientation
+) : Modifier.Node(), LayoutModifierNode, ModifierLocalModifierNode {
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints
+    ): MeasureResult {
+        val holder = ModifierLocalElasticOverscrollHolder.current
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            val activeOrientation = orientation
+            placeable.placeRelativeWithLayer(0, 0) {
+                val offset = holder.state?.offsetPx ?: 0f
+                if (activeOrientation == Orientation.Vertical) {
+                    translationY = offset
+                } else {
+                    translationX = offset
+                }
+            }
+        }
+    }
+}
+
+private data class ExplicitElasticConnectionElement(
+    val state: ElasticOverscrollState
+) : ModifierNodeElement<ExplicitElasticConnectionNode>() {
+    override fun create(): ExplicitElasticConnectionNode = ExplicitElasticConnectionNode(state)
+
+    override fun update(node: ExplicitElasticConnectionNode) {
+        node.updateState(state)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "elasticOverscrollConnection"
+    }
+}
+
+private class ExplicitElasticConnectionNode(
+    private var state: ElasticOverscrollState
+) : DelegatingNode(), PointerInputModifierNode {
+    private var nestedScrollDelegate: DelegatableNode? = null
+    private var isTouching: Boolean = false
+
+    override fun onAttach() {
+        nestedScrollDelegate = delegate(nestedScrollModifierNode(state.nestedScrollConnection, dispatcher = null))
+    }
+
+    fun updateState(newState: ElasticOverscrollState) {
+        if (state === newState) return
+        isTouching = false
+        state = newState
+        if (isAttached) {
+            nestedScrollDelegate?.let { undelegate(it) }
+            nestedScrollDelegate = delegate(nestedScrollModifierNode(newState.nestedScrollConnection, dispatcher = null))
+        }
+    }
+
+    override fun onPointerEvent(
+        pointerEvent: PointerEvent,
+        pass: PointerEventPass,
+        bounds: IntSize
+    ) {
+        if (pass != PointerEventPass.Initial) return
+        val anyPressed = pointerEvent.changes.any { it.pressed }
+        if (!isTouching && anyPressed) {
+            isTouching = true
+            state.onTouchDown()
+        } else if (isTouching && !anyPressed) {
+            isTouching = false
+            state.onTouchRelease()
+        }
+    }
+
+    override fun onCancelPointerInput() {
+        if (isTouching) {
+            isTouching = false
+            state.onTouchRelease()
+        }
+    }
+
+    override fun onDetach() {
+        isTouching = false
+        nestedScrollDelegate?.let { undelegate(it) }
+        nestedScrollDelegate = null
+    }
+}
+
+private data class ExplicitElasticLayerElement(
+    val state: ElasticOverscrollState,
+    val orientation: Orientation
+) : ModifierNodeElement<ExplicitElasticLayerNode>() {
+    override fun create(): ExplicitElasticLayerNode = ExplicitElasticLayerNode(state, orientation)
+
+    override fun update(node: ExplicitElasticLayerNode) {
+        node.state = state
+        node.orientation = orientation
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "elasticOverscrollLayer"
+        properties["orientation"] = orientation
+    }
+}
+
+private class ExplicitElasticLayerNode(
+    var state: ElasticOverscrollState,
+    var orientation: Orientation
+) : Modifier.Node(), LayoutModifierNode {
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            val activeState = state
+            val activeOrientation = orientation
+            placeable.placeRelativeWithLayer(0, 0) {
+                val offset = activeState.offsetPx
+                if (activeOrientation == Orientation.Vertical) {
+                    translationY = offset
+                } else {
+                    translationX = offset
+                }
+            }
+        }
+    }
+}

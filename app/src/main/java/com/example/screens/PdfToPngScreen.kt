@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -63,9 +64,9 @@ fun PdfToPngScreen(
     // 1: Idle, 2: Configured, 3: Processing, 4: Completed, 5: Error
     var stage by workflow.stageState
     var selectedPdfUri by rememberSaveable { mutableStateOf(initialUri) }
-    var fileName by rememberSaveable { mutableStateOf("") }
-    var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
-    var totalPages by rememberSaveable { mutableIntStateOf(0) }
+    var fileName by rememberToolTextState("pdf_png", "fileName")
+    var fileSizeStr by rememberToolSessionValueState<String?>("pdf_png", "fileSizeStr", null)
+    var totalPages by rememberToolSessionValueState("pdf_png", "totalPages", 0)
 
     var formatOption by rememberSaveable { mutableStateOf("PNG") } // "PNG" or "JPG"
     var scaleOption by rememberSaveable { mutableIntStateOf(2) } // 1, 2, 3
@@ -301,7 +302,7 @@ fun PdfToPngScreen(
                 Text(
                     text = "Output format",
                     style = FlippTheme.typography.titleLg,
-                    color = InkColor
+                    color = MaterialTheme.colorScheme.onSurface
                 )
 
                 Row(
@@ -338,7 +339,7 @@ fun PdfToPngScreen(
                         Text(
                             text = "Render scale",
                             style = FlippTheme.typography.titleMd,
-                            color = InkColor
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),

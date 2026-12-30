@@ -416,7 +416,7 @@ fun PdfScannerScreen(
                                 text = "Dismiss",
                                 onClick = viewModel::clearError,
                                 containerColor = colors.surfaceContainerLowest,
-                                contentColor = InkColor,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
                                 visualHeight = 36.dp,
                                 testTag = "scanner_error_dismiss_button"
                             )
@@ -440,7 +440,7 @@ fun PdfScannerScreen(
                         .widthIn(max = 320.dp)
                         .padding(FlippSpacing.PageMargin),
                     containerColor = colors.surfaceContainerLowest,
-                    borderColor = InkColor,
+                    borderColor = MaterialTheme.colorScheme.outline,
                     shadowColor = colors.shadow,
                     shadowOffset = FlippShadow.Md,
                     shape = RoundedCornerShape(FlippRadius.Lg)
@@ -454,7 +454,7 @@ fun PdfScannerScreen(
                         Text(
                             text = uiState.busyMessage.ifBlank { "Processing..." },
                             style = FlippTheme.typography.titleMd,
-                            color = InkColor
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         val progress = uiState.progressFraction
                         if (progress != null) {
@@ -479,7 +479,7 @@ fun PdfScannerScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(CircleShape)
-                                    .border(FlippBorders.Ui, InkColor, CircleShape)
+                                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                             )
                             Text(
                                 text = "$pct%",
@@ -498,7 +498,7 @@ fun PdfScannerScreen(
         AlertDialog(
             onDismissRequest = viewModel::dismissDiscardConfirmation,
             containerColor = colors.surfaceContainerLowest,
-            titleContentColor = InkColor,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
             textContentColor = colors.onSurfaceVariant,
             title = {
                 Text(
@@ -530,7 +530,7 @@ fun PdfScannerScreen(
                     text = "Keep Editing",
                     onClick = viewModel::dismissDiscardConfirmation,
                     containerColor = colors.surfaceContainerLow,
-                    contentColor = InkColor,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     visualHeight = 40.dp,
                     testTag = "discard_cancel_button"
                 )
@@ -543,7 +543,7 @@ fun PdfScannerScreen(
         AlertDialog(
             onDismissRequest = viewModel::dismissDeletePageDialog,
             containerColor = colors.surfaceContainerLowest,
-            titleContentColor = InkColor,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
             textContentColor = colors.onSurfaceVariant,
             title = {
                 Text(
@@ -572,7 +572,7 @@ fun PdfScannerScreen(
                     text = "Cancel",
                     onClick = viewModel::dismissDeletePageDialog,
                     containerColor = colors.surfaceContainerLow,
-                    contentColor = InkColor,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     visualHeight = 40.dp,
                     testTag = "delete_page_cancel_button"
                 )

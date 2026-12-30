@@ -105,32 +105,60 @@ internal fun classifyUnlockFailure(
 }
 
 @Composable
-fun UnlockPdfScreen(onBack: () -> Unit) {
+fun UnlockPdfScreen(
+    onBack: () -> Unit,
+    initialUri: Uri? = null
+) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
 
-    val workflow = rememberToolWorkflowHost(toolKey = "unlock_pdf", initialStage = 1)
+    val workflow = rememberToolWorkflowHost(
+        toolKey = "unlock_pdf",
+        initialStage = if (initialUri != null) 2 else 1
+    )
     // 1: Idle, 2: Password Setup, 3: Processing, 4: Completed, 5: Error
     var stage by workflow.stageState
-    var selectedPdfUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedPdfUriString by rememberSaveable { mutableStateOf(initialUri?.toString()) }
     val selectedPdfUri = remember(selectedPdfUriString) { selectedPdfUriString?.let(Uri::parse) }
-    var pdfFileName by rememberSaveable { mutableStateOf("encrypted.pdf") }
-    var pdfFileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
-    var detectedEncrypted by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var pdfFileName by rememberToolTextState("unlock_pdf", "pdfFileName", "encrypted.pdf")
+    var pdfFileSizeStr by rememberToolSessionValueState<String?>("unlock_pdf", "pdfFileSizeStr", null)
+    var detectedEncrypted by rememberToolSessionValueState<Boolean?>("unlock_pdf", "detectedEncrypted", null)
 
     // Keep sensitive PDF passwords strictly in volatile heap memory (never in savedInstanceState)
     var password by remember { mutableStateOf("") }
     var isPasswordVisible by remember { mutableStateOf(false) }
-    var inlinePasswordError by rememberSaveable { mutableStateOf<String?>(null) }
+    var inlinePasswordError by rememberToolSessionValueState<String?>("unlock_pdf", "inlinePasswordError", null)
 
     val progressController = workflow.progressController
     var errorMessage by workflow.errorMessageState
-    var outputSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
-    var savedCount by rememberSaveable { mutableIntStateOf(0) }
+    var outputSizeBytes by rememberToolSessionValueState("unlock_pdf", "outputSizeBytes", 0L)
+    var savedCount by rememberToolSessionValueState("unlock_pdf", "savedCount", 0)
 
     val tempUnlockedFileState = rememberToolScratchArtifactState("unlock_pdf")
     val tempUnlockedFile by tempUnlockedFileState
+
+    LaunchedEffect(initialUri) {
+        if (initialUri != null && pdfFileSizeStr == null) {
+            selectedPdfUriString = initialUri.toString()
+            withContext(Dispatchers.IO) {
+                try {
+                    val name = FileUtils.getFileName(context, initialUri)
+                    val size = FileUtils.getFileSizeString(context, initialUri)
+                    val encrypted = PdfUtils.isPdfEncrypted(context, initialUri)
+                    withContext(Dispatchers.Main) {
+                        pdfFileName = name
+                        pdfFileSizeStr = size
+                        detectedEncrypted = encrypted
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    AppLogger.w(UNLOCK_PDF_TAG, "Unable to inspect initial PDF: ${e.javaClass.simpleName}")
+                }
+            }
+        }
+    }
 
     LaunchedEffect(stage, tempUnlockedFile) {
         workflow.reconcileAfterRestore(hasSelectedInput = selectedPdfUri != null)
@@ -392,17 +420,20 @@ fun UnlockPdfScreen(onBack: () -> Unit) {
                                         } else {
                                             "Show password"
                                         },
-                                        tint = InkColor
+                                        tint = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                             },
                             shape = RoundedCornerShape(FlippRadius.Default),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = InkColor,
-                                unfocusedBorderColor = InkColor,
+                                focusedBorderColor = MaterialTheme.colorScheme.outline,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                                 errorBorderColor = MaterialTheme.colorScheme.error,
                                 focusedContainerColor = colors.surfaceContainerLow,
-                                unfocusedContainerColor = colors.surfaceContainerLow
+                                unfocusedContainerColor = colors.surfaceContainerLow,
+                                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                cursorColor = MaterialTheme.colorScheme.primary
                             )
                         )
 

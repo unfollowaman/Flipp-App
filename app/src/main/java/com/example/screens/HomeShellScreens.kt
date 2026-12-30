@@ -562,7 +562,7 @@ fun CandyHomeScreen(
                             )
                             CandyShadowSurface(
                                 containerColor = colors.candyYellow,
-                                borderColor = InkColor,
+                                borderColor = MaterialTheme.colorScheme.outline,
                                 shadowColor = colors.shadow,
                                 shadowOffsetX = 2.dp,
                                 shadowOffsetY = 3.dp,
@@ -690,7 +690,7 @@ fun CandyHomeScreen(
             CandyShadowSurface(
                 modifier = Modifier.fillMaxWidth(),
                 containerColor = colors.candyLavender,
-                borderColor = InkColor,
+                borderColor = MaterialTheme.colorScheme.outline,
                 shadowColor = colors.shadow,
                 shadowOffset = FlippShadow.Md,
                 shape = RoundedCornerShape(FlippRadius.Xl),
@@ -786,7 +786,7 @@ private fun QuickAccessToolCard(
     CandyShadowSurface(
         modifier = modifier,
         containerColor = tool.candyColor,
-        borderColor = InkColor,
+        borderColor = MaterialTheme.colorScheme.outline,
         shadowColor = colors.shadow,
         shadowOffsetX = 2.dp,
         shadowOffsetY = 4.dp,

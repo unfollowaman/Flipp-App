@@ -59,7 +59,6 @@ import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
-import com.example.ui.theme.LightSurfaceContainerLow
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -137,7 +136,8 @@ internal fun EditPdfLiveCanvasCard(
                         contentDescription = "Undo edit",
                         onClick = onUndo,
                         enabled = canUndo,
-                        containerColor = LightSurfaceContainerLow,
+                        containerColor = FlippTheme.colors.surfaceContainerLow,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         visualSize = 38.dp,
                         testTag = "edit_pdf_undo_button"
                     )
@@ -146,7 +146,8 @@ internal fun EditPdfLiveCanvasCard(
                         contentDescription = "Redo edit",
                         onClick = onRedo,
                         enabled = canRedo,
-                        containerColor = LightSurfaceContainerLow,
+                        containerColor = FlippTheme.colors.surfaceContainerLow,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         visualSize = 38.dp,
                         testTag = "edit_pdf_redo_button"
                     )
@@ -159,7 +160,7 @@ internal fun EditPdfLiveCanvasCard(
                     .aspectRatio(0.75f)
                     .clip(RoundedCornerShape(FlippRadius.Default))
                     .background(MaterialTheme.colorScheme.background)
-                    .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default))
+                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, RoundedCornerShape(FlippRadius.Default))
                     .testTag("edit_pdf_canvas_container")
             ) {
                 val density = LocalDensity.current

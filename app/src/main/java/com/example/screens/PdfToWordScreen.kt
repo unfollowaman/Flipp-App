@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import com.example.ocr.OcrRepository
 import com.example.ocr.OfflineOcrRegistry
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.StitchCompletionCard
@@ -55,7 +57,14 @@ fun PdfToWordScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
-    val ocrAvailable = remember { OfflineOcrRegistry.get().isAvailable }
+    var ocrAvailable by remember { mutableStateOf(OfflineOcrRegistry.get().isAvailable) }
+    LaunchedEffect(context) {
+        if (!ocrAvailable) {
+            ocrAvailable = withContext(Dispatchers.IO) {
+                OcrRepository.isOcrAvailable(context)
+            }
+        }
+    }
 
     val workflow = rememberToolWorkflowHost(
         toolKey = "pdf_word",
@@ -64,9 +73,9 @@ fun PdfToWordScreen(
     // 1: Idle, 2: Ready, 3: Processing, 4: Completed, 5: Error
     var stage by workflow.stageState
     var selectedPdfUri by rememberSaveable { mutableStateOf(initialUri) }
-    var pdfFileName by rememberSaveable { mutableStateOf("") }
-    var pdfFileSize by rememberSaveable { mutableStateOf("") }
-    var totalPages by rememberSaveable { mutableIntStateOf(1) }
+    var pdfFileName by rememberToolTextState("pdf_word", "pdfFileName")
+    var pdfFileSize by rememberToolTextState("pdf_word", "pdfFileSize")
+    var totalPages by rememberToolSessionValueState("pdf_word", "totalPages", 1)
     val progressController = workflow.progressController
     var errorMessage by workflow.errorMessageState
     var savedNotice by workflow.savedNoticeState
@@ -306,7 +315,7 @@ fun PdfToWordScreen(
                         Text(
                             text = "Structural OpenXML (.docx) Export",
                             style = FlippTheme.typography.titleLg,
-                            color = InkColor
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = "Reconstructs headings, styled runs (bold, italic, size), Word tables, bulleted/numbered lists, multi-column order, and embedded images directly on-device.",

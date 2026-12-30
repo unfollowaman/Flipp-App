@@ -20,6 +20,7 @@ import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -36,6 +37,16 @@ internal object PdfBoxEngineRuntime {
     private val initLock = Any()
 
     private val fontBytesCache = ConcurrentHashMap<String, ByteArray>()
+    private const val MAX_CACHED_FONT_MAPS = 16
+    private const val MAX_CODEPOINTS_PER_FONT_CACHE = 4096
+    private val fontEncodabilityCache: MutableMap<PDFont, ConcurrentHashMap<Int, Boolean>> =
+        Collections.synchronizedMap(
+            object : LinkedHashMap<PDFont, ConcurrentHashMap<Int, Boolean>>(MAX_CACHED_FONT_MAPS, 0.75f, true) {
+                override fun removeEldestEntry(
+                    eldest: MutableMap.MutableEntry<PDFont, ConcurrentHashMap<Int, Boolean>>?
+                ): Boolean = size > MAX_CACHED_FONT_MAPS
+            }
+        )
 
     fun ensureInitialized(context: Context) {
         if (!pdfBoxInitialized) {
@@ -273,46 +284,59 @@ internal object PdfBoxEngineRuntime {
 
     fun countEncodableChars(font: PDFont, sample: String): Int {
         var count = 0
-        for (ch in sample) {
-            if (canEncodeChar(font, ch)) count++
+        var i = 0
+        while (i < sample.length) {
+            val cp = sample.codePointAt(i)
+            val charCount = Character.charCount(cp)
+            if (cp == '\n'.code || cp == '\r'.code || cp == '\t'.code || canEncodeCodePoint(font, cp)) {
+                count += charCount
+            }
+            i += charCount
         }
         return count
     }
 
     fun filterEncodableText(font: PDFont, raw: String): String {
         if (raw.isEmpty()) return raw
-        val sb = StringBuilder(raw.length)
+        var sb: StringBuilder? = null
         var i = 0
         while (i < raw.length) {
             val cp = raw.codePointAt(i)
             val charCount = Character.charCount(cp)
-            val str = String(Character.toChars(cp))
-            val encodable = try {
-                font.encode(str)
-                true
-            } catch (_: Exception) {
-                false
-            }
+            val encodable = canEncodeCodePoint(font, cp)
             if (encodable) {
-                sb.append(str)
-            } else if (cp == '\t'.code || cp == '\u00A0'.code) {
-                sb.append(' ')
+                sb?.appendCodePoint(cp)
             } else {
-                sb.append('?')
+                if (sb == null) {
+                    sb = StringBuilder(raw.length)
+                    sb.append(raw, 0, i)
+                }
+                if (cp == '\t'.code || cp == '\u00A0'.code) {
+                    sb.append(' ')
+                } else {
+                    sb.append('?')
+                }
             }
             i += charCount
         }
-        return sb.toString()
+        return sb?.toString() ?: raw
     }
 
-    private fun canEncodeChar(font: PDFont, ch: Char): Boolean {
-        if (ch == '\n' || ch == '\r' || ch == '\t') return true
-        return try {
-            font.encode(ch.toString())
+    internal fun canEncodeCodePoint(font: PDFont, codePoint: Int): Boolean {
+        val perFont = synchronized(fontEncodabilityCache) {
+            fontEncodabilityCache.getOrPut(font) { ConcurrentHashMap() }
+        }
+        perFont[codePoint]?.let { return it }
+        val encoded = try {
+            font.encode(String(Character.toChars(codePoint)))
             true
         } catch (_: Exception) {
             false
         }
+        if (perFont.size < MAX_CODEPOINTS_PER_FONT_CACHE) {
+            perFont.putIfAbsent(codePoint, encoded)
+        }
+        return encoded
     }
 
     fun safeStringWidth(font: PDFont, text: String, fontSize: Float): Float {

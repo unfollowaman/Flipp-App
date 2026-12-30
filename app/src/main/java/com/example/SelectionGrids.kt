@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,8 +35,16 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.components.candyHardShadow
+import com.example.ui.theme.BackgroundColor
 import com.example.ui.theme.BlackColor
+import com.example.ui.theme.BlushPink
 import com.example.ui.theme.CandyYellow
+import com.example.ui.theme.CreamColor
+import com.example.ui.theme.DarkErrorContainer
+import com.example.ui.theme.DarkOnSurface
+import com.example.ui.theme.DropZoneSurface
+import com.example.ui.theme.ErrorBannerBackground
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippMotion
 import com.example.ui.theme.FlippRadius
@@ -47,6 +54,22 @@ import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
 import com.example.ui.theme.WhiteColor
 import com.example.ui.theme.rememberPrefersReducedMotion
+
+@Composable
+internal fun resolveAdaptiveSurface(requested: Color): Color {
+    val colors = FlippTheme.colors
+    if (!colors.isDark) return requested
+    return when (requested) {
+        WhiteColor, BackgroundColor -> colors.surfaceContainerLowest
+        CreamColor, DropZoneSurface -> colors.surfaceContainerLow
+        ErrorBannerBackground, BlushPink -> DarkErrorContainer
+        else -> requested
+    }
+}
+
+internal fun resolveOnSurfaceColor(surface: Color): Color {
+    return if (surface.luminance() > 0.42f) InkColor else DarkOnSurface
+}
 
 @Composable
 fun OptionPill(
@@ -80,7 +103,7 @@ fun OptionPill(
         resolveOnSurfaceColor(resolvedInactiveColor)
     }
 
-    val pressShift by animateDpAsState(
+    val pressShiftState = animateDpAsState(
         targetValue = if (isPressed) FlippMotion.PressTranslation else 0.dp,
         animationSpec = FlippMotion.pressSnapDpSpec(reducedMotion),
         label = "pillPress"
@@ -90,40 +113,38 @@ fun OptionPill(
     val effectiveSubtext = subtext ?: sublabel
 
     Box(
-        modifier = modifier.padding(end = FlippShadow.Sm, bottom = FlippShadow.Sm),
-        propagateMinConstraints = true
-    ) {
-        if (shadowOffset > 0.dp) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .offset(x = shadowOffset, y = shadowOffset)
-                    .background(colors.shadow, shape)
+        modifier = modifier
+            .padding(end = FlippShadow.Sm, bottom = FlippShadow.Sm)
+            .graphicsLayer {
+                val shift = pressShiftState.value
+                translationX = shift.toPx()
+                translationY = shift.toPx()
+            }
+            .candyHardShadow(
+                shape = shape,
+                shadowColor = colors.shadow,
+                baseOffsetX = shadowOffset,
+                baseOffsetY = shadowOffset,
+                enabled = shadowOffset > 0.dp,
+                pressShiftState = pressShiftState
             )
-        }
-        Box(
-            modifier = Modifier
-                .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
-                .heightIn(min = FlippSpacing.MinTouchTarget)
-                .selectable(
-                    selected = selected,
-                    role = Role.RadioButton,
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onClick = {
-                        try {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        } catch (_: Exception) {
-                        }
-                        onClick()
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .heightIn(min = FlippSpacing.MinTouchTarget)
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = {
+                    try {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    } catch (_: Exception) {
                     }
-                )
-                .graphicsLayer {
-                    translationX = pressShift.toPx()
-                    translationY = pressShift.toPx()
+                    onClick()
                 }
-                .clip(shape)
-                .background(currentBg, shape)
+            )
+            .clip(shape)
+            .background(currentBg, shape)
                 .border(
                     FlippBorders.Ui,
                     if (selected && currentBg.luminance() > 0.42f) InkColor else MaterialTheme.colorScheme.outline,
@@ -175,7 +196,6 @@ fun OptionPill(
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -288,41 +308,39 @@ fun PositionGridSelector(
                                 modifier = Modifier
                                     .weight(1f)
                                     .padding(end = FlippShadow.Sm, bottom = FlippShadow.Sm)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .matchParentSize()
-                                        .offset(x = cellShadow, y = cellShadow)
-                                        .background(colors.shadow, cellShape)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = FlippSpacing.MinTouchTarget)
-                                        .selectable(
-                                            selected = isSelected,
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            role = Role.RadioButton,
-                                            onClick = { onPositionSelected(itemKey) }
-                                        )
-                                        .clip(cellShape)
-                                        .background(cellBg, cellShape)
-                                        .border(
-                                            FlippBorders.Ui,
-                                            if (isSelected) InkColor else MaterialTheme.colorScheme.outline,
-                                            cellShape
-                                        )
-                                        .padding(vertical = 12.dp, horizontal = 4.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = FlippTheme.typography.labelSm,
-                                        color = cellText,
-                                        textAlign = TextAlign.Center
+                                    .candyHardShadow(
+                                        shape = cellShape,
+                                        shadowColor = colors.shadow,
+                                        baseOffsetX = cellShadow,
+                                        baseOffsetY = cellShadow,
+                                        enabled = true,
+                                        pressShiftState = null
                                     )
-                                }
+                                    .fillMaxWidth()
+                                    .heightIn(min = FlippSpacing.MinTouchTarget)
+                                    .selectable(
+                                        selected = isSelected,
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        role = Role.RadioButton,
+                                        onClick = { onPositionSelected(itemKey) }
+                                    )
+                                    .clip(cellShape)
+                                    .background(cellBg, cellShape)
+                                    .border(
+                                        FlippBorders.Ui,
+                                        if (isSelected) InkColor else MaterialTheme.colorScheme.outline,
+                                        cellShape
+                                    )
+                                    .padding(vertical = 12.dp, horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = FlippTheme.typography.labelSm,
+                                    color = cellText,
+                                    textAlign = TextAlign.Center
+                                )
                             }
                         }
                     }

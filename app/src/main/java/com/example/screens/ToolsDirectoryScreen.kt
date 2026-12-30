@@ -319,13 +319,13 @@ private fun DirectoryToolCard(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(colors.surfaceContainerLow)
-                            .border(FlippBorders.Compact, InkColor, CircleShape)
+                            .border(FlippBorders.Compact, MaterialTheme.colorScheme.outline, CircleShape)
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Text(
                             text = tool.badge,
                             style = FlippTheme.typography.monoSm,
-                            color = InkColor,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

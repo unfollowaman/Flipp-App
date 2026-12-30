@@ -77,6 +77,7 @@ import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
+import com.example.ui.theme.contentColorForCandyOrSurface
 import com.example.ui.theme.rememberPrefersReducedMotion
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -142,17 +143,19 @@ fun StitchOptionCard(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
+                val contentInk = if (selected) InkColor else MaterialTheme.colorScheme.onSurface
+                val subtitleInk = if (selected) InkColor.copy(alpha = 0.78f) else colors.onSurfaceVariant
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = InkColor,
+                    tint = contentInk,
                     modifier = Modifier.size(26.dp)
                 )
                 Spacer(modifier = Modifier.height(FlippSpacing.GutterSm))
                 Text(
                     text = title,
                     style = FlippTheme.typography.titleMd,
-                    color = InkColor,
+                    color = contentInk,
                     textAlign = TextAlign.Center
                 )
                 if (!subtitle.isNullOrBlank()) {
@@ -160,7 +163,7 @@ fun StitchOptionCard(
                     Text(
                         text = subtitle,
                         style = FlippTheme.typography.labelSm,
-                        color = colors.onSurfaceVariant,
+                        color = subtitleInk,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -329,7 +332,7 @@ fun StitchInlineProgressCard(
                 Text(
                     text = label,
                     style = FlippTheme.typography.labelLg,
-                    color = InkColor,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
                 Row(
@@ -349,7 +352,7 @@ fun StitchInlineProgressCard(
                     Text(
                         text = "$displayPct%",
                         style = FlippTheme.typography.monoSm,
-                        color = if (isComplete) colors.success else InkColor
+                        color = if (isComplete) colors.success else MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -359,7 +362,7 @@ fun StitchInlineProgressCard(
                     .height(14.dp)
                     .clip(CircleShape)
                     .background(colors.surfaceContainerLow, CircleShape)
-                    .border(FlippBorders.Ui, InkColor, CircleShape)
+                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
             ) {
                 val fillFraction = animatedProgress.coerceAtLeast(0.03f)
                 Box(
@@ -498,7 +501,7 @@ fun StitchCompletionCard(
                         leadingIcon = Icons.Rounded.Share,
                         onClick = onShareClick,
                         containerColor = colors.surfaceContainerLowest,
-                        contentColor = InkColor,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(0.8f),
                         testTag = "completion_share_button"
                     )
@@ -508,7 +511,7 @@ fun StitchCompletionCard(
                     leadingIcon = Icons.Rounded.Refresh,
                     onClick = onResetClick,
                     containerColor = colors.surfaceContainerLowest,
-                    contentColor = InkColor,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1.2f),
                     testTag = "completion_reset_button"
                 )
@@ -556,7 +559,7 @@ fun StitchErrorCard(
                 leadingIcon = Icons.Rounded.Refresh,
                 onClick = onRetry,
                 containerColor = colors.surfaceContainerLowest,
-                contentColor = InkColor,
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 testTag = "tool_error_retry_button"
             )
         }
@@ -574,6 +577,7 @@ fun StitchInfoCallout(
     icon: ImageVector = CandyIcons.ShieldCheck,
     containerColor: Color = MaterialTheme.colorScheme.primaryContainer
 ) {
+    val contentInk = contentColorForCandyOrSurface(containerColor)
     CandyShadowSurface(
         modifier = modifier.fillMaxWidth(),
         containerColor = containerColor,
@@ -590,13 +594,13 @@ fun StitchInfoCallout(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = InkColor,
+                tint = contentInk,
                 modifier = Modifier.size(18.dp)
             )
             Text(
                 text = text,
                 style = FlippTheme.typography.bodyMd,
-                color = InkColor,
+                color = contentInk,
                 modifier = Modifier.weight(1f)
             )
         }

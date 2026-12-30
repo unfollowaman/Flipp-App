@@ -108,8 +108,8 @@ internal fun SignModeSelectorRow(
                     .weight(1f)
                     .defaultMinSize(minHeight = FlippSpacing.MinTouchTarget)
                     .clip(CircleShape)
-                    .background(if (selected) CandyYellow else LightSurfaceContainerLow)
-                    .border(FlippBorders.Ui, InkColor, CircleShape)
+                    .background(if (selected) CandyYellow else FlippTheme.colors.surfaceContainerLow)
+                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                     .selectable(
                         selected = selected,
                         interactionSource = remember { MutableInteractionSource() },
@@ -123,7 +123,7 @@ internal fun SignModeSelectorRow(
                 Text(
                     text = label,
                     style = FlippTheme.typography.labelMd,
-                    color = InkColor
+                    color = if (selected) InkColor else MaterialTheme.colorScheme.onSurface
                 )
             }
         }
@@ -163,7 +163,7 @@ internal fun SignatureWorkspaceCard(
                     else -> "Type signature"
                 },
                 style = FlippTheme.typography.titleLg,
-                color = InkColor,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.semantics { heading() }
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -172,7 +172,7 @@ internal fun SignatureWorkspaceCard(
                         text = "Clear",
                         onClick = onClearDrawPad,
                         containerColor = FlippTheme.colors.surfaceContainerLowest,
-                        contentColor = InkColor,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         visualHeight = 36.dp,
                         testTag = "sign_clear_button"
                     )
@@ -273,12 +273,12 @@ internal fun SignatureWorkspaceCard(
                                 .testTag("sign_typed_input")
                                 .semantics { contentDescription = "Typed signature name" },
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = LightSurfaceContainerLow,
-                                unfocusedContainerColor = LightSurfaceContainerLow,
-                                focusedBorderColor = InkColor,
-                                unfocusedBorderColor = InkColor,
-                                focusedTextColor = InkColor,
-                                unfocusedTextColor = InkColor
+                                focusedContainerColor = FlippTheme.colors.surfaceContainerLow,
+                                unfocusedContainerColor = FlippTheme.colors.surfaceContainerLow,
+                                focusedBorderColor = MaterialTheme.colorScheme.outline,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface
                             )
                         )
                         Box(
@@ -287,7 +287,7 @@ internal fun SignatureWorkspaceCard(
                                 .height(92.dp)
                                 .clip(RoundedCornerShape(FlippRadius.Default))
                                 .background(LightSurfaceContainerLow)
-                                .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default)),
+                                .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, RoundedCornerShape(FlippRadius.Default)),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -304,8 +304,8 @@ internal fun SignatureWorkspaceCard(
                         CandyPillButton(
                             text = if (uploadedSignatureBitmap != null) "Signature Image Ready" else "Choose Signature Image",
                             onClick = onPickUploadImage,
-                            containerColor = if (uploadedSignatureBitmap != null) CandyMint else LightSurfaceContainerLow,
-                            contentColor = InkColor,
+                            containerColor = if (uploadedSignatureBitmap != null) CandyMint else FlippTheme.colors.surfaceContainerLow,
+                            contentColor = if (uploadedSignatureBitmap != null) InkColor else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -324,8 +324,8 @@ internal fun SignatureWorkspaceCard(
                                     .weight(1f)
                                     .defaultMinSize(minHeight = FlippSpacing.MinTouchTarget)
                                     .clip(CircleShape)
-                                    .background(if (selected) CandyYellow else LightSurfaceContainerLow)
-                                    .border(FlippBorders.Ui, InkColor, CircleShape)
+                                    .background(if (selected) CandyYellow else FlippTheme.colors.surfaceContainerLow)
+                                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                                     .selectable(
                                         selected = selected,
                                         interactionSource = remember { MutableInteractionSource() },
@@ -339,7 +339,7 @@ internal fun SignatureWorkspaceCard(
                                 Text(
                                     text = name,
                                     style = FlippTheme.typography.labelSm,
-                                    color = InkColor
+                                    color = if (selected) InkColor else MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
@@ -360,7 +360,7 @@ internal fun SavedSessionSignaturesStrip(
         Text(
             text = "Saved signatures (session)",
             style = FlippTheme.typography.titleLg,
-            color = InkColor,
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.semantics { heading() }
         )
         Box(
@@ -376,12 +376,13 @@ internal fun SavedSessionSignaturesStrip(
             ) {
                 items(sessionSignatures, key = { it.id }) { preset ->
                     val selected = selectedPresetId == preset.id
+                    val chipInk = if (selected) InkColor else MaterialTheme.colorScheme.onSurface
                     Box(
                         modifier = Modifier
                             .defaultMinSize(minHeight = FlippSpacing.MinTouchTarget)
                             .clip(CircleShape)
                             .background(if (selected) CandyYellow else FlippTheme.colors.surfaceContainerLowest)
-                            .border(FlippBorders.Ui, InkColor, CircleShape)
+                            .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                             .selectable(
                                 selected = selected,
                                 interactionSource = remember { MutableInteractionSource() },
@@ -400,13 +401,13 @@ internal fun SavedSessionSignaturesStrip(
                             Icon(
                                 imageVector = if (selected) Icons.Rounded.Check else CandyIcons.Draw,
                                 contentDescription = null,
-                                tint = InkColor,
+                                tint = chipInk,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = preset.label,
                                 style = FlippTheme.typography.labelLg,
-                                color = InkColor
+                                color = chipInk
                             )
                         }
                     }
@@ -444,7 +445,7 @@ internal fun SignaturePlacementPreviewSection(
             Text(
                 text = "Place on page $currentPageIndex",
                 style = FlippTheme.typography.titleMd,
-                color = InkColor,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.semantics { heading() }
             )
             if (totalPages > 1) {
@@ -462,7 +463,7 @@ internal fun SignaturePlacementPreviewSection(
                     Text(
                         text = "$currentPageIndex / $totalPages",
                         style = FlippTheme.typography.monoSm,
-                        color = InkColor
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     CandyIconButton(
                         icon = Icons.AutoMirrored.Rounded.ArrowForward,
@@ -483,7 +484,7 @@ internal fun SignaturePlacementPreviewSection(
                     .padding(10.dp)
                     .clip(RoundedCornerShape(FlippRadius.Default))
                     .background(MaterialTheme.colorScheme.background)
-                    .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default))
+                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, RoundedCornerShape(FlippRadius.Default))
             ) {
                 val density = LocalDensity.current
                 val boxWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)

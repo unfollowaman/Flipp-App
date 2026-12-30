@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -237,7 +238,7 @@ fun WatermarkLivePreviewCard(
                     Text(
                         text = "Live preview",
                         style = FlippTheme.typography.titleMd,
-                        color = InkColor
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = summaryText,
@@ -279,7 +280,7 @@ fun WatermarkLivePreviewCard(
                     .height(198.dp)
                     .clip(RoundedCornerShape(FlippRadius.Default))
                     .background(colors.surfaceContainerLow)
-                    .border(FlippBorders.Hairline, InkColor.copy(alpha = 0.25f), RoundedCornerShape(FlippRadius.Default))
+                    .border(FlippBorders.Hairline, colors.outlineVariant, RoundedCornerShape(FlippRadius.Default))
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -334,7 +335,7 @@ fun WatermarkLivePreviewCard(
                 Text(
                     text = "Tap sheet to enlarge",
                     style = FlippTheme.typography.labelSm,
-                    color = InkColor
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
         }
@@ -373,7 +374,7 @@ fun WatermarkLivePreviewCard(
                                 Text(
                                     text = "Watermark preview",
                                     style = FlippTheme.typography.titleLg,
-                                    color = InkColor
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = summaryText,
@@ -398,7 +399,7 @@ fun WatermarkLivePreviewCard(
                                 .height(360.dp)
                                 .clip(RoundedCornerShape(FlippRadius.Default))
                                 .background(colors.surfaceContainerLow)
-                                .border(FlippBorders.Hairline, InkColor.copy(alpha = 0.25f), RoundedCornerShape(FlippRadius.Default))
+                                .border(FlippBorders.Hairline, colors.outlineVariant, RoundedCornerShape(FlippRadius.Default))
                                 .padding(16.dp),
                             contentAlignment = Alignment.Center
                         ) {

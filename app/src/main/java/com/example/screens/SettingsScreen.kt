@@ -38,21 +38,25 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.FileUtils
 import com.example.R
 import com.example.ScratchFileManager
 import com.example.ui.components.CandyComicSpark
+import com.example.ui.components.CandyFilterChip
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.CandyPillButton
 import com.example.ui.components.CandyShadowSurface
 import com.example.ui.components.elasticVerticalScroll
+import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
+import com.example.ui.theme.ThemePreferenceStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,9 +75,14 @@ fun SettingsScreen(
     val context = LocalContext.current
     val colors = FlippTheme.colors
     val scope = rememberCoroutineScope()
+    val themeMode by ThemePreferenceStore.themeMode.collectAsStateWithLifecycle()
     val licenseName = stringResource(R.string.flipp_license_name)
     val repoUrl = stringResource(R.string.flipp_source_repository_url)
     var scratchBytes by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(context) {
+        ThemePreferenceStore.init(context)
+    }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
@@ -115,6 +124,62 @@ fun SettingsScreen(
                     modifier = Modifier.semantics { heading() }
                 )
                 CandyComicSpark()
+            }
+
+            // Appearance Theme Mode Selector (System / Light / Dark)
+            CandyShadowSurface(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = colors.surfaceContainerLowest,
+                borderColor = MaterialTheme.colorScheme.outline,
+                shadowColor = colors.shadow,
+                shadowOffset = FlippShadow.Md,
+                shape = RoundedCornerShape(FlippRadius.Xl)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(FlippSpacing.GutterLg),
+                    verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Appearance",
+                            style = FlippTheme.typography.titleMd,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Choose how Flipp's Candy Brutalism palette adapts to your device.",
+                            style = FlippTheme.typography.bodyMd,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                    ) {
+                        CandyFilterChip(
+                            label = "System",
+                            selected = themeMode == AppThemeMode.SYSTEM,
+                            onClick = { ThemePreferenceStore.setThemeMode(context, AppThemeMode.SYSTEM) },
+                            modifier = Modifier.weight(1f),
+                            testTag = "settings_theme_system"
+                        )
+                        CandyFilterChip(
+                            label = "Light",
+                            selected = themeMode == AppThemeMode.LIGHT,
+                            onClick = { ThemePreferenceStore.setThemeMode(context, AppThemeMode.LIGHT) },
+                            modifier = Modifier.weight(1f),
+                            testTag = "settings_theme_light"
+                        )
+                        CandyFilterChip(
+                            label = "Dark",
+                            selected = themeMode == AppThemeMode.DARK,
+                            onClick = { ThemePreferenceStore.setThemeMode(context, AppThemeMode.DARK) },
+                            modifier = Modifier.weight(1f),
+                            testTag = "settings_theme_dark"
+                        )
+                    }
+                }
             }
 
             // Storage & SAF Output Card (Honest per D3 Option A)
@@ -282,7 +347,7 @@ fun SettingsScreen(
                             leadingIcon = CandyIcons.ShieldCheck,
                             onClick = { openExternalRepositoryUrl(context, repoUrl) },
                             containerColor = colors.surfaceContainerLow,
-                            contentColor = InkColor,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             shadowOffset = FlippShadow.Sm,
                             visualHeight = 44.dp,
                             modifier = Modifier.weight(1f),

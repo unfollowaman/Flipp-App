@@ -1,7 +1,9 @@
 package com.example
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
@@ -13,15 +15,13 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -29,8 +29,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -43,7 +43,6 @@ import com.example.navigation.flippDestinationTransform
 import com.example.navigation.predictiveBackPreviewTransform
 import com.example.scanner.ui.PdfScannerScreen
 import com.example.screens.CandyHomeScreen
-import com.example.screens.CandyPrivacyDetailsSection
 import com.example.screens.FilesHubScreen
 import com.example.screens.FlippBottomNavBar
 import com.example.screens.FlippNavigationRail
@@ -53,10 +52,10 @@ import com.example.screens.OpenSourceLicensesScreen
 import com.example.screens.RootTab
 import com.example.screens.SettingsScreen
 import com.example.screens.ToolsDirectoryScreen
-import com.example.ui.components.elasticVerticalScroll
-import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.MyApplicationTheme
+import com.example.ui.theme.ThemePreferenceStore
 import com.example.ui.theme.rememberPrefersReducedMotion
+import com.example.ui.theme.resolveIsDarkTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -90,23 +89,34 @@ val WATERMARK_COLORS_LIST = listOf(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ThemePreferenceStore.init(applicationContext)
         lifecycleScope.launch(Dispatchers.IO) {
             clearStaleScratchFiles(applicationContext)
-            com.example.ocr.FlippOcrSubsystem.initialize(applicationContext)
         }
-        // Flipp is light-only Candy Brutalism: enforce dark icons on light system bars regardless of OS theme.
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(
-                scrim = AndroidColor.TRANSPARENT,
-                darkScrim = AndroidColor.TRANSPARENT
-            ),
-            navigationBarStyle = SystemBarStyle.light(
-                scrim = AndroidColor.TRANSPARENT,
-                darkScrim = AndroidColor.TRANSPARENT
-            )
-        )
+        enableEdgeToEdge()
         setContent {
-            MyApplicationTheme(darkTheme = false) {
+            val themeMode by ThemePreferenceStore.themeMode.collectAsStateWithLifecycle()
+            val isDark = resolveIsDarkTheme(themeMode)
+            LaunchedEffect(isDark) {
+                if (isDark) {
+                    enableEdgeToEdge(
+                        statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+                        navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    )
+                } else {
+                    enableEdgeToEdge(
+                        statusBarStyle = SystemBarStyle.light(
+                            scrim = AndroidColor.TRANSPARENT,
+                            darkScrim = AndroidColor.TRANSPARENT
+                        ),
+                        navigationBarStyle = SystemBarStyle.light(
+                            scrim = AndroidColor.TRANSPARENT,
+                            darkScrim = AndroidColor.TRANSPARENT
+                        )
+                    )
+                }
+            }
+            MyApplicationTheme(darkTheme = isDark) {
                 MainApp()
             }
         }
@@ -137,6 +147,14 @@ fun MainApp(
     val openTool: (String) -> Unit = remember(navViewModel, toolSessionViewModel) {
         { key ->
             navViewModel.openTool(key) { clearedKeys ->
+                clearedKeys.forEach(toolSessionViewModel::clearTool)
+            }
+        }
+    }
+
+    val openToolForFile: (String, Uri) -> Unit = remember(navViewModel, toolSessionViewModel) {
+        { key, uri ->
+            navViewModel.openTool(key, uri.toString()) { clearedKeys ->
                 clearedKeys.forEach(toolSessionViewModel::clearTool)
             }
         }
@@ -210,8 +228,10 @@ fun MainApp(
                         onMenuClick = {},
                         onTabSelected = {},
                         onOpenTool = {},
+                        onOpenToolForFile = { _, _ -> },
                         onFileInspected = {},
                         onRemoveFile = {},
+                        onThumbnailLoaded = { _, _ -> },
                         onOpenLicenses = {}
                     )
                     PredictiveBackBackdropScrim(progress = predictiveBackProgress)
@@ -254,8 +274,10 @@ fun MainApp(
                     onMenuClick = navViewModel::openQuickMenu,
                     onTabSelected = selectTab,
                     onOpenTool = openTool,
+                    onOpenToolForFile = openToolForFile,
                     onFileInspected = toolSessionViewModel::addSessionFile,
                     onRemoveFile = { uri -> toolSessionViewModel.removeSessionFile(uri) },
+                    onThumbnailLoaded = toolSessionViewModel::updateSessionFileThumbnail,
                     onOpenLicenses = { openTool(FlippDestination.KEY_OPEN_SOURCE_LICENSES) }
                 )
 
@@ -279,8 +301,10 @@ private fun FlippShellContent(
     onMenuClick: () -> Unit,
     onTabSelected: (RootTab) -> Unit,
     onOpenTool: (String) -> Unit,
+    onOpenToolForFile: (String, Uri) -> Unit,
     onFileInspected: (com.example.screens.SessionInspectedFile) -> Unit,
-    onRemoveFile: (android.net.Uri) -> Unit,
+    onRemoveFile: (Uri) -> Unit,
+    onThumbnailLoaded: (Uri, Bitmap) -> Unit,
     onOpenLicenses: () -> Unit
 ) {
     BoxWithConstraints(
@@ -341,6 +365,8 @@ private fun FlippShellContent(
                                 onFileInspected = onFileInspected,
                                 onRemoveFile = onRemoveFile,
                                 onToolClick = onOpenTool,
+                                onToolWithFileClick = onOpenToolForFile,
+                                onThumbnailLoaded = onThumbnailLoaded,
                                 contentPadding = innerPadding
                             )
                             RootTab.SETTINGS -> SettingsScreen(
@@ -361,62 +387,34 @@ private fun DetailDestinationContent(
     onBack: () -> Unit
 ) {
     val screenKey = FlippDestination.routeKeyOf(destination) ?: return
+    val initialUri = (destination as? FlippDestination.Tool)
+        ?.initialUriString
+        ?.takeIf { it.isNotBlank() }
+        ?.let { runCatching { it.toUri() }.getOrNull() }
+    val initialUris = listOfNotNull(initialUri)
+
     when (screenKey) {
-        "pdf_png" -> PdfToPngScreen(onBack = onBack)
-        "image_pdf" -> ImagesToPdfScreen(onBack = onBack)
-        "merge_pdf" -> MergePdfScreen(onBack = onBack)
-        "split_pdf" -> SplitPdfScreen(onBack = onBack)
-        "protect_pdf" -> ProtectPdfScreen(onBack = onBack)
-        "unlock_pdf" -> UnlockPdfScreen(onBack = onBack)
-        "add_page_num" -> AddPageNumScreen(onBack = onBack)
-        "add_watermark" -> AddWatermarkScreen(onBack = onBack)
-        "sign_pdf" -> SignPdfScreen(onBack = onBack)
-        "pdf_text" -> PdfToTextScreen(onBack = onBack)
+        "pdf_png" -> PdfToPngScreen(onBack = onBack, initialUri = initialUri)
+        "image_pdf" -> ImagesToPdfScreen(onBack = onBack, initialUris = initialUris)
+        "merge_pdf" -> MergePdfScreen(onBack = onBack, initialUris = initialUris)
+        "split_pdf" -> SplitPdfScreen(onBack = onBack, initialUri = initialUri)
+        "protect_pdf" -> ProtectPdfScreen(onBack = onBack, initialUri = initialUri)
+        "unlock_pdf" -> UnlockPdfScreen(onBack = onBack, initialUri = initialUri)
+        "add_page_num" -> AddPageNumScreen(onBack = onBack, initialUri = initialUri)
+        "add_watermark" -> AddWatermarkScreen(onBack = onBack, initialUri = initialUri)
+        "sign_pdf" -> SignPdfScreen(onBack = onBack, initialUri = initialUri)
+        "pdf_text" -> PdfToTextScreen(onBack = onBack, initialUri = initialUri)
         "text_pdf" -> TextToPdfScreen(onBack = onBack)
-        "pdf_word" -> PdfToWordScreen(onBack = onBack)
-        "compress_pdf" -> CompressPdfScreen(onBack = onBack)
-        "delete_pdf" -> DeletePdfPagesScreen(onBack = onBack)
-        "rearrange_pdf" -> RearrangePdfScreen(onBack = onBack)
-        "edit_pdf" -> EditPdfScreen(onBack = onBack)
+        "pdf_word" -> PdfToWordScreen(onBack = onBack, initialUri = initialUri)
+        "compress_pdf" -> CompressPdfScreen(onBack = onBack, initialUri = initialUri)
+        "delete_pdf" -> DeletePdfPagesScreen(onBack = onBack, initialUri = initialUri)
+        "rearrange_pdf" -> RearrangePdfScreen(onBack = onBack, initialUri = initialUri)
+        "edit_pdf" -> EditPdfScreen(onBack = onBack, initialUri = initialUri)
         "pdf_scanner" -> PdfScannerScreen(onBack = onBack)
         FlippDestination.KEY_OPEN_SOURCE_LICENSES -> OpenSourceLicensesScreen(onBack = onBack)
         else -> onBack()
     }
 }
-
-// Backward-compatible entry points delegating to the Candy Brutalism screens
-@Composable
-fun HomeScreen(onScreenNavigate: (String) -> Unit) {
-    CandyHomeScreen(
-        onToolClick = onScreenNavigate,
-        onViewAllToolsClick = {},
-        onPrivacyBannerClick = { onScreenNavigate("privacy") },
-        contentPadding = PaddingValues(0.dp)
-    )
-}
-
-@Composable
-fun PrivacyScreen() {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .elasticVerticalScroll(rememberScrollState())
-            .padding(FlippSpacing.PageMargin)
-    ) {
-        CandyPrivacyDetailsSection()
-    }
-}
-
-data class ToolItem(
-    val badge: String,
-    val title: String,
-    val desc: String,
-    val screenKey: String,
-    val badgeColor: Color,
-    val icon: String,
-    val badgeBgColor: Color? = null
-)
 
 /**
  * Sweeps cache directory on app launch to purge any orphaned scratch files from previous runs.

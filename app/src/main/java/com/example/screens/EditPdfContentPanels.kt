@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -192,8 +193,8 @@ internal fun EditContentOptionsPanel(
                     .weight(1f)
                     .defaultMinSize(minHeight = FlippSpacing.MinTouchTarget)
                     .clip(CircleShape)
-                    .background(if (!insertMode) CandyYellow else LightSurfaceContainerLow)
-                    .border(FlippBorders.Ui, InkColor, CircleShape)
+                    .background(if (!insertMode) CandyYellow else FlippTheme.colors.surfaceContainerLow)
+                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                     .clickable(role = Role.Button) { onToggleInsertMode(false) }
                     .testTag("edit_pdf_select_existing_text_toggle"),
                 contentAlignment = Alignment.Center
@@ -201,7 +202,7 @@ internal fun EditContentOptionsPanel(
                 Text(
                     text = "Edit Existing Text",
                     style = FlippTheme.typography.labelMd,
-                    color = InkColor
+                    color = if (!insertMode) InkColor else MaterialTheme.colorScheme.onSurface
                 )
             }
             Box(
@@ -209,8 +210,8 @@ internal fun EditContentOptionsPanel(
                     .weight(1f)
                     .defaultMinSize(minHeight = FlippSpacing.MinTouchTarget)
                     .clip(CircleShape)
-                    .background(if (insertMode) CandyMint else LightSurfaceContainerLow)
-                    .border(FlippBorders.Ui, InkColor, CircleShape)
+                    .background(if (insertMode) CandyMint else FlippTheme.colors.surfaceContainerLow)
+                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                     .clickable(role = Role.Button) { onToggleInsertMode(true) }
                     .testTag("edit_pdf_add_native_text_toggle"),
                 contentAlignment = Alignment.Center
@@ -218,7 +219,7 @@ internal fun EditContentOptionsPanel(
                 Text(
                     text = "Insert New Text",
                     style = FlippTheme.typography.labelMd,
-                    color = InkColor
+                    color = if (insertMode) InkColor else MaterialTheme.colorScheme.onSurface
                 )
             }
         }
@@ -254,7 +255,7 @@ internal fun EditContentOptionsPanel(
                     Text(
                         text = "Selected text (${selectedBlock.fontSizePt.toInt()}pt${if (selectedBlock.isBold) " Bold" else ""})",
                         style = FlippTheme.typography.labelMd,
-                        color = InkColor
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     if (selectedBlock.editability == PdfTextBlockEditability.LIMITED_FONT_ENCODING) {
                         Text(
@@ -274,12 +275,12 @@ internal fun EditContentOptionsPanel(
                             .testTag("edit_pdf_content_text_input")
                             .semantics { contentDescription = "Replacement PDF text" },
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = LightSurfaceContainerLow,
-                            unfocusedContainerColor = LightSurfaceContainerLow,
-                            focusedBorderColor = InkColor,
-                            unfocusedBorderColor = InkColor,
-                            focusedTextColor = InkColor,
-                            unfocusedTextColor = InkColor
+                            focusedContainerColor = FlippTheme.colors.surfaceContainerLow,
+                            unfocusedContainerColor = FlippTheme.colors.surfaceContainerLow,
+                            focusedBorderColor = MaterialTheme.colorScheme.outline,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface
                         )
                     )
                     Row(
@@ -345,12 +346,12 @@ internal fun EditContentOptionsPanel(
                     .testTag("edit_pdf_insert_text_input")
                     .semantics { contentDescription = "New native PDF text" },
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = LightSurfaceContainerLow,
-                    unfocusedContainerColor = LightSurfaceContainerLow,
-                    focusedBorderColor = InkColor,
-                    unfocusedBorderColor = InkColor,
-                    focusedTextColor = InkColor,
-                    unfocusedTextColor = InkColor
+                    focusedContainerColor = FlippTheme.colors.surfaceContainerLow,
+                    unfocusedContainerColor = FlippTheme.colors.surfaceContainerLow,
+                    focusedBorderColor = MaterialTheme.colorScheme.outline,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface
                 )
             )
             Row(
@@ -365,12 +366,12 @@ internal fun EditContentOptionsPanel(
                             .weight(1f)
                             .defaultMinSize(minHeight = FlippSpacing.MinTouchTarget)
                             .clip(CircleShape)
-                            .background(if (active) CandyYellow else LightSurfaceContainerLow)
-                            .border(FlippBorders.Ui, InkColor, CircleShape)
+                            .background(if (active) CandyYellow else FlippTheme.colors.surfaceContainerLow)
+                            .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                             .clickable(role = Role.RadioButton) { onInsertFontSizeChange(sz) },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(label, style = FlippTheme.typography.labelSm, color = InkColor)
+                        Text(label, style = FlippTheme.typography.labelSm, color = if (active) InkColor else MaterialTheme.colorScheme.onSurface)
                     }
                 }
                 Box(
@@ -378,12 +379,12 @@ internal fun EditContentOptionsPanel(
                         .weight(1f)
                         .defaultMinSize(minHeight = FlippSpacing.MinTouchTarget)
                         .clip(CircleShape)
-                        .background(if (insertBold) CandyPink else LightSurfaceContainerLow)
-                        .border(FlippBorders.Ui, InkColor, CircleShape)
+                        .background(if (insertBold) CandyPink else FlippTheme.colors.surfaceContainerLow)
+                        .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                         .clickable(role = Role.Checkbox) { onToggleInsertBold() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Bold", style = FlippTheme.typography.labelSm, color = InkColor)
+                    Text("Bold", style = FlippTheme.typography.labelSm, color = if (insertBold) InkColor else MaterialTheme.colorScheme.onSurface)
                 }
             }
             Button(
@@ -411,7 +412,7 @@ internal fun RedactOptionsPanel(
         Text(
             text = "Permanent Redaction ($pageRedactionCount on page • $totalRedactionCount total)",
             style = FlippTheme.typography.labelMd,
-            color = InkColor
+            color = MaterialTheme.colorScheme.onSurface
         )
         Text(
             text = "Drag across sensitive text, numbers, or images to mark temporary redaction previews. Tap any marked box to remove it before exporting.",
@@ -448,7 +449,7 @@ internal fun PermanentRedactionConfirmationDialog(
             Text(
                 text = "Apply Permanent Redaction?",
                 style = FlippTheme.typography.titleLg,
-                color = InkColor
+                color = MaterialTheme.colorScheme.onSurface
             )
         },
         text = {

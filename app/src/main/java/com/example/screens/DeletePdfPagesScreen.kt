@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -104,8 +105,8 @@ fun DeletePdfPagesScreen(
     // 1: Idle, 2: Select Pages, 3: Processing, 4: Completed, 5: Error
     var stage by workflow.stageState
     var selectedPdfUri by rememberSaveable { mutableStateOf(initialUri) }
-    var pdfFileName by rememberSaveable { mutableStateOf("") }
-    var totalPages by rememberSaveable { mutableIntStateOf(1) }
+    var pdfFileName by rememberToolTextState("delete_pdf", "pdfFileName")
+    var totalPages by rememberToolSessionValueState("delete_pdf", "totalPages", 1)
     val thumbnails = remember { mutableStateMapOf<Int, Bitmap>() }
     val gridState = rememberLazyGridState()
     var markedPagesList by rememberSaveable { mutableStateOf<List<Int>>(emptyList()) }
@@ -411,34 +412,35 @@ fun DeletePdfPagesScreen(
                             Text(
                                 text = "Tap pages to remove",
                                 style = FlippTheme.typography.titleLg,
-                                color = InkColor,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.semantics { heading() }
                             )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                val hasMarked = markedPagesList.isNotEmpty()
                                 Box(
                                     modifier = Modifier
                                         .background(
-                                            if (markedPagesList.isEmpty()) colors.surfaceContainerLow else colors.candyCoral,
+                                            if (!hasMarked) colors.surfaceContainerLow else colors.candyCoral,
                                             CircleShape
                                         )
-                                        .border(FlippBorders.Ui, InkColor, CircleShape)
+                                        .border(FlippBorders.Ui, if (!hasMarked) colors.border else InkColor, CircleShape)
                                         .padding(horizontal = 10.dp, vertical = 4.dp)
                                 ) {
                                     Text(
                                         text = "${markedPagesList.size} MARKED",
                                         style = FlippTheme.typography.labelSm,
-                                        color = InkColor
+                                        color = if (!hasMarked) MaterialTheme.colorScheme.onSurface else InkColor
                                     )
                                 }
-                                if (markedPagesList.isNotEmpty()) {
+                                if (hasMarked) {
                                     CandyPillButton(
                                         text = "Clear",
                                         onClick = { markedPagesList = emptyList() },
                                         containerColor = colors.surfaceContainerLowest,
-                                        contentColor = InkColor,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
                                         visualHeight = 34.dp,
                                         testTag = "delete_clear_selection"
                                     )
@@ -478,6 +480,8 @@ fun DeletePdfPagesScreen(
                                 shadowOffset = if (isDeleted) FlippShadow.Md else FlippShadow.Sm,
                                 shape = RoundedCornerShape(FlippRadius.Xl)
                             ) {
+                                val cardTextColor = if (isDeleted) InkColor else MaterialTheme.colorScheme.onSurface
+                                val cardBorderColor = if (isDeleted) InkColor else colors.border
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -494,7 +498,7 @@ fun DeletePdfPagesScreen(
                                             modifier = Modifier
                                                 .height(68.dp)
                                                 .clip(RoundedCornerShape(8.dp))
-                                                .border(1.5.dp, InkColor, RoundedCornerShape(8.dp))
+                                                .border(1.5.dp, cardBorderColor, RoundedCornerShape(8.dp))
                                                 .alpha(if (isDeleted) 0.45f else 1f)
                                         )
                                         Spacer(modifier = Modifier.height(6.dp))
@@ -512,7 +516,7 @@ fun DeletePdfPagesScreen(
                                             Text(
                                                 text = numLabel,
                                                 style = FlippTheme.typography.monoSm,
-                                                color = InkColor
+                                                color = if (isDeleted) MaterialTheme.colorScheme.onSurface else InkColor
                                             )
                                         }
                                         Spacer(modifier = Modifier.height(6.dp))
@@ -521,7 +525,7 @@ fun DeletePdfPagesScreen(
                                     Text(
                                         text = "Page $pageNum",
                                         style = FlippTheme.typography.titleMd,
-                                        color = InkColor
+                                        color = cardTextColor
                                     )
                                     Text(
                                         text = if (isDeleted) "Delete" else "Keep",

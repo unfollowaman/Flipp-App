@@ -45,6 +45,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,17 +60,25 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -77,7 +86,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.BricolageGrotesqueFontFamily
@@ -125,7 +136,7 @@ fun CandyShadowSurface(
         val resolvedInteractionSource = interactionSource ?: remember { MutableInteractionSource() }
         val isPressed by resolvedInteractionSource.collectIsPressedAsState()
         val maxShift = maxOf(effectiveBaseX, effectiveBaseY)
-        val pressShift by animateDpAsState(
+        val pressShiftState = animateDpAsState(
             targetValue = if (enabled && isPressed) {
                 FlippMotion.PressTranslation.coerceAtMost(maxShift)
             } else {
@@ -134,18 +145,6 @@ fun CandyShadowSurface(
             animationSpec = FlippMotion.pressSnapDpSpec(reducedMotion),
             label = "candyPressShift"
         )
-        val pressShiftX = pressShift.coerceAtMost(effectiveBaseX)
-        val pressShiftY = pressShift.coerceAtMost(effectiveBaseY)
-        val residualX = if (enabled && effectiveBaseX > 0.dp) {
-            (effectiveBaseX - pressShiftX).coerceAtLeast(FlippShadow.PressedResidual.coerceAtMost(effectiveBaseX))
-        } else {
-            FlippShadow.None
-        }
-        val residualY = if (enabled && effectiveBaseY > 0.dp) {
-            (effectiveBaseY - pressShiftY).coerceAtLeast(FlippShadow.PressedResidual.coerceAtMost(effectiveBaseY))
-        } else {
-            FlippShadow.None
-        }
 
         Box(
             modifier = modifier
@@ -153,24 +152,23 @@ fun CandyShadowSurface(
                 .padding(end = shadowOffsetX, bottom = shadowOffsetY),
             propagateMinConstraints = true
         ) {
-            if (residualX > 0.dp || residualY > 0.dp) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .graphicsLayer {
-                            translationX = (pressShiftX + residualX).toPx()
-                            translationY = (pressShiftY + residualY).toPx()
-                        }
-                        .background(shadowColor, shape)
-                )
-            }
             Box(
                 modifier = Modifier
                     .graphicsLayer {
-                        translationX = pressShiftX.toPx()
-                        translationY = pressShiftY.toPx()
+                        val shift = pressShiftState.value
+                        translationX = shift.coerceAtMost(effectiveBaseX).toPx()
+                        translationY = shift.coerceAtMost(effectiveBaseY).toPx()
                     }
+                    .candyHardShadow(
+                        shape = shape,
+                        shadowColor = shadowColor,
+                        baseOffsetX = effectiveBaseX,
+                        baseOffsetY = effectiveBaseY,
+                        enabled = enabled,
+                        pressShiftState = pressShiftState
+                    )
                     .then(if (!testTag.isNullOrEmpty()) Modifier.testTag(testTag) else Modifier)
+                    .sizeIn(minWidth = FlippSpacing.MinTouchTarget, minHeight = FlippSpacing.MinTouchTarget)
                     .clip(shape)
                     .background(containerColor, shape)
                     .border(borderWidth, borderColor, shape)
@@ -199,16 +197,16 @@ fun CandyShadowSurface(
                 .padding(end = shadowOffsetX, bottom = shadowOffsetY),
             propagateMinConstraints = true
         ) {
-            if (effectiveBaseX > 0.dp || effectiveBaseY > 0.dp) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .offset(x = effectiveBaseX, y = effectiveBaseY)
-                        .background(shadowColor, shape)
-                )
-            }
             Box(
                 modifier = Modifier
+                    .candyHardShadow(
+                        shape = shape,
+                        shadowColor = shadowColor,
+                        baseOffsetX = effectiveBaseX,
+                        baseOffsetY = effectiveBaseY,
+                        enabled = enabled,
+                        pressShiftState = null
+                    )
                     .then(if (!testTag.isNullOrEmpty()) Modifier.testTag(testTag) else Modifier)
                     .clip(shape)
                     .background(containerColor, shape)
@@ -217,6 +215,130 @@ fun CandyShadowSurface(
                 content = content
             )
         }
+    }
+}
+
+internal fun Modifier.candyHardShadow(
+    shape: Shape,
+    shadowColor: Color,
+    baseOffsetX: Dp,
+    baseOffsetY: Dp,
+    enabled: Boolean = true,
+    pressShiftState: State<Dp>? = null
+): Modifier = this.then(
+    CandyHardShadowElement(
+        shape = shape,
+        shadowColor = shadowColor,
+        baseOffsetX = baseOffsetX,
+        baseOffsetY = baseOffsetY,
+        enabled = enabled,
+        pressShiftState = pressShiftState
+    )
+)
+
+private data class CandyHardShadowElement(
+    val shape: Shape,
+    val shadowColor: Color,
+    val baseOffsetX: Dp,
+    val baseOffsetY: Dp,
+    val enabled: Boolean,
+    val pressShiftState: State<Dp>?
+) : ModifierNodeElement<CandyHardShadowNode>() {
+    override fun create(): CandyHardShadowNode = CandyHardShadowNode(
+        shape = shape,
+        shadowColor = shadowColor,
+        baseOffsetX = baseOffsetX,
+        baseOffsetY = baseOffsetY,
+        enabled = enabled,
+        pressShiftState = pressShiftState
+    )
+
+    override fun update(node: CandyHardShadowNode) {
+        val changed = node.shape != shape ||
+            node.shadowColor != shadowColor ||
+            node.baseOffsetX != baseOffsetX ||
+            node.baseOffsetY != baseOffsetY ||
+            node.enabled != enabled ||
+            node.pressShiftState !== pressShiftState
+        node.shape = shape
+        node.shadowColor = shadowColor
+        node.baseOffsetX = baseOffsetX
+        node.baseOffsetY = baseOffsetY
+        node.enabled = enabled
+        node.pressShiftState = pressShiftState
+        if (changed) {
+            node.invalidateDraw()
+        }
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "candyHardShadow"
+        properties["baseOffsetX"] = baseOffsetX
+        properties["baseOffsetY"] = baseOffsetY
+        properties["enabled"] = enabled
+    }
+}
+
+private class CandyHardShadowNode(
+    var shape: Shape,
+    var shadowColor: Color,
+    var baseOffsetX: Dp,
+    var baseOffsetY: Dp,
+    var enabled: Boolean,
+    var pressShiftState: State<Dp>?
+) : Modifier.Node(), DrawModifierNode {
+
+    private var cachedOutline: Outline? = null
+    private var lastSize: Size = Size.Unspecified
+    private var lastLayoutDirection: LayoutDirection? = null
+    private var lastDensity: Float = Float.NaN
+    private var lastFontScale: Float = Float.NaN
+    private var lastShape: Shape? = null
+
+    private fun resolveOutline(scope: ContentDrawScope): Outline {
+        val cached = cachedOutline
+        if (cached != null &&
+            lastSize == scope.size &&
+            lastLayoutDirection == scope.layoutDirection &&
+            lastDensity == scope.density &&
+            lastFontScale == scope.fontScale &&
+            lastShape == shape
+        ) {
+            return cached
+        }
+        return shape.createOutline(scope.size, scope.layoutDirection, scope).also { created ->
+            cachedOutline = created
+            lastSize = scope.size
+            lastLayoutDirection = scope.layoutDirection
+            lastDensity = scope.density
+            lastFontScale = scope.fontScale
+            lastShape = shape
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        if (enabled && (baseOffsetX > 0.dp || baseOffsetY > 0.dp)) {
+            val shift = pressShiftState?.value ?: 0.dp
+            val residualX = if (baseOffsetX > 0.dp) {
+                val pressX = shift.coerceAtMost(baseOffsetX)
+                (baseOffsetX - pressX).coerceAtLeast(FlippShadow.PressedResidual.coerceAtMost(baseOffsetX))
+            } else {
+                FlippShadow.None
+            }
+            val residualY = if (baseOffsetY > 0.dp) {
+                val pressY = shift.coerceAtMost(baseOffsetY)
+                (baseOffsetY - pressY).coerceAtLeast(FlippShadow.PressedResidual.coerceAtMost(baseOffsetY))
+            } else {
+                FlippShadow.None
+            }
+            if (residualX > 0.dp || residualY > 0.dp) {
+                val outline = resolveOutline(this)
+                translate(left = residualX.toPx(), top = residualY.toPx()) {
+                    drawOutline(outline = outline, color = shadowColor)
+                }
+            }
+        }
+        drawContent()
     }
 }
 

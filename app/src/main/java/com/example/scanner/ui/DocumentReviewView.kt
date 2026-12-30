@@ -118,7 +118,7 @@ fun DocumentReviewView(
                 Text(
                     text = "Document (${pages.size})",
                     style = FlippTheme.typography.headlineMd,
-                    color = InkColor
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 CandyComicSpark()
             }
@@ -126,7 +126,7 @@ fun DocumentReviewView(
                 text = "Export",
                 onClick = onProceedToExport,
                 containerColor = if (pages.isNotEmpty()) colors.candyYellow else colors.surfaceContainerLow,
-                contentColor = InkColor,
+                contentColor = if (pages.isNotEmpty()) InkColor else MaterialTheme.colorScheme.onSurface,
                 visualHeight = 40.dp,
                 testTag = "review_export_button"
             )
@@ -146,7 +146,7 @@ fun DocumentReviewView(
                         .widthIn(max = 440.dp)
                         .testTag("review_empty_state"),
                     containerColor = colors.surfaceContainerLowest,
-                    borderColor = InkColor,
+                    borderColor = MaterialTheme.colorScheme.outline,
                     shadowColor = colors.shadow,
                     shadowOffset = FlippShadow.Md,
                     shape = RoundedCornerShape(FlippRadius.Lg)
@@ -161,7 +161,7 @@ fun DocumentReviewView(
                         Text(
                             text = "No Pages Yet",
                             style = FlippTheme.typography.headlineMd,
-                            color = InkColor
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = "Scan a paper document with your camera or import existing PDFs and photos to build your document.",
@@ -290,7 +290,7 @@ private fun ReviewPageCard(
             .fillMaxWidth()
             .testTag("review_page_card_${pageIndex + 1}"),
         containerColor = colors.surfaceContainerLowest,
-        borderColor = InkColor,
+        borderColor = MaterialTheme.colorScheme.outline,
         shadowColor = colors.shadow,
         shadowOffset = FlippShadow.DropZone,
         shape = RoundedCornerShape(FlippRadius.Md)
@@ -312,7 +312,7 @@ private fun ReviewPageCard(
                         .size(width = 76.dp, height = 104.dp)
                         .clip(RoundedCornerShape(FlippRadius.Default))
                         .background(colors.surfaceContainerLow)
-                        .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default)),
+                        .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, RoundedCornerShape(FlippRadius.Default)),
                     contentAlignment = Alignment.Center
                 ) {
                     val validThumbnail = thumbnail?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
@@ -359,7 +359,7 @@ private fun ReviewPageCard(
                     Text(
                         text = page.sourceLabel,
                         style = FlippTheme.typography.titleMd,
-                        color = InkColor,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -394,7 +394,7 @@ private fun ReviewPageCard(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                         contentDescription = "Move page ${pageIndex + 1} earlier",
-                        tint = if (pageIndex > 0) InkColor else colors.outlineVariant
+                        tint = if (pageIndex > 0) MaterialTheme.colorScheme.onSurface else colors.outlineVariant
                     )
                 }
                 IconButton(
@@ -407,7 +407,7 @@ private fun ReviewPageCard(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                         contentDescription = "Move page ${pageIndex + 1} later",
-                        tint = if (pageIndex < totalPages - 1) InkColor else colors.outlineVariant
+                        tint = if (pageIndex < totalPages - 1) MaterialTheme.colorScheme.onSurface else colors.outlineVariant
                     )
                 }
                 IconButton(
@@ -419,7 +419,7 @@ private fun ReviewPageCard(
                     Icon(
                         imageVector = CandyIcons.RotateRight,
                         contentDescription = "Rotate page ${pageIndex + 1}",
-                        tint = InkColor
+                        tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
                 IconButton(
@@ -472,7 +472,7 @@ private fun ReviewPageCard(
                     leadingIcon = CandyIcons.ContentCopy,
                     onClick = onDuplicate,
                     containerColor = colors.surfaceContainerLow,
-                    contentColor = InkColor,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     visualHeight = 34.dp,
                     modifier = Modifier.weight(1f),
                     testTag = "page_duplicate_${pageIndex + 1}"
@@ -482,7 +482,7 @@ private fun ReviewPageCard(
                     leadingIcon = CandyIcons.CameraAlt,
                     onClick = onReplaceCamera,
                     containerColor = colors.surfaceContainerLow,
-                    contentColor = InkColor,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     visualHeight = 34.dp,
                     modifier = Modifier.weight(1f),
                     testTag = "page_replace_${pageIndex + 1}"
@@ -492,7 +492,7 @@ private fun ReviewPageCard(
                     contentDescription = "Replace page ${pageIndex + 1} from files",
                     onClick = onReplaceImport,
                     containerColor = colors.surfaceContainerLow,
-                    contentColor = InkColor,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     visualSize = 36.dp,
                     testTag = "page_replace_import_${pageIndex + 1}"
                 )

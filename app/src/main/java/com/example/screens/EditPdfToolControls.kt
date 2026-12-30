@@ -16,6 +16,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -48,7 +49,6 @@ import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
-import com.example.ui.theme.LightSurfaceContainerLow
 
 internal enum class EditToolMode(
     val label: String,
@@ -73,7 +73,7 @@ internal fun EditToolSelectorGrid(
         Text(
             text = "Tools",
             style = FlippTheme.typography.titleLg,
-            color = InkColor,
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.semantics { heading() }
         )
         rows.forEach { rowModes ->
@@ -113,20 +113,20 @@ internal fun EditToolSelectorGrid(
                                         if (selected) FlippTheme.colors.surfaceContainerLowest else mode.badgeColor,
                                         CircleShape
                                     )
-                                    .border(FlippBorders.Ui, InkColor, CircleShape),
+                                    .border(FlippBorders.Ui, if (selected) MaterialTheme.colorScheme.outline else InkColor, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = mode.icon,
                                     contentDescription = null,
-                                    tint = InkColor,
+                                    tint = if (selected) MaterialTheme.colorScheme.onSurface else InkColor,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
                             Text(
                                 text = mode.label,
                                 style = FlippTheme.typography.labelSm,
-                                color = InkColor,
+                                color = if (selected) InkColor else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -272,7 +272,7 @@ internal fun EditPdfToolOptionsCard(
                     Text(
                         text = "Text note (drag on page to position)",
                         style = FlippTheme.typography.labelMd,
-                        color = InkColor
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     OutlinedTextField(
                         value = currentTextAnnotation?.text.orEmpty(),
@@ -305,12 +305,12 @@ internal fun EditPdfToolOptionsCard(
                             .testTag("edit_pdf_text_note_input")
                             .semantics { contentDescription = "Annotation text" },
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = LightSurfaceContainerLow,
-                            unfocusedContainerColor = LightSurfaceContainerLow,
-                            focusedBorderColor = InkColor,
-                            unfocusedBorderColor = InkColor,
-                            focusedTextColor = InkColor,
-                            unfocusedTextColor = InkColor
+                            focusedContainerColor = FlippTheme.colors.surfaceContainerLow,
+                            unfocusedContainerColor = FlippTheme.colors.surfaceContainerLow,
+                            focusedBorderColor = MaterialTheme.colorScheme.outline,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface
                         )
                     )
                     SwatchPickerRow(
@@ -381,8 +381,8 @@ internal fun EditPdfToolOptionsCard(
                                     .weight(1f)
                                     .defaultMinSize(minHeight = FlippSpacing.MinTouchTarget)
                                     .clip(CircleShape)
-                                    .background(if (selected) CandyMint else LightSurfaceContainerLow)
-                                    .border(FlippBorders.Ui, InkColor, CircleShape)
+                                    .background(if (selected) CandyMint else FlippTheme.colors.surfaceContainerLow)
+                                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                                     .selectable(
                                         selected = selected,
                                         interactionSource = remember { MutableInteractionSource() },
@@ -396,7 +396,7 @@ internal fun EditPdfToolOptionsCard(
                                 Text(
                                     text = kind.label,
                                     style = FlippTheme.typography.labelMd,
-                                    color = InkColor
+                                    color = if (selected) InkColor else MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
@@ -437,7 +437,7 @@ internal fun SwatchPickerRow(
         Text(
             text = label,
             style = FlippTheme.typography.labelMd,
-            color = InkColor
+            color = MaterialTheme.colorScheme.onSurface
         )
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             swatches.forEach { (name, color) ->
@@ -468,7 +468,7 @@ internal fun SwatchPickerRow(
                             .background(color, CircleShape)
                             .border(
                                 width = if (isSelected) 3.dp else 1.5.dp,
-                                color = InkColor,
+                                color = MaterialTheme.colorScheme.outline,
                                 shape = CircleShape
                             )
                     )
@@ -492,7 +492,7 @@ internal fun StrokeWidthSelectorRow(
         Text(
             text = "Stroke",
             style = FlippTheme.typography.labelMd,
-            color = InkColor
+            color = MaterialTheme.colorScheme.onSurface
         )
         tiers.forEachIndexed { tier, label ->
             val selected = selectedTier == tier
@@ -501,8 +501,8 @@ internal fun StrokeWidthSelectorRow(
                     .weight(1f)
                     .defaultMinSize(minHeight = FlippSpacing.MinTouchTarget)
                     .clip(CircleShape)
-                    .background(if (selected) CandyYellow else LightSurfaceContainerLow)
-                    .border(FlippBorders.Ui, InkColor, CircleShape)
+                    .background(if (selected) CandyYellow else FlippTheme.colors.surfaceContainerLow)
+                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                     .selectable(
                         selected = selected,
                         interactionSource = remember { MutableInteractionSource() },
@@ -516,7 +516,7 @@ internal fun StrokeWidthSelectorRow(
                 Text(
                     text = label,
                     style = FlippTheme.typography.labelSm,
-                    color = InkColor
+                    color = if (selected) InkColor else MaterialTheme.colorScheme.onSurface
                 )
             }
         }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -97,17 +98,17 @@ fun PdfToTextScreen(
     // 1: Idle, 2: Ready, 3: Processing, 4: Completed, 5: Error
     var stage by workflow.stageState
     var selectedUri by rememberSaveable { mutableStateOf(initialUri) }
-    var isImageSource by rememberSaveable { mutableStateOf(false) }
-    var fileName by rememberSaveable { mutableStateOf("") }
-    var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
-    var totalPages by rememberSaveable { mutableIntStateOf(1) }
+    var isImageSource by rememberToolSessionValueState("pdf_text", "isImageSource", false)
+    var fileName by rememberToolTextState("pdf_text", "fileName")
+    var fileSizeStr by rememberToolSessionValueState<String?>("pdf_text", "fileSizeStr", null)
+    var totalPages by rememberToolSessionValueState("pdf_text", "totalPages", 1)
 
     var extractedText by rememberToolTextState("pdf_text", "extracted")
-    var ocrPagesCount by rememberSaveable { mutableIntStateOf(0) }
-    var digitalPagesCount by rememberSaveable { mutableIntStateOf(0) }
-    var averageConfidence by rememberSaveable { mutableStateOf<Int?>(null) }
-    var isLowConfidence by rememberSaveable { mutableStateOf(false) }
-    var warningMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var ocrPagesCount by rememberToolSessionValueState("pdf_text", "ocrPagesCount", 0)
+    var digitalPagesCount by rememberToolSessionValueState("pdf_text", "digitalPagesCount", 0)
+    var averageConfidence by rememberToolSessionValueState<Int?>("pdf_text", "averageConfidence", null)
+    var isLowConfidence by rememberToolSessionValueState("pdf_text", "isLowConfidence", false)
+    var warningMessage by rememberToolSessionValueState<String?>("pdf_text", "warningMessage", null)
 
     val progressController = workflow.progressController
     var errorMessage by workflow.errorMessageState
@@ -419,7 +420,7 @@ fun PdfToTextScreen(
                     leadingIcon = CandyIcons.Image,
                     onClick = { imagePicker.launch(SUPPORTED_OCR_IMAGE_MIME_TYPES) },
                     containerColor = colors.surfaceContainerLowest,
-                    contentColor = InkColor,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.fillMaxWidth(),
                     testTag = "choose_image_ocr_button"
                 )
@@ -468,7 +469,7 @@ fun PdfToTextScreen(
                             }
                         },
                         containerColor = colors.surfaceContainerLowest,
-                        contentColor = InkColor,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f),
                         testTag = "switch_ocr_input_type_button"
                     )
@@ -487,7 +488,7 @@ fun PdfToTextScreen(
                     leadingIcon = Icons.Rounded.Close,
                     onClick = { cancelActiveExtraction() },
                     containerColor = colors.surfaceContainerLowest,
-                    contentColor = InkColor,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.fillMaxWidth(),
                     testTag = "ocr_cancel_button"
                 )
@@ -562,7 +563,7 @@ fun PdfToTextScreen(
                                 Toast.makeText(context, "Text copied to clipboard!", Toast.LENGTH_SHORT).show()
                             },
                             containerColor = colors.surfaceContainerLowest,
-                            contentColor = InkColor,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f),
                             testTag = "copy_extracted_text_button"
                         )
@@ -572,12 +573,15 @@ fun PdfToTextScreen(
                         OutlinedTextField(
                             value = extractedText,
                             onValueChange = { extractedText = it },
-                            textStyle = FlippTheme.typography.bodyMd.copy(color = InkColor),
+                            textStyle = FlippTheme.typography.bodyMd.copy(color = MaterialTheme.colorScheme.onSurface),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = Color.Transparent,
                                 unfocusedBorderColor = Color.Transparent,
                                 focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent
+                                unfocusedContainerColor = Color.Transparent,
+                                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                cursorColor = MaterialTheme.colorScheme.primary
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()

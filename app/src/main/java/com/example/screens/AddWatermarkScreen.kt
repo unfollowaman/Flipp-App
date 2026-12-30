@@ -74,7 +74,6 @@ import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
-import com.example.ui.theme.LightSurfaceContainerLow
 import com.example.PdfErrorMapper
 import com.example.toUserMessage
 import kotlinx.coroutines.CancellationException
@@ -105,10 +104,10 @@ fun AddWatermarkScreen(
     var stage by workflow.stageState
     var selectedFileUriString by rememberSaveable { mutableStateOf(initialUri?.toString()) }
     val selectedFileUri = remember(selectedFileUriString) { selectedFileUriString?.let(Uri::parse) }
-    var isPdfTarget by rememberSaveable { mutableStateOf(true) }
-    var fileName by rememberSaveable { mutableStateOf("") }
-    var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
-    var totalPages by rememberSaveable { mutableIntStateOf(1) }
+    var isPdfTarget by rememberToolSessionValueState("add_watermark", "isPdfTarget", true)
+    var fileName by rememberToolTextState("add_watermark", "fileName", "")
+    var fileSizeStr by rememberToolSessionValueState<String?>("add_watermark", "fileSizeStr", null)
+    var totalPages by rememberToolSessionValueState("add_watermark", "totalPages", 1)
     var previewPageIndex by rememberSaveable { mutableIntStateOf(0) }
     var savedNotice by workflow.savedNoticeState
 
@@ -472,7 +471,7 @@ fun AddWatermarkScreen(
                             Text(
                                 text = "Watermark mode",
                                 style = FlippTheme.typography.labelLg,
-                                color = InkColor
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -485,8 +484,8 @@ fun AddWatermarkScreen(
                                             .weight(1f)
                                             .defaultMinSize(minHeight = 48.dp)
                                             .clip(CircleShape)
-                                            .background(if (selected) CandyYellow else LightSurfaceContainerLow)
-                                            .border(2.dp, InkColor, CircleShape)
+                                            .background(if (selected) CandyYellow else FlippTheme.colors.surfaceContainerLow)
+                                            .border(2.dp, if (selected) InkColor else MaterialTheme.colorScheme.outline, CircleShape)
                                             .selectable(
                                                 selected = selected,
                                                 interactionSource = remember { MutableInteractionSource() },
@@ -500,7 +499,7 @@ fun AddWatermarkScreen(
                                         Text(
                                             text = label,
                                             style = FlippTheme.typography.labelMd,
-                                            color = InkColor
+                                            color = if (selected) InkColor else MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
@@ -512,7 +511,7 @@ fun AddWatermarkScreen(
                                 Text(
                                     text = "Watermark text",
                                     style = FlippTheme.typography.labelLg,
-                                    color = InkColor
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 OutlinedTextField(
                                     value = watermarkText,
@@ -531,13 +530,13 @@ fun AddWatermarkScreen(
                                         .testTag("watermark_text_input")
                                         .semantics { contentDescription = "Watermark text content" },
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedContainerColor = LightSurfaceContainerLow,
-                                        unfocusedContainerColor = LightSurfaceContainerLow,
-                                        focusedBorderColor = InkColor,
-                                        unfocusedBorderColor = InkColor,
-                                        focusedTextColor = InkColor,
-                                        unfocusedTextColor = InkColor,
-                                        cursorColor = InkColor
+                                        focusedContainerColor = FlippTheme.colors.surfaceContainerLow,
+                                        unfocusedContainerColor = FlippTheme.colors.surfaceContainerLow,
+                                        focusedBorderColor = MaterialTheme.colorScheme.outline,
+                                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        cursorColor = MaterialTheme.colorScheme.primary
                                     )
                                 )
                             }
@@ -555,8 +554,8 @@ fun AddWatermarkScreen(
                                             .weight(1f)
                                             .defaultMinSize(minHeight = 48.dp)
                                             .clip(CircleShape)
-                                            .background(if (selected) CandyYellow else LightSurfaceContainerLow)
-                                            .border(2.dp, InkColor, CircleShape)
+                                            .background(if (selected) CandyYellow else FlippTheme.colors.surfaceContainerLow)
+                                            .border(2.dp, if (selected) InkColor else MaterialTheme.colorScheme.outline, CircleShape)
                                             .selectable(
                                                 selected = selected,
                                                 interactionSource = remember { MutableInteractionSource() },
@@ -570,7 +569,7 @@ fun AddWatermarkScreen(
                                         Text(
                                             text = placement.label,
                                             style = FlippTheme.typography.labelMd,
-                                            color = InkColor
+                                            color = if (selected) InkColor else MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
@@ -584,12 +583,12 @@ fun AddWatermarkScreen(
                                 Text(
                                     text = "Text size",
                                     style = FlippTheme.typography.labelMd,
-                                    color = InkColor
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = "${fontSize.toInt()} pt",
                                     style = FlippTheme.typography.monoSm,
-                                    color = InkColor
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                             Slider(
@@ -600,8 +599,8 @@ fun AddWatermarkScreen(
                                     .fillMaxWidth()
                                     .semantics { contentDescription = "Watermark font size" },
                                 colors = SliderDefaults.colors(
-                                    thumbColor = InkColor,
-                                    activeTrackColor = InkColor
+                                    thumbColor = MaterialTheme.colorScheme.onSurface,
+                                    activeTrackColor = FlippTheme.colors.shadowPink
                                 )
                             )
                         } else {
@@ -609,7 +608,7 @@ fun AddWatermarkScreen(
                                 Text(
                                     text = "Text color",
                                     style = FlippTheme.typography.labelMd,
-                                    color = InkColor
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -622,8 +621,8 @@ fun AddWatermarkScreen(
                                                 .weight(1f)
                                                 .defaultMinSize(minHeight = 48.dp)
                                                 .clip(CircleShape)
-                                                .background(if (selected) CandyYellow else LightSurfaceContainerLow)
-                                                .border(2.dp, InkColor, CircleShape)
+                                                .background(if (selected) CandyYellow else FlippTheme.colors.surfaceContainerLow)
+                                                .border(2.dp, if (selected) InkColor else MaterialTheme.colorScheme.outline, CircleShape)
                                                 .selectable(
                                                     selected = selected,
                                                     interactionSource = remember { MutableInteractionSource() },
@@ -638,7 +637,7 @@ fun AddWatermarkScreen(
                                                 style = FlippTheme.typography.labelSm.copy(
                                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
                                                 ),
-                                                color = InkColor
+                                                color = if (selected) InkColor else MaterialTheme.colorScheme.onSurface
                                             )
                                         }
                                     }
@@ -648,8 +647,8 @@ fun AddWatermarkScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text("Font size", style = FlippTheme.typography.labelMd, color = InkColor)
-                                    Text("${fontSize.toInt()} pt", style = FlippTheme.typography.monoSm, color = InkColor)
+                                    Text("Font size", style = FlippTheme.typography.labelMd, color = MaterialTheme.colorScheme.onSurface)
+                                    Text("${fontSize.toInt()} pt", style = FlippTheme.typography.monoSm, color = MaterialTheme.colorScheme.onSurface)
                                 }
                                 Slider(
                                     value = fontSize,
@@ -658,14 +657,17 @@ fun AddWatermarkScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .semantics { contentDescription = "Watermark font size" },
-                                    colors = SliderDefaults.colors(thumbColor = InkColor, activeTrackColor = InkColor)
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = MaterialTheme.colorScheme.onSurface,
+                                        activeTrackColor = FlippTheme.colors.shadowPink
+                                    )
                                 )
                             } else {
                                 CandyPillButton(
                                     text = if (watermarkImageUri != null) "Watermark Logo Selected" else "Choose Watermark Logo",
                                     onClick = { watermarkLogoPicker.launch(arrayOf("image/*")) },
-                                    containerColor = if (watermarkImageUri != null) CandyMint else LightSurfaceContainerLow,
-                                    contentColor = InkColor,
+                                    containerColor = if (watermarkImageUri != null) CandyMint else FlippTheme.colors.surfaceContainerLow,
+                                    contentColor = if (watermarkImageUri != null) InkColor else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
@@ -680,8 +682,8 @@ fun AddWatermarkScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Rotation", style = FlippTheme.typography.labelMd, color = InkColor)
-                                Text("${imageRotation.toInt()}°", style = FlippTheme.typography.monoSm, color = InkColor)
+                                Text("Rotation", style = FlippTheme.typography.labelMd, color = MaterialTheme.colorScheme.onSurface)
+                                Text("${imageRotation.toInt()}°", style = FlippTheme.typography.monoSm, color = MaterialTheme.colorScheme.onSurface)
                             }
                             Slider(
                                 value = imageRotation,
@@ -690,7 +692,10 @@ fun AddWatermarkScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .semantics { contentDescription = "Watermark rotation" },
-                                colors = SliderDefaults.colors(thumbColor = InkColor, activeTrackColor = InkColor)
+                                colors = SliderDefaults.colors(
+                                    thumbColor = MaterialTheme.colorScheme.onSurface,
+                                    activeTrackColor = FlippTheme.colors.shadowPink
+                                )
                             )
                         }
                     }
@@ -723,13 +728,13 @@ fun AddWatermarkScreen(
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                                    .border(2.dp, InkColor, CircleShape)
+                                    .border(2.dp, MaterialTheme.colorScheme.outline, CircleShape)
                                     .padding(horizontal = 12.dp, vertical = 4.dp)
                             ) {
                                 Text(
                                     text = "${(opacity * 100).toInt()}%",
                                     style = FlippTheme.typography.monoSm,
-                                    color = InkColor
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }

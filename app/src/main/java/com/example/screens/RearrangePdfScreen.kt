@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -38,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -92,9 +94,9 @@ fun RearrangePdfScreen(
     // 1: Idle, 2: Reorder, 3: Processing, 4: Completed, 5: Error
     var stage by workflow.stageState
     var selectedPdfUri by rememberSaveable { mutableStateOf(initialUri) }
-    var pdfFileName by rememberSaveable { mutableStateOf("") }
-    var pdfFileSize by rememberSaveable { mutableStateOf("") }
-    var totalPages by rememberSaveable { mutableIntStateOf(1) }
+    var pdfFileName by rememberToolTextState("rearrange_pdf", "pdfFileName")
+    var pdfFileSize by rememberToolTextState("rearrange_pdf", "pdfFileSize")
+    var totalPages by rememberToolSessionValueState("rearrange_pdf", "totalPages", 1)
     val thumbnails = remember { mutableStateMapOf<Int, Bitmap>() }
     var isLoadingPreviews by remember { mutableStateOf(false) }
     var previewLoadTarget by remember { mutableIntStateOf(0) }
@@ -488,7 +490,7 @@ fun RearrangePdfScreen(
                         Text(
                             text = "Page order",
                             style = FlippTheme.typography.titleLg,
-                            color = InkColor,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -496,7 +498,7 @@ fun RearrangePdfScreen(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(colors.surfaceContainerLowest, CircleShape)
+                                    .background(Color.White, CircleShape)
                                     .drawBehind {
                                         drawRect(
                                             color = colors.candyMint,
@@ -550,21 +552,26 @@ fun RearrangePdfScreen(
                         canReorder -> "Tap card or arrows to move"
                         else -> "Single page document"
                     }
+                    val isLifted = activeLiftedIndex != null
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .padding(end = 8.dp)
                             .background(
-                                if (activeLiftedIndex != null) colors.candyYellow else colors.surfaceContainerLow,
+                                if (isLifted) colors.candyYellow else colors.surfaceContainerLow,
                                 RoundedCornerShape(FlippRadius.Default)
                             )
-                            .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default))
+                            .border(
+                                FlippBorders.Ui,
+                                if (isLifted) InkColor else colors.border,
+                                RoundedCornerShape(FlippRadius.Default)
+                            )
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         Text(
                             text = hintText,
                             style = FlippTheme.typography.labelSm,
-                            color = InkColor,
+                            color = if (isLifted) InkColor else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -579,7 +586,7 @@ fun RearrangePdfScreen(
                                 triggerMoveHaptic()
                             },
                             containerColor = colors.surfaceContainerLow,
-                            contentColor = InkColor,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             visualHeight = 36.dp,
                             testTag = "rearrange_reverse_button"
                         )
@@ -591,7 +598,7 @@ fun RearrangePdfScreen(
                                 triggerMoveHaptic()
                             },
                             containerColor = colors.surfaceContainerLowest,
-                            contentColor = InkColor,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             visualHeight = 36.dp,
                             testTag = "rearrange_reset_order_button"
                         )

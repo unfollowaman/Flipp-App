@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,7 +38,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,13 +59,13 @@ import com.example.PdfBitmapCache
 import com.example.PdfUtils
 import com.example.ScratchFileManager
 import com.example.loadImageThumbnail
-import com.example.ui.components.CandyFilterChip
 import com.example.ui.components.CandyIconButton
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.CandyPillButton
 import com.example.ui.components.CandyShadowSurface
+import com.example.ui.components.clipVerticalViewport
 import com.example.ui.components.elasticHorizontalScroll
-import com.example.ui.components.elasticVerticalScroll
+import com.example.ui.components.elasticOverscroll
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
@@ -86,7 +89,6 @@ data class SessionInspectedFile(
     val addedAtMillis: Long = System.currentTimeMillis()
 )
 
-private enum class FilesFilterTab { SESSION, ON_DEVICE }
 private enum class FilesSortOrder(val label: String) { NEWEST("Newest"), NAME("A–Z") }
 
 /**
@@ -98,7 +100,9 @@ fun FilesHubScreen(
     sessionFiles: List<SessionInspectedFile>,
     onFileInspected: (SessionInspectedFile) -> Unit,
     onRemoveFile: (Uri) -> Unit = {},
-    onToolClick: (String) -> Unit,
+    onToolClick: (String) -> Unit = {},
+    onToolWithFileClick: (String, Uri) -> Unit = { key, _ -> onToolClick(key) },
+    onThumbnailLoaded: (Uri, Bitmap) -> Unit = { _, _ -> },
     contentPadding: PaddingValues = PaddingValues(0.dp)
 ) {
     val context = LocalContext.current
@@ -106,7 +110,6 @@ fun FilesHubScreen(
     val scope = rememberCoroutineScope()
     var scratchBytes by remember { mutableLongStateOf(0L) }
     var isInspecting by remember { mutableStateOf(false) }
-    var activeFilter by rememberSaveable { mutableStateOf(FilesFilterTab.SESSION) }
     var sortOrder by rememberSaveable { mutableStateOf(FilesSortOrder.NEWEST) }
 
     fun clearAndRefreshScratch() {
@@ -132,10 +135,7 @@ fun FilesHubScreen(
     val pickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri == null) {
-            activeFilter = FilesFilterTab.SESSION
-            return@rememberLauncherForActivityResult
-        }
+        if (uri == null) return@rememberLauncherForActivityResult
         isInspecting = true
         scope.launch {
             val inspected = withContext(Dispatchers.IO) {
@@ -170,7 +170,6 @@ fun FilesHubScreen(
                 )
             }
             onFileInspected(inspected)
-            activeFilter = FilesFilterTab.SESSION
             isInspecting = false
         }
     }
@@ -186,231 +185,236 @@ fun FilesHubScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
-            .padding(contentPadding),
+            .padding(contentPadding)
+            .clipVerticalViewport(),
         contentAlignment = Alignment.TopCenter
     ) {
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = FlippSpacing.ContentMaxWidth)
-                .elasticVerticalScroll(rememberScrollState())
-                .padding(
-                    start = FlippSpacing.PageMargin,
-                    end = FlippSpacing.PageMargin,
-                    top = FlippSpacing.GutterSm,
-                    bottom = 28.dp
-                ),
+                .elasticOverscroll(Orientation.Vertical)
+                .testTag("files_hub_list"),
+            contentPadding = PaddingValues(
+                start = FlippSpacing.PageMargin,
+                end = FlippSpacing.PageMargin,
+                top = FlippSpacing.GutterSm,
+                bottom = 28.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterLg)
         ) {
-            // Stitch My Files Header Row + Mint Import PDF Pill
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "My Files",
-                    style = FlippTheme.typography.headlineLg,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.semantics { heading() }
-                )
-                CandyPillButton(
-                    text = if (isInspecting) "Reading..." else "Import PDF",
-                    leadingIcon = Icons.Rounded.Add,
-                    onClick = { pickerLauncher.launch(arrayOf("application/pdf", "image/*")) },
-                    containerColor = colors.candyMint,
-                    contentColor = colors.onCandyMint,
-                    shadowOffset = FlippShadow.Sm,
-                    visualHeight = 40.dp,
-                    testTag = "files_open_saf_button"
-                )
-            }
-
-            // Stitch Filter & Sort Pill Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)) {
-                    CandyFilterChip(
-                        label = "This Session (${sessionFiles.size})",
-                        selected = activeFilter == FilesFilterTab.SESSION,
-                        onClick = { activeFilter = FilesFilterTab.SESSION },
-                        testTag = "files_filter_session"
-                    )
-                    CandyFilterChip(
-                        label = "On Device",
-                        selected = activeFilter == FilesFilterTab.ON_DEVICE,
-                        onClick = {
-                            pickerLauncher.launch(arrayOf("application/pdf", "image/*"))
-                        },
-                        testTag = "files_filter_device"
-                    )
-                }
-
-                CandyPillButton(
-                    text = sortOrder.label,
-                    leadingIcon = CandyIcons.SwapVert,
-                    onClick = {
-                        sortOrder = if (sortOrder == FilesSortOrder.NEWEST) {
-                            FilesSortOrder.NAME
-                        } else {
-                            FilesSortOrder.NEWEST
-                        }
-                    },
-                    containerColor = colors.surfaceContainerLowest,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    shadowOffset = FlippShadow.None,
-                    visualHeight = 36.dp,
-                    testTag = "files_sort_button"
-                )
-            }
-
-            // Session Files List (Zero-Database, In-Memory Only per D2 Option A)
-            if (displayedFiles.isEmpty()) {
-                CandyShadowSurface(
-                    modifier = Modifier.fillMaxWidth(),
-                    containerColor = colors.surfaceContainerLowest,
-                    borderColor = MaterialTheme.colorScheme.outline,
-                    shadowColor = colors.shadow,
-                    shadowOffset = FlippShadow.Md,
-                    shape = RoundedCornerShape(FlippRadius.Xl)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(FlippSpacing.GutterXl),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(52.dp)
-                                .clip(CircleShape)
-                                .background(colors.candyYellow)
-                                .border(FlippBorders.Ui, InkColor, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = CandyIcons.FolderFilled,
-                                contentDescription = null,
-                                tint = InkColor,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
-                        Text(
-                            text = "No session files yet",
-                            style = FlippTheme.typography.titleLg,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Flipp never stores a persistent document database. Tap Import PDF to inspect a local file via Android's private picker.",
-                            style = FlippTheme.typography.bodyMd,
-                            color = colors.onSurfaceVariant
-                        )
-                    }
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)) {
-                    displayedFiles.forEach { file ->
-                        key(file.uri.toString()) {
-                            SessionFileCard(
-                                file = file,
-                                onOpenExternal = {
-                                    runCatching {
-                                        val intent = Intent(Intent.ACTION_VIEW).apply {
-                                            setDataAndType(file.uri, file.mimeType)
-                                            clipData = ClipData.newUri(context.contentResolver, file.name, file.uri)
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                        val chooser = Intent.createChooser(intent, "Open ${file.name}").apply {
-                                            if (context !is Activity) {
-                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            }
-                                        }
-                                        context.startActivity(chooser)
-                                    }.onFailure {
-                                        Toast.makeText(context, "No viewer found for this file", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                onShareExternal = {
-                                    runCatching {
-                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                            type = file.mimeType
-                                            putExtra(Intent.EXTRA_STREAM, file.uri)
-                                            clipData = ClipData.newUri(context.contentResolver, file.name, file.uri)
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                        val chooser = Intent.createChooser(shareIntent, "Share ${file.name}").apply {
-                                            if (context !is Activity) {
-                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            }
-                                        }
-                                        context.startActivity(chooser)
-                                    }.onFailure {
-                                        Toast.makeText(context, "Unable to share this file", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                onRemove = { onRemoveFile(file.uri) },
-                                onToolClick = onToolClick
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Storage & Scratch Cache Info Card (Stitch surface-container-low rounded-xl)
-            CandyShadowSurface(
-                modifier = Modifier.fillMaxWidth(),
-                containerColor = colors.surfaceContainerLow,
-                borderColor = MaterialTheme.colorScheme.outline,
-                shadowColor = colors.shadow,
-                shadowOffset = FlippShadow.Sm,
-                shape = RoundedCornerShape(FlippRadius.Xl)
-            ) {
+            item(key = "files_header") {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(FlippSpacing.GutterLg),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                    Text(
+                        text = "My Files",
+                        style = FlippTheme.typography.headlineLg,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                    CandyPillButton(
+                        text = if (isInspecting) "Reading..." else "Import File",
+                        leadingIcon = Icons.Rounded.Add,
+                        onClick = { pickerLauncher.launch(arrayOf("application/pdf", "image/*")) },
+                        containerColor = colors.candyMint,
+                        contentColor = colors.onCandyMint,
+                        shadowOffset = FlippShadow.Sm,
+                        visualHeight = 40.dp,
+                        testTag = "files_open_saf_button"
+                    )
+                }
+            }
+
+            item(key = "files_status_and_sort") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CandyShadowSurface(
+                        modifier = Modifier.testTag("files_session_count_badge"),
+                        containerColor = colors.candyYellow,
+                        borderColor = InkColor,
+                        shadowColor = colors.shadow,
+                        shadowOffset = FlippShadow.Sm,
+                        shape = CircleShape
                     ) {
-                        Icon(
-                            imageVector = CandyIcons.Folder,
-                            contentDescription = null,
-                            tint = InkColor,
-                            modifier = Modifier.size(24.dp)
+                        Text(
+                            text = "This Session (${sessionFiles.size})",
+                            style = FlippTheme.typography.labelMd,
+                            color = InkColor,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                         )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    }
+
+                    CandyPillButton(
+                        text = sortOrder.label,
+                        leadingIcon = CandyIcons.SwapVert,
+                        onClick = {
+                            sortOrder = if (sortOrder == FilesSortOrder.NEWEST) {
+                                FilesSortOrder.NAME
+                            } else {
+                                FilesSortOrder.NEWEST
+                            }
+                        },
+                        containerColor = colors.surfaceContainerLowest,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        shadowOffset = FlippShadow.None,
+                        visualHeight = 36.dp,
+                        testTag = "files_sort_button"
+                    )
+                }
+            }
+
+            if (displayedFiles.isEmpty()) {
+                item(key = "files_empty_state") {
+                    CandyShadowSurface(
+                        modifier = Modifier.fillMaxWidth(),
+                        containerColor = colors.surfaceContainerLowest,
+                        borderColor = MaterialTheme.colorScheme.outline,
+                        shadowColor = colors.shadow,
+                        shadowOffset = FlippShadow.Md,
+                        shape = RoundedCornerShape(FlippRadius.Xl)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(FlippSpacing.GutterXl),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.candyYellow)
+                                    .border(FlippBorders.Ui, InkColor, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = CandyIcons.FolderFilled,
+                                    contentDescription = null,
+                                    tint = InkColor,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
                             Text(
-                                text = "Private Scratch Cache",
-                                style = FlippTheme.typography.labelLg,
+                                text = "No session files yet",
+                                style = FlippTheme.typography.titleLg,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "${FileUtils.formatFileSize(scratchBytes)} • Saved via Android SAF",
-                                style = FlippTheme.typography.monoSm,
-                                color = colors.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = "Flipp never stores a persistent document database. Tap Import File to inspect a local PDF or image via Android's private picker.",
+                                style = FlippTheme.typography.bodyMd,
+                                color = colors.onSurfaceVariant
                             )
                         }
                     }
-                    CandyPillButton(
-                        text = "Clear",
-                        leadingIcon = Icons.Rounded.Delete,
-                        onClick = { clearAndRefreshScratch() },
-                        containerColor = colors.candyCoral,
-                        contentColor = InkColor,
-                        visualHeight = 40.dp,
-                        testTag = "files_clear_cache_button"
+                }
+            } else {
+                items(
+                    items = displayedFiles,
+                    key = { it.uri.toString() }
+                ) { file ->
+                    SessionFileCard(
+                        file = file,
+                        onThumbnailLoaded = onThumbnailLoaded,
+                        onOpenExternal = {
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(file.uri, file.mimeType)
+                                    clipData = ClipData.newUri(context.contentResolver, file.name, file.uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                val chooser = Intent.createChooser(intent, "Open ${file.name}").apply {
+                                    if (context !is Activity) {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                }
+                                context.startActivity(chooser)
+                            }.onFailure {
+                                Toast.makeText(context, "No viewer found for this file", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onShareExternal = {
+                            runCatching {
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = file.mimeType
+                                    putExtra(Intent.EXTRA_STREAM, file.uri)
+                                    clipData = ClipData.newUri(context.contentResolver, file.name, file.uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                val chooser = Intent.createChooser(shareIntent, "Share ${file.name}").apply {
+                                    if (context !is Activity) {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                }
+                                context.startActivity(chooser)
+                            }.onFailure {
+                                Toast.makeText(context, "Unable to share this file", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onRemove = { onRemoveFile(file.uri) },
+                        onToolWithFileClick = onToolWithFileClick
                     )
+                }
+            }
+
+            item(key = "files_scratch_cache_card") {
+                CandyShadowSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = colors.surfaceContainerLow,
+                    borderColor = MaterialTheme.colorScheme.outline,
+                    shadowColor = colors.shadow,
+                    shadowOffset = FlippShadow.Sm,
+                    shape = RoundedCornerShape(FlippRadius.Xl)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(FlippSpacing.GutterLg),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                        ) {
+                            Icon(
+                                imageVector = CandyIcons.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Private Scratch Cache",
+                                    style = FlippTheme.typography.labelLg,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${FileUtils.formatFileSize(scratchBytes)} • Saved via Android SAF",
+                                    style = FlippTheme.typography.monoSm,
+                                    color = colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        CandyPillButton(
+                            text = "Clear",
+                            leadingIcon = Icons.Rounded.Delete,
+                            onClick = { clearAndRefreshScratch() },
+                            containerColor = colors.candyCoral,
+                            contentColor = InkColor,
+                            visualHeight = 40.dp,
+                            testTag = "files_clear_cache_button"
+                        )
+                    }
                 }
             }
         }
@@ -420,16 +424,49 @@ fun FilesHubScreen(
 @Composable
 private fun SessionFileCard(
     file: SessionInspectedFile,
+    onThumbnailLoaded: (Uri, Bitmap) -> Unit,
     onOpenExternal: () -> Unit,
     onShareExternal: () -> Unit,
     onRemove: () -> Unit,
-    onToolClick: (String) -> Unit
+    onToolWithFileClick: (String, Uri) -> Unit
 ) {
+    val context = LocalContext.current
     val colors = FlippTheme.colors
     val isPdf = file.mimeType == "application/pdf" || file.name.endsWith(".pdf", ignoreCase = true)
+    val validExistingThumb = file.thumbnail?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+    var hydratedThumb by remember(file.uri) { mutableStateOf(validExistingThumb) }
+
+    LaunchedEffect(file.uri, validExistingThumb) {
+        if (validExistingThumb != null) {
+            hydratedThumb = validExistingThumb
+            return@LaunchedEffect
+        }
+        val rendered = withContext(Dispatchers.IO) {
+            runCatching {
+                if (isPdf) {
+                    PdfBitmapCache.renderSinglePageDirect(
+                        context = context,
+                        pdfUri = file.uri,
+                        pageIndex = 0,
+                        targetMaxEdge = PdfBitmapCache.COMPACT_HUB_THUMB_EDGE
+                    )
+                } else if (file.mimeType.startsWith("image/")) {
+                    loadImageThumbnail(context, file.uri)
+                } else {
+                    null
+                }
+            }.getOrNull()
+        }
+        if (rendered != null && !rendered.isRecycled) {
+            hydratedThumb = rendered
+            onThumbnailLoaded(file.uri, rendered)
+        }
+    }
 
     CandyShadowSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("session_file_card_${file.name}"),
         containerColor = colors.surfaceContainerLowest,
         borderColor = MaterialTheme.colorScheme.outline,
         shadowColor = colors.shadow,
@@ -454,7 +491,7 @@ private fun SessionFileCard(
                         .border(FlippBorders.Ui, InkColor, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    val thumb = file.thumbnail?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+                    val thumb = hydratedThumb?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
                     if (thumb != null) {
                         Image(
                             bitmap = thumb.asImageBitmap(),
@@ -499,7 +536,6 @@ private fun SessionFileCard(
 
             HorizontalDivider(thickness = 2.dp, color = colors.surfaceContainerHigh)
 
-            // Stitch Action Footer: Open (yellow pill), Share (white pill), Remove (coral circle)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm),
@@ -543,13 +579,61 @@ private fun SessionFileCard(
                 horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
             ) {
                 if (isPdf) {
-                    CandyPillButton("Compress", onClick = { onToolClick("compress_pdf") }, containerColor = colors.candyYellow, contentColor = InkColor, shadowOffset = FlippShadow.None, visualHeight = 36.dp)
-                    CandyPillButton("Split", onClick = { onToolClick("split_pdf") }, containerColor = colors.candyBlue, contentColor = InkColor, shadowOffset = FlippShadow.None, visualHeight = 36.dp)
-                    CandyPillButton("Protect", onClick = { onToolClick("protect_pdf") }, containerColor = colors.candyPink, contentColor = InkColor, shadowOffset = FlippShadow.None, visualHeight = 36.dp)
-                    CandyPillButton("Edit", onClick = { onToolClick("edit_pdf") }, containerColor = colors.candyLavender, contentColor = InkColor, shadowOffset = FlippShadow.None, visualHeight = 36.dp)
+                    CandyPillButton(
+                        text = "Compress",
+                        onClick = { onToolWithFileClick("compress_pdf", file.uri) },
+                        containerColor = colors.candyYellow,
+                        contentColor = InkColor,
+                        shadowOffset = FlippShadow.None,
+                        visualHeight = 36.dp,
+                        testTag = "session_file_action_compress"
+                    )
+                    CandyPillButton(
+                        text = "Split",
+                        onClick = { onToolWithFileClick("split_pdf", file.uri) },
+                        containerColor = colors.candyBlue,
+                        contentColor = InkColor,
+                        shadowOffset = FlippShadow.None,
+                        visualHeight = 36.dp,
+                        testTag = "session_file_action_split"
+                    )
+                    CandyPillButton(
+                        text = "Protect",
+                        onClick = { onToolWithFileClick("protect_pdf", file.uri) },
+                        containerColor = colors.candyPink,
+                        contentColor = InkColor,
+                        shadowOffset = FlippShadow.None,
+                        visualHeight = 36.dp,
+                        testTag = "session_file_action_protect"
+                    )
+                    CandyPillButton(
+                        text = "Edit",
+                        onClick = { onToolWithFileClick("edit_pdf", file.uri) },
+                        containerColor = colors.candyLavender,
+                        contentColor = InkColor,
+                        shadowOffset = FlippShadow.None,
+                        visualHeight = 36.dp,
+                        testTag = "session_file_action_edit"
+                    )
                 } else {
-                    CandyPillButton("Images to PDF", onClick = { onToolClick("image_pdf") }, containerColor = colors.candyBlue, contentColor = InkColor, shadowOffset = FlippShadow.None, visualHeight = 36.dp)
-                    CandyPillButton("Add Watermark", onClick = { onToolClick("add_watermark") }, containerColor = colors.candyPink, contentColor = InkColor, shadowOffset = FlippShadow.None, visualHeight = 36.dp)
+                    CandyPillButton(
+                        text = "Images to PDF",
+                        onClick = { onToolWithFileClick("image_pdf", file.uri) },
+                        containerColor = colors.candyBlue,
+                        contentColor = InkColor,
+                        shadowOffset = FlippShadow.None,
+                        visualHeight = 36.dp,
+                        testTag = "session_file_action_image_pdf"
+                    )
+                    CandyPillButton(
+                        text = "Add Watermark",
+                        onClick = { onToolWithFileClick("add_watermark", file.uri) },
+                        containerColor = colors.candyPink,
+                        contentColor = InkColor,
+                        shadowOffset = FlippShadow.None,
+                        visualHeight = 36.dp,
+                        testTag = "session_file_action_watermark"
+                    )
                 }
             }
         }

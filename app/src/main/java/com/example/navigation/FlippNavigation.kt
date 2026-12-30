@@ -42,8 +42,12 @@ sealed interface FlippDestination {
         override val routeId: String get() = "tab:${tab.route}"
     }
 
-    data class Tool(val screenKey: String) : FlippDestination {
-        override val routeId: String get() = "tool:$screenKey"
+    data class Tool(
+        val screenKey: String,
+        val initialUriString: String? = null
+    ) : FlippDestination {
+        override val routeId: String
+            get() = if (initialUriString.isNullOrBlank()) "tool:$screenKey" else "tool:$screenKey:$initialUriString"
     }
 
     data object OpenSourceLicenses : FlippDestination {
@@ -58,9 +62,9 @@ sealed interface FlippDestination {
             FlippToolCatalog.allTools.mapTo(HashSet(FlippToolCatalog.allTools.size)) { it.screenKey }
         }
 
-        fun fromToolKey(screenKey: String): FlippDestination? = when (screenKey) {
+        fun fromToolKey(screenKey: String, initialUriString: String? = null): FlippDestination? = when (screenKey) {
             KEY_OPEN_SOURCE_LICENSES -> OpenSourceLicenses
-            in knownToolKeys -> Tool(screenKey)
+            in knownToolKeys -> Tool(screenKey, initialUriString?.takeIf { it.isNotBlank() })
             else -> null
         }
 
@@ -107,7 +111,11 @@ class FlippNavigationViewModel(
         val tabName = savedStateHandle.get<String>(STATE_SELECTED_TAB)
         val restoredTab = RootTab.entries.firstOrNull { it.name == tabName } ?: RootTab.HOME
         val restoredKeys = savedStateHandle.get<ArrayList<String>>(STATE_DETAIL_STACK).orEmpty()
-        val restoredStack = restoredKeys.mapNotNull(FlippDestination::fromToolKey).distinct()
+        val restoredUris = savedStateHandle.get<ArrayList<String>>(STATE_DETAIL_URIS).orEmpty()
+        val restoredStack = restoredKeys.mapIndexedNotNull { index, key ->
+            val rawUri = restoredUris.getOrNull(index)?.takeIf { it.isNotBlank() }
+            FlippDestination.fromToolKey(key, rawUri)
+        }.distinctBy { FlippDestination.routeKeyOf(it) }
         val restoredMenu = savedStateHandle.get<Boolean>(STATE_QUICK_MENU) ?: false
         return FlippNavigationUiState(
             selectedTab = restoredTab,
@@ -120,10 +128,16 @@ class FlippNavigationViewModel(
     private fun persistState(state: FlippNavigationUiState) {
         savedStateHandle[STATE_SELECTED_TAB] = state.selectedTab.name
         val stackKeys = ArrayList<String>(state.detailStack.size)
+        val stackUris = ArrayList<String>(state.detailStack.size)
         state.detailStack.forEach { dest ->
-            FlippDestination.routeKeyOf(dest)?.let(stackKeys::add)
+            val key = FlippDestination.routeKeyOf(dest)
+            if (key != null) {
+                stackKeys.add(key)
+                stackUris.add((dest as? FlippDestination.Tool)?.initialUriString.orEmpty())
+            }
         }
         savedStateHandle[STATE_DETAIL_STACK] = stackKeys
+        savedStateHandle[STATE_DETAIL_URIS] = stackUris
         savedStateHandle[STATE_QUICK_MENU] = state.isQuickMenuVisible
     }
 
@@ -148,23 +162,34 @@ class FlippNavigationViewModel(
         }
     }
 
-    fun openTool(screenKey: String, onClearClosedTools: (List<String>) -> Unit = {}) {
+    fun openTool(
+        screenKey: String,
+        initialUriString: String? = null,
+        onClearClosedTools: (List<String>) -> Unit = {}
+    ) {
         if (screenKey == FlippDestination.KEY_PRIVACY_TAB_SHORTCUT) {
             selectTab(RootTab.SETTINGS, onClearClosedTools)
             return
         }
-        val target = FlippDestination.fromToolKey(screenKey) ?: return
+        val target = FlippDestination.fromToolKey(screenKey, initialUriString) ?: return
+        var replacingSameToolWithDifferentUri = false
         _uiState.update { current ->
             if (current.currentDetail == target && !current.isQuickMenuVisible) {
                 return@update current
             }
+            if (current.detailStack.any { FlippDestination.routeKeyOf(it) == screenKey && it != target }) {
+                replacingSameToolWithDifferentUri = true
+            }
             // Deduplicate if already present in stack so rapid double taps never create duplicate entries
-            val nextStack = current.detailStack.filterNot { it == target } + target
+            val nextStack = current.detailStack.filterNot { FlippDestination.routeKeyOf(it) == screenKey } + target
             current.copy(
                 detailStack = nextStack,
                 isQuickMenuVisible = false,
                 lastDirection = NavigationDirection.FORWARD
             ).also(::persistState)
+        }
+        if (replacingSameToolWithDifferentUri) {
+            onClearClosedTools(listOf(screenKey))
         }
     }
 
@@ -227,6 +252,7 @@ class FlippNavigationViewModel(
     private companion object {
         const val STATE_SELECTED_TAB = "flipp_nav_selected_tab"
         const val STATE_DETAIL_STACK = "flipp_nav_detail_stack"
+        const val STATE_DETAIL_URIS = "flipp_nav_detail_uris"
         const val STATE_QUICK_MENU = "flipp_nav_quick_menu"
     }
 }

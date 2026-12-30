@@ -2,6 +2,7 @@ package com.example.ui.theme
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollConfiguration
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -12,6 +13,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 
 enum class AppThemeMode {
@@ -220,8 +222,37 @@ object FlippTheme {
         get() = LocalFlippTypography.current
 }
 
+@Composable
+fun resolveIsDarkTheme(mode: AppThemeMode): Boolean = when (mode) {
+    AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+    AppThemeMode.LIGHT -> false
+    AppThemeMode.DARK -> true
+}
+
+@Composable
+@ReadOnlyComposable
+fun contentColorForCandyOrSurface(containerColor: Color): Color {
+    val scheme = MaterialTheme.colorScheme
+    return when (containerColor) {
+        scheme.primary -> scheme.onPrimary
+        scheme.primaryContainer -> scheme.onPrimaryContainer
+        scheme.secondary -> scheme.onSecondary
+        scheme.secondaryContainer -> scheme.onSecondaryContainer
+        scheme.tertiary -> scheme.onTertiary
+        scheme.errorContainer -> scheme.onErrorContainer
+        scheme.surface,
+        scheme.surfaceVariant,
+        scheme.surfaceContainerLowest,
+        scheme.surfaceContainerLow,
+        scheme.surfaceContainer,
+        scheme.surfaceContainerHigh,
+        scheme.background -> scheme.onSurface
+        else -> if (containerColor.luminance() > 0.42f) InkColor else DarkOnSurface
+    }
+}
+
 /**
- * Light-only Candy Brutalism Material 3 theme per Decision D1 Option A.
+ * Candy Brutalism Material 3 theme supporting System, Light, and Dark modes.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -229,7 +260,6 @@ fun MyApplicationTheme(
     darkTheme: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    // D1 Option A: Light-only Candy Brutalism theme
     val useDark = darkTheme
     val colorScheme = if (useDark) FlippDarkColorScheme else FlippLightColorScheme
     val extendedColors = if (useDark) DarkFlippExtendedColors else LightFlippExtendedColors

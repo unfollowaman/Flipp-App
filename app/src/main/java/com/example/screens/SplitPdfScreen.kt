@@ -23,6 +23,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -99,9 +100,9 @@ fun SplitPdfScreen(
     // 1: Idle, 2: Configured, 3: Processing, 4: Completed, 5: Error
     var stage by workflow.stageState
     var selectedPdfUri by rememberSaveable { mutableStateOf(initialUri) }
-    var fileName by rememberSaveable { mutableStateOf("") }
-    var fileSizeStr by rememberSaveable { mutableStateOf<String?>(null) }
-    var totalPages by rememberSaveable { mutableIntStateOf(1) }
+    var fileName by rememberToolTextState("split_pdf", "fileName")
+    var fileSizeStr by rememberToolSessionValueState<String?>("split_pdf", "fileSizeStr", null)
+    var totalPages by rememberToolSessionValueState("split_pdf", "totalPages", 1)
 
     var splitMode by rememberSaveable { mutableStateOf("RANGE") } // "RANGE" or "INDIVIDUAL"
     var startPageStr by rememberSaveable { mutableStateOf("1") }
@@ -111,7 +112,7 @@ fun SplitPdfScreen(
     val progressController = workflow.progressController
     var errorMessage by workflow.errorMessageState
     var savedNotice by workflow.savedNoticeState
-    var completionSummary by rememberSaveable { mutableStateOf("") }
+    var completionSummary by rememberToolTextState("split_pdf", "completionSummary")
 
     val tempPdfFileState = rememberToolScratchArtifactState("split_pdf")
     var tempPdfFile by tempPdfFileState
@@ -404,7 +405,7 @@ fun SplitPdfScreen(
                 Text(
                     text = "Split method",
                     style = FlippTheme.typography.titleLg,
-                    color = InkColor
+                    color = MaterialTheme.colorScheme.onSurface
                 )
 
                 Row(
@@ -440,7 +441,7 @@ fun SplitPdfScreen(
                             Text(
                                 text = "Select range (1 to $totalPages)",
                                 style = FlippTheme.typography.labelLg,
-                                color = InkColor
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -512,7 +513,7 @@ fun SplitPdfScreen(
                                 Text(
                                     text = "Select pages to extract",
                                     style = FlippTheme.typography.labelLg,
-                                    color = InkColor
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = "${selectedPagesList.size} selected",
@@ -553,14 +554,14 @@ fun SplitPdfScreen(
                                                     if (isSelected) colors.candyYellow else colors.surfaceContainerLowest,
                                                     CircleShape
                                                 )
-                                                .border(FlippBorders.Ui, InkColor, CircleShape)
+                                                .border(FlippBorders.Ui, if (isSelected) InkColor else colors.border, CircleShape)
                                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
                                                 text = "$page",
                                                 style = FlippTheme.typography.monoSm,
-                                                color = InkColor
+                                                color = if (isSelected) InkColor else MaterialTheme.colorScheme.onSurface
                                             )
                                         }
                                     }
@@ -626,8 +627,9 @@ private fun SplitRangeNumberPill(
     val focusRequester = remember { FocusRequester() }
     var isFocused by remember { mutableStateOf(false) }
 
+    val fieldTextColor = MaterialTheme.colorScheme.onSurface
     val numberTextStyle = FlippTheme.typography.headlineMd.withTabularNums().copy(
-        color = InkColor,
+        color = fieldTextColor,
         fontWeight = FontWeight.Bold,
         fontSize = 19.sp,
         lineHeight = 22.sp,
@@ -654,7 +656,7 @@ private fun SplitRangeNumberPill(
                 )
                 .border(
                     width = if (isFocused) 2.5.dp else FlippBorders.Ui,
-                    color = InkColor,
+                    color = colors.border,
                     shape = CircleShape
                 )
                 .padding(horizontal = 12.dp)
@@ -666,7 +668,7 @@ private fun SplitRangeNumberPill(
                 onValueChange = onValueChange,
                 singleLine = true,
                 textStyle = numberTextStyle,
-                cursorBrush = SolidColor(InkColor),
+                cursorBrush = SolidColor(fieldTextColor),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier
                     .fillMaxWidth()

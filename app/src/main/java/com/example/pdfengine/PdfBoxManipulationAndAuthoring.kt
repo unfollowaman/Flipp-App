@@ -21,6 +21,7 @@ import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import com.tom_roush.pdfbox.pdmodel.font.PDFont
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
@@ -204,6 +205,9 @@ internal object PdfBoxManipulationAndAuthoring {
 
                 val local = PdfBoxEngineRuntime.resolveLocalFileOrNull(uri)
                 val sourceFile = if (local != null) {
+                    if (local.length() <= 0L) {
+                        throw java.io.EOFException("PDF input is empty")
+                    }
                     local
                 } else {
                     val inputStream = context.contentResolver.openInputStream(uri)
@@ -220,39 +224,37 @@ internal object PdfBoxManipulationAndAuthoring {
                     staged
                 }
                 stagedSources.add(sourceFile)
-            }
-
-            // Validate each source is readable & non-empty before streaming merge.
-            var totalPages = 0
-            for ((index, src) in stagedSources.withIndex()) {
-                PdfBoxEngineRuntime.checkNotInterrupted()
-                val validateDir = File(mergeScratchDir, "v_$index").apply { mkdirs() }
-                PDDocument.load(src, PdfBoxEngineRuntime.tempFileUsage(validateDir)).use { doc ->
-                    totalPages += doc.numberOfPages
-                }
-                validateDir.deleteRecursively()
                 onProgress(index + 1, total)
-                val frac = 0.58f + 0.14f * ((index + 1).toFloat() / total.toFloat())
-                onStageProgress(frac, "Merging PDF ${index + 1} of $total...")
-            }
-            if (totalPages == 0) {
-                throw IllegalArgumentException("Selected PDFs contain no pages")
             }
 
             PdfBoxEngineRuntime.checkNotInterrupted()
-            onStageProgress(0.82f, "Merging $totalPages pages on disk...")
+            onStageProgress(0.65f, "Merging $total PDF files on disk...")
 
             val merger = PDFMergerUtility()
             merger.setDocumentMergeMode(PDFMergerUtility.DocumentMergeMode.OPTIMIZE_RESOURCES_MODE)
             stagedSources.forEach { merger.addSource(it) }
             merger.destinationFileName = stagedOut.absolutePath
             PdfBoxEngineRuntime.runWithJpxCodecGuard {
-                merger.mergeDocuments(PdfBoxEngineRuntime.tempFileUsage(mergeScratchDir))
+                try {
+                    merger.mergeDocuments(PdfBoxEngineRuntime.tempFileUsage(mergeScratchDir))
+                } catch (e: InvalidPasswordException) {
+                    throw PdfPasswordException(e.message ?: "Cannot merge password-protected PDF", e)
+                }
             }
 
             PdfBoxEngineRuntime.checkNotInterrupted()
             if (!stagedOut.isFile || stagedOut.length() <= 0L) {
                 throw java.io.IOException("Merged PDF staging file is missing or empty")
+            }
+            if (stagedOut.length() < 64L * 1024L) {
+                val emptyCheckDir = File(mergeScratchDir, "empty_check").apply { mkdirs() }
+                val mergedPages = PDDocument.load(stagedOut, PdfBoxEngineRuntime.tempFileUsage(emptyCheckDir)).use { doc ->
+                    doc.numberOfPages
+                }
+                emptyCheckDir.deleteRecursively()
+                if (mergedPages == 0) {
+                    throw IllegalArgumentException("Selected PDFs contain no pages")
+                }
             }
             onStageProgress(0.95f, "Finalizing merged PDF...")
             val bufferedOut = BufferedOutputStream(outputStream, IO_COPY_BUFFER_BYTES)
@@ -442,7 +444,11 @@ internal object PdfBoxManipulationAndAuthoring {
         PdfBoxEngineRuntime.withScratchOutput(context, outputStream, prefix = "text_pdf_") { stagedOut, scratchDir ->
             PDDocument(PdfBoxEngineRuntime.tempFileUsage(scratchDir)).use { doc ->
                 val font = PdfBoxEngineRuntime.resolvePdfFont(context, doc, text, bold = false)
-                val safeText = PdfBoxEngineRuntime.filterEncodableText(font, text.replace("\r\n", "\n").replace('\r', '\n'))
+                val safeText = text
+                    .replace("\r\n", "\n")
+                    .replace('\r', '\n')
+                    .split('\n')
+                    .joinToString("\n") { line -> PdfBoxEngineRuntime.filterEncodableText(font, line) }
 
                 val wrappedLines = wrapParagraphLines(
                     text = safeText,

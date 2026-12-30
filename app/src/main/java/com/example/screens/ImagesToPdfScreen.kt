@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -77,15 +78,23 @@ import kotlinx.coroutines.withContext
 private const val IMAGES_TO_PDF_TAG = "ImagesToPdfScreen"
 
 @Composable
-fun ImagesToPdfScreen(onBack: () -> Unit) {
+fun ImagesToPdfScreen(
+    onBack: () -> Unit,
+    initialUris: List<Uri> = emptyList()
+) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
 
-    val workflow = rememberToolWorkflowHost(toolKey = "image_pdf", initialStage = 1)
+    val workflow = rememberToolWorkflowHost(
+        toolKey = "image_pdf",
+        initialStage = if (initialUris.isNotEmpty()) 2 else 1
+    )
     // 1: Idle, 2: Files Selected & Settings, 3: Processing, 4: Completed, 5: Error
     var stage by workflow.stageState
-    var selectedImageUriStrings by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    var selectedImageUriStrings by rememberSaveable {
+        mutableStateOf(initialUris.map(Uri::toString))
+    }
     val selectedImageUris = remember(selectedImageUriStrings) {
         selectedImageUriStrings.map(Uri::parse)
     }
@@ -93,12 +102,19 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
     var pageSizeSelection by rememberSaveable { mutableStateOf("AUTO") }
     val progressController = workflow.progressController
     var errorMessage by workflow.errorMessageState
-    var outputSizeBytes by rememberSaveable { mutableLongStateOf(0L) }
-    var savedCount by rememberSaveable { mutableIntStateOf(0) }
+    var outputSizeBytes by rememberToolSessionValueState("image_pdf", "outputSizeBytes", 0L)
+    var savedCount by rememberToolSessionValueState("image_pdf", "savedCount", 0)
     val imageMetaMap = remember { mutableStateMapOf<String, Pair<String, String?>>() }
 
     val tempPdfFileState = rememberToolScratchArtifactState("image_pdf")
     val tempPdfFile by tempPdfFileState
+
+    LaunchedEffect(initialUris) {
+        if (initialUris.isNotEmpty() && selectedImageUriStrings.isEmpty()) {
+            selectedImageUriStrings = initialUris.map(Uri::toString)
+            stage = 2
+        }
+    }
 
     LaunchedEffect(selectedImageUriStrings) {
         val missing = selectedImageUriStrings.filterNot { imageMetaMap.containsKey(it) }
@@ -346,7 +362,7 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
                                     Text(
                                         text = displayName,
                                         style = FlippTheme.typography.titleMd,
-                                        color = InkColor,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -375,7 +391,7 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
                                         Icon(
                                             imageVector = Icons.Rounded.KeyboardArrowUp,
                                             contentDescription = "Move $displayName up",
-                                            tint = if (index > 0) InkColor else colors.onSurfaceVariant.copy(alpha = 0.35f)
+                                            tint = if (index > 0) MaterialTheme.colorScheme.onSurface else colors.onSurfaceVariant.copy(alpha = 0.35f)
                                         )
                                     }
                                     IconButton(
@@ -393,7 +409,7 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
                                         Icon(
                                             imageVector = Icons.Rounded.KeyboardArrowDown,
                                             contentDescription = "Move $displayName down",
-                                            tint = if (index < selectedImageUriStrings.lastIndex) InkColor else colors.onSurfaceVariant.copy(alpha = 0.35f)
+                                            tint = if (index < selectedImageUriStrings.lastIndex) MaterialTheme.colorScheme.onSurface else colors.onSurfaceVariant.copy(alpha = 0.35f)
                                         )
                                     }
                                     IconButton(
@@ -410,7 +426,7 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
                                             contentDescription = "Remove $displayName",
-                                            tint = InkColor
+                                            tint = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
@@ -463,13 +479,13 @@ fun ImagesToPdfScreen(onBack: () -> Unit) {
                                         Text(
                                             text = option,
                                             style = FlippTheme.typography.labelLg,
-                                            color = InkColor,
+                                            color = if (selected) InkColor else MaterialTheme.colorScheme.onSurface,
                                             textAlign = TextAlign.Center
                                         )
                                         Text(
                                             text = sub,
                                             style = FlippTheme.typography.labelSm,
-                                            color = colors.onSurfaceVariant,
+                                            color = if (selected) InkColor.copy(alpha = 0.78f) else colors.onSurfaceVariant,
                                             textAlign = TextAlign.Center
                                         )
                                     }
