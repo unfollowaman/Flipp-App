@@ -407,9 +407,6 @@ fun PdfToTextScreen(
                     primaryButtonText = "Choose PDF",
                     primaryButtonIcon = CandyIcons.TextSnippet,
                     onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
-                    showDashedDropZone = true,
-                    dropZoneTitle = "Tap to choose a PDF",
-                    dropZoneSubtitle = "Digital PDFs + scanned PDF OCR • 100% offline",
                     featureRows = listOf(
                         ToolFeatureHighlight(
                             icon = CandyIcons.TextSnippet,
@@ -517,7 +514,7 @@ fun PdfToTextScreen(
                         text = "Try Another File",
                         onClick = { resetState() },
                         containerColor = colors.candyYellow,
-                        contentColor = InkColor,
+                        contentColor = colors.onCandyYellow,
                         modifier = Modifier.fillMaxWidth(),
                         testTag = "try_another_ocr_file_button"
                     )

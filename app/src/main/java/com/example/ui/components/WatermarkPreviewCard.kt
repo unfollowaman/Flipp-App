@@ -261,13 +261,13 @@ fun WatermarkLivePreviewCard(
                     Box(
                         modifier = Modifier
                             .background(colors.candyYellow, CircleShape)
-                            .border(FlippBorders.Compact, InkColor, CircleShape)
+                            .border(FlippBorders.Compact, MaterialTheme.colorScheme.outline, CircleShape)
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = if (isPdfTarget) "Page 1" else "Preview",
                             style = FlippTheme.typography.labelSm,
-                            color = InkColor
+                            color = colors.onCandyYellow
                         )
                     }
                 }
@@ -309,14 +309,14 @@ fun WatermarkLivePreviewCard(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .background(colors.candyYellow, CircleShape)
-                            .border(FlippBorders.Compact, InkColor, CircleShape)
+                            .border(FlippBorders.Compact, MaterialTheme.colorScheme.outline, CircleShape)
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                             .testTag("watermark_preview_empty_notice")
                     ) {
                         Text(
                             text = emptyWatermarkPrompt,
                             style = FlippTheme.typography.labelSm,
-                            color = InkColor
+                            color = colors.onCandyYellow
                         )
                     }
                 }
@@ -428,7 +428,7 @@ fun WatermarkLivePreviewCard(
                             text = "Close Preview",
                             onClick = { showZoomDialog = false },
                             containerColor = colors.candyYellow,
-                            contentColor = InkColor,
+                            contentColor = colors.onCandyYellow,
                             modifier = Modifier.fillMaxWidth(),
                             testTag = "watermark_preview_dialog_close"
                         )
@@ -465,7 +465,7 @@ private fun WatermarkPageStepper(
         Box(
             modifier = Modifier
                 .background(colors.candyYellow, CircleShape)
-                .border(FlippBorders.Compact, InkColor, CircleShape)
+                .border(FlippBorders.Compact, MaterialTheme.colorScheme.outline, CircleShape)
                 .padding(horizontal = 10.dp, vertical = 4.dp)
                 .semantics(mergeDescendants = true) {}
                 .testTag("watermark_preview_page_indicator$tagSuffix")
@@ -473,7 +473,7 @@ private fun WatermarkPageStepper(
             Text(
                 text = "$currentPage / $totalPages",
                 style = FlippTheme.typography.monoSm,
-                color = InkColor
+                color = colors.onCandyYellow
             )
         }
         CandyIconButton(
@@ -533,7 +533,7 @@ private fun WatermarkPreviewSheet(
         val interactiveModifier = if (onClick != null) {
             Modifier.clickable(
                 interactionSource = remember { MutableInteractionSource() },
-                indication = null,
+                indication = androidx.compose.material3.ripple(bounded = true, color = InkColor),
                 role = Role.Button,
                 onClickLabel = "Enlarge watermark preview",
                 onClick = onClick
@@ -552,7 +552,7 @@ private fun WatermarkPreviewSheet(
                 modifier = Modifier
                     .matchParentSize()
                     .offset(x = shadowOffset, y = shadowOffset)
-                    .background(InkColor, RoundedCornerShape(10.dp))
+                    .background(colors.shadow, RoundedCornerShape(10.dp))
             )
 
             Box(
@@ -560,7 +560,7 @@ private fun WatermarkPreviewSheet(
                     .fillMaxSize()
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color.White)
-                    .border(FlippBorders.Ui, InkColor, RoundedCornerShape(10.dp))
+                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
             ) {
                 val bmp = surfaceData.imageBitmap
                 if (bmp != null) {

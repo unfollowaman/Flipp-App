@@ -332,9 +332,6 @@ fun UnlockPdfScreen(
                     primaryButtonText = "Choose Locked PDF",
                     primaryButtonIcon = CandyIcons.LockOpen,
                     onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
-                    showDashedDropZone = true,
-                    dropZoneTitle = "Tap to choose a PDF",
-                    dropZoneSubtitle = "Decrypted locally • Passwords stay on device",
                     primaryButtonTestTag = "unlock_pdf_choose_button",
                     featureRows = listOf(
                         ToolFeatureHighlight(

@@ -312,9 +312,6 @@ fun CompressPdfScreen(
                     primaryButtonText = "Choose PDF",
                     primaryButtonIcon = CandyIcons.Compress,
                     onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
-                    showDashedDropZone = true,
-                    dropZoneTitle = "Tap to choose a PDF",
-                    dropZoneSubtitle = "100% offline • Balanced, Maximum, or Lossless",
                     featureRows = listOf(
                         ToolFeatureHighlight(
                             icon = CandyIcons.Compress,
@@ -390,7 +387,10 @@ fun CompressPdfScreen(
                                     .selectable(
                                         selected = isSelected,
                                         interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
+                                        indication = androidx.compose.material3.ripple(
+                                            bounded = true,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        ),
                                         role = Role.RadioButton,
                                         onClick = { selectedPresetName = preset.apiLevel }
                                     )
@@ -430,13 +430,13 @@ fun CompressPdfScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .background(colors.candyMint, CircleShape)
-                                                    .border(1.dp, InkColor, CircleShape)
+                                                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
                                                     .padding(horizontal = 8.dp, vertical = 2.dp)
                                             ) {
                                                 Text(
                                                     text = "Default",
                                                     style = FlippTheme.typography.labelSm,
-                                                    color = InkColor
+                                                    color = colors.onCandyMint
                                                 )
                                             }
                                         }

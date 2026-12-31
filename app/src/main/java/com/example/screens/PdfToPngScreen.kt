@@ -278,9 +278,6 @@ fun PdfToPngScreen(
                     primaryButtonText = "Choose PDF",
                     primaryButtonIcon = CandyIcons.Image,
                     onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
-                    showDashedDropZone = true,
-                    dropZoneTitle = "Tap to choose a PDF",
-                    dropZoneSubtitle = "100% offline • Export all pages as ZIP",
                     featureRows = listOf(
                         ToolFeatureHighlight(
                             icon = CandyIcons.Image,

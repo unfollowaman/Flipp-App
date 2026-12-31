@@ -144,7 +144,7 @@ fun PageEditView(
                 contentDescription = "Rotate page 90 degrees",
                 onClick = onRotateClockwise,
                 containerColor = colors.candyYellow,
-                contentColor = InkColor,
+                contentColor = colors.onCandyYellow,
                 testTag = "page_edit_rotate_button"
             )
         }
@@ -267,7 +267,7 @@ fun PageEditView(
                 text = "Keep Page ➔",
                 onClick = onKeepPage,
                 containerColor = colors.candyYellow,
-                contentColor = InkColor,
+                contentColor = colors.onCandyYellow,
                 modifier = Modifier.weight(1f),
                 testTag = "page_edit_keep_button"
             )
@@ -527,7 +527,7 @@ private fun PageEditControlsPane(
                         leadingIcon = CandyIcons.Crop,
                         onClick = onAutoQuad,
                         containerColor = colors.candyMint,
-                        contentColor = InkColor,
+                        contentColor = colors.onCandyMint,
                         visualHeight = 40.dp,
                         modifier = Modifier.weight(1f),
                         testTag = "crop_auto_edges_button"

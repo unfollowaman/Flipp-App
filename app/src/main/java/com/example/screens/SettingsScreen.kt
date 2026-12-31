@@ -17,13 +17,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -41,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.FileUtils
+import com.example.PdfBitmapCache
 import com.example.R
 import com.example.ScratchFileManager
 import com.example.ui.components.CandyComicSpark
@@ -79,18 +83,17 @@ fun SettingsScreen(
     val licenseName = stringResource(R.string.flipp_license_name)
     val repoUrl = stringResource(R.string.flipp_source_repository_url)
     var scratchBytes by remember { mutableLongStateOf(0L) }
+    var showConfirmClearCache by remember { mutableStateOf(false) }
 
     LaunchedEffect(context) {
         ThemePreferenceStore.init(context)
     }
 
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            val bytes = calculateScratchBytes(context.cacheDir)
-            withContext(Dispatchers.Main) {
-                scratchBytes = bytes
-            }
+        val bytes = withContext(Dispatchers.IO) {
+            calculateScratchBytes(context.cacheDir)
         }
+        scratchBytes = bytes
     }
 
     Box(
@@ -242,19 +245,10 @@ fun SettingsScreen(
                             )
                         }
                         CandyPillButton(
-                            text = "Clear",
-                            onClick = {
-                                scope.launch(Dispatchers.IO) {
-                                    ScratchFileManager.clearStaleScratchFiles(context.cacheDir)
-                                    val bytes = calculateScratchBytes(context.cacheDir)
-                                    withContext(Dispatchers.Main) {
-                                        scratchBytes = bytes
-                                        Toast.makeText(context, "Temporary cache cleared", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
+                            text = stringResource(R.string.files_clear_cache),
+                            onClick = { showConfirmClearCache = true },
                             containerColor = colors.candyCoral,
-                            contentColor = InkColor,
+                            contentColor = colors.onCandyCoral,
                             shadowOffset = FlippShadow.Sm,
                             visualHeight = 40.dp,
                             testTag = "settings_clear_cache_button"
@@ -305,14 +299,14 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(colors.candyYellow)
-                                .border(FlippBorders.Compact, InkColor, CircleShape)
+                                .border(FlippBorders.Compact, MaterialTheme.colorScheme.outline, CircleShape)
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                                 .testTag("settings_license_badge")
                         ) {
                             Text(
                                 text = licenseName,
                                 style = FlippTheme.typography.labelSm.copy(fontWeight = FontWeight.ExtraBold),
-                                color = InkColor
+                                color = colors.onCandyYellow
                             )
                         }
                     }
@@ -331,7 +325,7 @@ fun SettingsScreen(
                         trailingIcon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                         onClick = onOpenLicenses,
                         containerColor = colors.candyYellow,
-                        contentColor = InkColor,
+                        contentColor = colors.onCandyYellow,
                         shadowOffset = FlippShadow.Sm,
                         visualHeight = 44.dp,
                         modifier = Modifier.fillMaxWidth(),
@@ -360,7 +354,7 @@ fun SettingsScreen(
                                 copyPlainText(context, "Flipp Repository URL", repoUrl, "Repository URL copied")
                             },
                             containerColor = colors.candyBlue,
-                            contentColor = InkColor,
+                            contentColor = colors.onCandyBlue,
                             shadowOffset = FlippShadow.Sm,
                             visualHeight = 44.dp,
                             testTag = "settings_copy_repo_url_button"
@@ -398,6 +392,58 @@ fun SettingsScreen(
                     )
                 }
             }
+        }
+
+        if (showConfirmClearCache) {
+            AlertDialog(
+                onDismissRequest = { showConfirmClearCache = false },
+                modifier = Modifier.testTag("settings_confirm_clear_cache_dialog"),
+                containerColor = colors.surfaceContainerLowest,
+                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                textContentColor = colors.onSurfaceVariant,
+                title = {
+                    Text(
+                        text = stringResource(R.string.clear_cache_title),
+                        style = FlippTheme.typography.titleLg
+                    )
+                },
+                text = {
+                    Text(
+                        text = stringResource(R.string.clear_cache_message),
+                        style = FlippTheme.typography.bodyMd
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showConfirmClearCache = false
+                            scope.launch {
+                                val bytes = withContext(Dispatchers.IO) {
+                                    ScratchFileManager.clearStaleScratchFiles(context.cacheDir)
+                                    PdfBitmapCache.clearAll()
+                                    calculateScratchBytes(context.cacheDir)
+                                }
+                                scratchBytes = bytes
+                                Toast.makeText(context, "Temporary cache cleared", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.testTag("settings_confirm_clear_cache_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.clear_cache_confirm),
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { showConfirmClearCache = false },
+                        modifier = Modifier.testTag("settings_dismiss_clear_cache_button")
+                    ) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                }
+            )
         }
     }
 }

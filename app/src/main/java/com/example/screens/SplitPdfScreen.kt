@@ -36,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -553,14 +554,19 @@ fun SplitPdfScreen(
                             ) {
                                 for (page in 1..displayMax) {
                                     val isSelected = selectedPagesList.contains(page)
+                                    val chipShape = CircleShape
                                     Box(
                                         modifier = Modifier
                                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .clip(chipShape)
                                             .testTag("split_page_chip_$page")
                                             .toggleable(
                                                 value = isSelected,
                                                 interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
+                                                indication = androidx.compose.material3.ripple(
+                                                    bounded = true,
+                                                    color = if (isSelected) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface
+                                                ),
                                                 role = Role.Checkbox,
                                                 onValueChange = { checked ->
                                                     selectedPagesList = if (checked) {
@@ -577,16 +583,16 @@ fun SplitPdfScreen(
                                                 .sizeIn(minWidth = 42.dp, minHeight = 36.dp)
                                                 .background(
                                                     if (isSelected) colors.candyYellow else colors.surfaceContainerLowest,
-                                                    CircleShape
+                                                    chipShape
                                                 )
-                                                .border(FlippBorders.Ui, if (isSelected) InkColor else colors.border, CircleShape)
+                                                .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, chipShape)
                                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
                                                 text = "$page",
                                                 style = FlippTheme.typography.monoSm,
-                                                color = if (isSelected) InkColor else MaterialTheme.colorScheme.onSurface
+                                                color = if (isSelected) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface
                                             )
                                         }
                                     }

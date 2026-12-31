@@ -495,7 +495,7 @@ fun FlippQuickMenuSheet(
         ) {
             FlippWordmark()
             Text(
-                text = "17 OFFLINE TOOLS",
+                text = "${FlippToolCatalog.allTools.size} OFFLINE TOOLS",
                 style = FlippTheme.typography.monoSm,
                 color = colors.onSurfaceVariant
             )
@@ -512,7 +512,7 @@ fun FlippQuickMenuSheet(
                 onDismiss()
                 onOpenTool("pdf_scanner")
             }
-            QuickMenuActionRow("All 17 PDF & Image Tools", colors.candyPink, "quick_menu_all_tools") {
+            QuickMenuActionRow("All ${FlippToolCatalog.allTools.size} PDF & Image Tools", colors.candyPink, "quick_menu_all_tools") {
                 onDismiss()
                 onNavigateTab(RootTab.TOOLS)
             }

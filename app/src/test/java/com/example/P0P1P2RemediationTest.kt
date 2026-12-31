@@ -507,6 +507,15 @@ class P0P1P2RemediationTest {
             .performClick()
 
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("confirm_clear_history_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("dismiss_clear_history_button").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(1, vm.sessionFiles.value.size)
+
+        composeTestRule.onNodeWithTag("files_clear_history_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("confirm_clear_history_button").performClick()
+        composeTestRule.waitForIdle()
         assertTrue(vm.sessionFiles.value.isEmpty())
         assertTrue(
             composeTestRule.onAllNodesWithTag("files_clear_history_button")

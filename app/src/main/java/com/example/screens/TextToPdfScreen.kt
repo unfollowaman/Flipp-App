@@ -225,7 +225,7 @@ fun TextToPdfScreen(onBack: () -> Unit) {
                         }
                     },
                     containerColor = colors.candyYellow,
-                    contentColor = InkColor,
+                    contentColor = colors.onCandyYellow,
                     enabled = textInput.isNotBlank(),
                     testTag = "text_to_pdf_next_button"
                 )
@@ -239,7 +239,7 @@ fun TextToPdfScreen(onBack: () -> Unit) {
                     icon = CandyIcons.TextSnippet,
                     onClick = ::startGeneration,
                     containerColor = colors.candyCoral,
-                    contentColor = InkColor,
+                    contentColor = colors.onCandyCoral,
                     enabled = fontSizeValid && textInput.isNotBlank(),
                     testTag = "text_to_pdf_generate_button"
                 )
@@ -350,7 +350,7 @@ fun TextToPdfScreen(onBack: () -> Unit) {
                                 leadingIcon = Icons.Rounded.Close,
                                 onClick = { textInput = "" },
                                 containerColor = colors.candyPink,
-                                contentColor = InkColor,
+                                contentColor = colors.onCandyPink,
                                 enabled = textInput.isNotEmpty(),
                                 testTag = "text_to_pdf_clear_button"
                             )
@@ -533,20 +533,22 @@ private fun TextOptionPillRow(
     ) {
         options.forEach { (key, label) ->
             val selected = selectedKey == key
+            val pillInteraction = remember { MutableInteractionSource() }
             CandyShadowSurface(
                 modifier = Modifier
                     .weight(1f)
                     .testTag("$testTagPrefix$key")
                     .selectable(
                         selected = selected,
-                        interactionSource = remember { MutableInteractionSource() },
+                        interactionSource = pillInteraction,
                         indication = null,
                         role = Role.RadioButton,
                         onClick = { onSelect(key) }
                     ),
                 containerColor = if (selected) colors.candyYellow else colors.surfaceContainerLow,
                 shadowOffset = if (selected) FlippShadow.Sm else 0.dp,
-                shape = RoundedCornerShape(FlippRadius.Default)
+                shape = RoundedCornerShape(FlippRadius.Default),
+                pressIndicationSource = pillInteraction
             ) {
                 Box(
                     modifier = Modifier
@@ -558,7 +560,7 @@ private fun TextOptionPillRow(
                     Text(
                         text = label,
                         style = FlippTheme.typography.labelMd,
-                        color = if (selected) InkColor else MaterialTheme.colorScheme.onSurface,
+                        color = if (selected) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center
                     )
                 }

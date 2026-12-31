@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -82,21 +83,25 @@ internal fun EditToolSelectorGrid(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 rowModes.forEach { mode ->
+                    val colors = FlippTheme.colors
                     val selected = editorMode == mode
+                    val resolvedBadge = colors.resolveCandyColor(mode.badgeColor)
+                    val tileInteraction = remember { MutableInteractionSource() }
                     CandyShadowSurface(
                         modifier = Modifier
                             .weight(1f)
                             .testTag("edit_tool_${mode.name.lowercase()}")
                             .selectable(
                                 selected = selected,
-                                interactionSource = remember { MutableInteractionSource() },
+                                interactionSource = tileInteraction,
                                 indication = null,
                                 role = Role.RadioButton,
                                 onClick = { onSelectMode(mode) }
                             ),
-                        containerColor = if (selected) CandyYellow else FlippTheme.colors.surfaceContainerLowest,
+                        containerColor = if (selected) colors.candyYellow else colors.surfaceContainerLowest,
                         shadowOffset = FlippShadow.Sm,
-                        shape = RoundedCornerShape(FlippRadius.Xl)
+                        shape = RoundedCornerShape(FlippRadius.Xl),
+                        pressIndicationSource = tileInteraction
                     ) {
                         Column(
                             modifier = Modifier
@@ -110,23 +115,23 @@ internal fun EditToolSelectorGrid(
                                 modifier = Modifier
                                     .size(34.dp)
                                     .background(
-                                        if (selected) FlippTheme.colors.surfaceContainerLowest else mode.badgeColor,
+                                        if (selected) colors.surfaceContainerLowest else resolvedBadge,
                                         CircleShape
                                     )
-                                    .border(FlippBorders.Ui, if (selected) MaterialTheme.colorScheme.outline else InkColor, CircleShape),
+                                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = mode.icon,
                                     contentDescription = null,
-                                    tint = if (selected) MaterialTheme.colorScheme.onSurface else InkColor,
+                                    tint = if (selected) MaterialTheme.colorScheme.onSurface else colors.onCandyColor(resolvedBadge),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
                             Text(
                                 text = mode.label,
                                 style = FlippTheme.typography.labelSm,
-                                color = if (selected) InkColor else MaterialTheme.colorScheme.onSurface,
+                                color = if (selected) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -374,6 +379,7 @@ internal fun EditPdfToolOptionsCard(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val colors = FlippTheme.colors
                         PdfShapeKind.entries.forEach { kind ->
                             val selected = selectedShapeKind == kind
                             Box(
@@ -381,12 +387,12 @@ internal fun EditPdfToolOptionsCard(
                                     .weight(1f)
                                     .defaultMinSize(minHeight = FlippSpacing.MinTouchTarget)
                                     .clip(CircleShape)
-                                    .background(if (selected) CandyMint else FlippTheme.colors.surfaceContainerLow)
+                                    .background(if (selected) colors.candyMint else colors.surfaceContainerLow)
                                     .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                                     .selectable(
                                         selected = selected,
                                         interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
+                                        indication = ripple(),
                                         role = Role.RadioButton,
                                         onClick = { onSelectShapeKind(kind) }
                                     )
@@ -396,7 +402,7 @@ internal fun EditPdfToolOptionsCard(
                                 Text(
                                     text = kind.label,
                                     style = FlippTheme.typography.labelMd,
-                                    color = if (selected) InkColor else MaterialTheme.colorScheme.onSurface
+                                    color = if (selected) colors.onCandyMint else MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
@@ -454,7 +460,7 @@ internal fun SwatchPickerRow(
                         .selectable(
                             selected = isSelected,
                             interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
+                            indication = ripple(bounded = false, radius = 24.dp),
                             role = Role.RadioButton,
                             onClick = { onSelect(argb) }
                         )
@@ -494,6 +500,7 @@ internal fun StrokeWidthSelectorRow(
             style = FlippTheme.typography.labelMd,
             color = MaterialTheme.colorScheme.onSurface
         )
+        val colors = FlippTheme.colors
         tiers.forEachIndexed { tier, label ->
             val selected = selectedTier == tier
             Box(
@@ -501,12 +508,12 @@ internal fun StrokeWidthSelectorRow(
                     .weight(1f)
                     .defaultMinSize(minHeight = FlippSpacing.MinTouchTarget)
                     .clip(CircleShape)
-                    .background(if (selected) CandyYellow else FlippTheme.colors.surfaceContainerLow)
+                    .background(if (selected) colors.candyYellow else colors.surfaceContainerLow)
                     .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                     .selectable(
                         selected = selected,
                         interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
+                        indication = ripple(),
                         role = Role.RadioButton,
                         onClick = { onSelectTier(tier) }
                     )
@@ -516,7 +523,7 @@ internal fun StrokeWidthSelectorRow(
                 Text(
                     text = label,
                     style = FlippTheme.typography.labelSm,
-                    color = if (selected) InkColor else MaterialTheme.colorScheme.onSurface
+                    color = if (selected) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface
                 )
             }
         }

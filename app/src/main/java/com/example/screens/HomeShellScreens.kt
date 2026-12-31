@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -320,10 +321,11 @@ private fun BottomNavBarTabSlot(
     Box(
         modifier = modifier
             .sizeIn(minHeight = FlippSpacing.MinTouchTarget)
+            .clip(CircleShape)
             .selectable(
                 selected = selected,
                 interactionSource = interactionSource,
-                indication = null,
+                indication = ripple(bounded = true, color = contentColor),
                 role = Role.Tab,
                 onClick = onClick
             )
@@ -391,10 +393,11 @@ private fun BottomNavTabItem(
     Box(
         modifier = modifier
             .sizeIn(minHeight = FlippSpacing.MinTouchTarget)
+            .clip(CircleShape)
             .selectable(
                 selected = selected,
                 interactionSource = interactionSource,
-                indication = null,
+                indication = ripple(bounded = true, color = contentColor),
                 role = Role.Tab,
                 onClick = onClick
             )
@@ -711,7 +714,7 @@ fun CandyHomeScreen(
                             modifier = Modifier
                                 .width(2.dp)
                                 .height(38.dp)
-                                .background(InkColor)
+                                .background(colors.onCandyLavender)
                         )
 
                         Column(
@@ -784,9 +787,12 @@ private fun QuickAccessToolCard(
     val isPressed by interactionSource.collectIsPressedAsState()
     val isFocused by interactionSource.collectIsFocusedAsState()
 
+    val cardColor = colors.resolveCandyColor(tool.candyColor)
+    val cardInk = colors.onCandyColor(cardColor)
+
     CandyShadowSurface(
         modifier = modifier,
-        containerColor = tool.candyColor,
+        containerColor = cardColor,
         borderColor = MaterialTheme.colorScheme.outline,
         shadowColor = colors.shadow,
         shadowOffsetX = 2.dp,
@@ -813,7 +819,7 @@ private fun QuickAccessToolCard(
             Text(
                 text = tool.shortTitle,
                 style = FlippTheme.typography.labelLg.copy(fontWeight = FontWeight.ExtraBold),
-                color = InkColor,
+                color = cardInk,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -822,7 +828,7 @@ private fun QuickAccessToolCard(
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = InkColor,
+                tint = cardInk,
                 modifier = Modifier.size(18.dp)
             )
         }

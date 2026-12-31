@@ -95,6 +95,7 @@ fun AddWatermarkScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val colors = FlippTheme.colors
     val recordSessionFile = LocalRecordSessionFile.current
 
     val workflow = rememberToolWorkflowHost(
@@ -425,9 +426,6 @@ fun AddWatermarkScreen(
                     primaryButtonText = "Create Watermark",
                     primaryButtonIcon = CandyIcons.Approval,
                     onPrimaryClick = { targetFilePicker.launch(arrayOf("application/pdf", "image/*")) },
-                    showDashedDropZone = true,
-                    dropZoneTitle = "Tap to choose a PDF or image",
-                    dropZoneSubtitle = "100% offline • PDF text stamps & image logos",
                     primaryButtonTestTag = "watermark_choose_file_button",
                     featureRows = listOf(
                         ToolFeatureHighlight(
@@ -506,17 +504,21 @@ fun AddWatermarkScreen(
                             ) {
                                 listOf("text" to "Text stamp", "image" to "Image logo").forEach { (mode, label) ->
                                     val selected = imageWatermarkType == mode
+                                    val colors = FlippTheme.colors
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
                                             .defaultMinSize(minHeight = 48.dp)
                                             .clip(CircleShape)
-                                            .background(if (selected) CandyYellow else FlippTheme.colors.surfaceContainerLow)
-                                            .border(2.dp, if (selected) InkColor else MaterialTheme.colorScheme.outline, CircleShape)
+                                            .background(if (selected) colors.candyYellow else colors.surfaceContainerLow)
+                                            .border(2.dp, MaterialTheme.colorScheme.outline, CircleShape)
                                             .selectable(
                                                 selected = selected,
                                                 interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
+                                                indication = androidx.compose.material3.ripple(
+                                                    bounded = true,
+                                                    color = if (selected) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface
+                                                ),
                                                 role = Role.RadioButton,
                                                 onClick = { imageWatermarkType = mode }
                                             )
@@ -526,7 +528,7 @@ fun AddWatermarkScreen(
                                         Text(
                                             text = label,
                                             style = FlippTheme.typography.labelMd,
-                                            color = if (selected) InkColor else MaterialTheme.colorScheme.onSurface
+                                            color = if (selected) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
@@ -576,17 +578,21 @@ fun AddWatermarkScreen(
                             ) {
                                 PdfWatermarkPlacement.entries.forEach { placement ->
                                     val selected = pdfPlacement == placement
+                                    val colors = FlippTheme.colors
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
                                             .defaultMinSize(minHeight = 48.dp)
                                             .clip(CircleShape)
-                                            .background(if (selected) CandyYellow else FlippTheme.colors.surfaceContainerLow)
-                                            .border(2.dp, if (selected) InkColor else MaterialTheme.colorScheme.outline, CircleShape)
+                                            .background(if (selected) colors.candyYellow else colors.surfaceContainerLow)
+                                            .border(2.dp, MaterialTheme.colorScheme.outline, CircleShape)
                                             .selectable(
                                                 selected = selected,
                                                 interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
+                                                indication = androidx.compose.material3.ripple(
+                                                    bounded = true,
+                                                    color = if (selected) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface
+                                                ),
                                                 role = Role.RadioButton,
                                                 onClick = { pdfPlacementName = placement.name }
                                             )
@@ -596,7 +602,7 @@ fun AddWatermarkScreen(
                                         Text(
                                             text = placement.label,
                                             style = FlippTheme.typography.labelMd,
-                                            color = if (selected) InkColor else MaterialTheme.colorScheme.onSurface
+                                            color = if (selected) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
@@ -643,17 +649,21 @@ fun AddWatermarkScreen(
                                 ) {
                                     WATERMARK_COLORS_LIST.forEach { (colorHex, colorName) ->
                                         val selected = textColorHex == colorHex
+                                        val colors = FlippTheme.colors
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .defaultMinSize(minHeight = 48.dp)
                                                 .clip(CircleShape)
-                                                .background(if (selected) CandyYellow else FlippTheme.colors.surfaceContainerLow)
-                                                .border(2.dp, if (selected) InkColor else MaterialTheme.colorScheme.outline, CircleShape)
+                                                .background(if (selected) colors.candyYellow else colors.surfaceContainerLow)
+                                                .border(2.dp, MaterialTheme.colorScheme.outline, CircleShape)
                                                 .selectable(
                                                     selected = selected,
                                                     interactionSource = remember { MutableInteractionSource() },
-                                                    indication = null,
+                                                    indication = androidx.compose.material3.ripple(
+                                                        bounded = true,
+                                                        color = if (selected) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface
+                                                    ),
                                                     role = Role.RadioButton,
                                                     onClick = { textColorHex = colorHex }
                                                 ),
@@ -664,7 +674,7 @@ fun AddWatermarkScreen(
                                                 style = FlippTheme.typography.labelSm.copy(
                                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
                                                 ),
-                                                color = if (selected) InkColor else MaterialTheme.colorScheme.onSurface
+                                                color = if (selected) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface
                                             )
                                         }
                                     }
@@ -693,8 +703,8 @@ fun AddWatermarkScreen(
                                 CandyPillButton(
                                     text = if (watermarkImageUri != null) "Watermark Logo Selected" else "Choose Watermark Logo",
                                     onClick = { watermarkLogoPicker.launch(arrayOf("image/*")) },
-                                    containerColor = if (watermarkImageUri != null) CandyMint else FlippTheme.colors.surfaceContainerLow,
-                                    contentColor = if (watermarkImageUri != null) InkColor else MaterialTheme.colorScheme.onSurface,
+                                    containerColor = if (watermarkImageUri != null) FlippTheme.colors.candyMint else FlippTheme.colors.surfaceContainerLow,
+                                    contentColor = if (watermarkImageUri != null) FlippTheme.colors.onCandyMint else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
@@ -730,7 +740,7 @@ fun AddWatermarkScreen(
 
                 // Stitch Mint Opacity card
                 CandyShadowSurface(
-                    containerColor = CandyMint,
+                    containerColor = colors.candyMint,
                     shadowOffset = FlippShadow.Md,
                     shape = RoundedCornerShape(FlippRadius.Xl),
                     modifier = Modifier.fillMaxWidth()
@@ -749,7 +759,7 @@ fun AddWatermarkScreen(
                             Text(
                                 text = "Opacity",
                                 style = FlippTheme.typography.titleMd,
-                                color = InkColor
+                                color = colors.onCandyMint
                             )
                             Box(
                                 modifier = Modifier
@@ -774,8 +784,8 @@ fun AddWatermarkScreen(
                                 .testTag("watermark_opacity_slider")
                                 .semantics { contentDescription = "Watermark opacity" },
                             colors = SliderDefaults.colors(
-                                thumbColor = InkColor,
-                                activeTrackColor = InkColor,
+                                thumbColor = colors.onCandyMint,
+                                activeTrackColor = colors.onCandyMint,
                                 inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerLowest
                             )
                         )

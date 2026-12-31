@@ -44,10 +44,21 @@ sealed interface FlippDestination {
 
     data class Tool(
         val screenKey: String,
-        val initialUriString: String? = null
+        val initialUriString: String? = null,
+        val initialUriStrings: List<String> = emptyList()
     ) : FlippDestination {
+        val allInitialUriStrings: List<String>
+            get() = when {
+                initialUriStrings.isNotEmpty() -> initialUriStrings
+                !initialUriString.isNullOrBlank() -> listOf(initialUriString)
+                else -> emptyList()
+            }
+
         override val routeId: String
-            get() = if (initialUriString.isNullOrBlank()) "tool:$screenKey" else "tool:$screenKey:$initialUriString"
+            get() {
+                val uris = allInitialUriStrings
+                return if (uris.isEmpty()) "tool:$screenKey" else "tool:$screenKey:${uris.joinToString("|")}"
+            }
     }
 
     data object OpenSourceLicenses : FlippDestination {
@@ -62,10 +73,22 @@ sealed interface FlippDestination {
             FlippToolCatalog.allTools.mapTo(HashSet(FlippToolCatalog.allTools.size)) { it.screenKey }
         }
 
-        fun fromToolKey(screenKey: String, initialUriString: String? = null): FlippDestination? = when (screenKey) {
-            KEY_OPEN_SOURCE_LICENSES -> OpenSourceLicenses
-            in knownToolKeys -> Tool(screenKey, initialUriString?.takeIf { it.isNotBlank() })
-            else -> null
+        fun fromToolKey(
+            screenKey: String,
+            initialUriString: String? = null,
+            initialUriStrings: List<String> = emptyList()
+        ): FlippDestination? {
+            val cleanedList = initialUriStrings.filter { it.isNotBlank() }
+            val resolvedSingle = initialUriString?.takeIf { it.isNotBlank() } ?: cleanedList.firstOrNull()
+            return when (screenKey) {
+                KEY_OPEN_SOURCE_LICENSES -> OpenSourceLicenses
+                in knownToolKeys -> Tool(
+                    screenKey = screenKey,
+                    initialUriString = resolvedSingle,
+                    initialUriStrings = if (cleanedList.isNotEmpty()) cleanedList else listOfNotNull(resolvedSingle)
+                )
+                else -> null
+            }
         }
 
         fun routeKeyOf(destination: FlippDestination): String? = when (destination) {
@@ -112,9 +135,11 @@ class FlippNavigationViewModel(
         val restoredTab = RootTab.entries.firstOrNull { it.name == tabName } ?: RootTab.HOME
         val restoredKeys = savedStateHandle.get<ArrayList<String>>(STATE_DETAIL_STACK).orEmpty()
         val restoredUris = savedStateHandle.get<ArrayList<String>>(STATE_DETAIL_URIS).orEmpty()
+        val restoredUriLists = savedStateHandle.get<ArrayList<String>>(STATE_DETAIL_URI_LISTS).orEmpty()
         val restoredStack = restoredKeys.mapIndexedNotNull { index, key ->
             val rawUri = restoredUris.getOrNull(index)?.takeIf { it.isNotBlank() }
-            FlippDestination.fromToolKey(key, rawUri)
+            val rawList = decodeUriList(restoredUriLists.getOrNull(index))
+            FlippDestination.fromToolKey(key, rawUri, rawList)
         }.distinctBy { FlippDestination.routeKeyOf(it) }
         val restoredMenu = savedStateHandle.get<Boolean>(STATE_QUICK_MENU) ?: false
         return FlippNavigationUiState(
@@ -129,16 +154,40 @@ class FlippNavigationViewModel(
         savedStateHandle[STATE_SELECTED_TAB] = state.selectedTab.name
         val stackKeys = ArrayList<String>(state.detailStack.size)
         val stackUris = ArrayList<String>(state.detailStack.size)
+        val stackUriLists = ArrayList<String>(state.detailStack.size)
         state.detailStack.forEach { dest ->
             val key = FlippDestination.routeKeyOf(dest)
             if (key != null) {
+                val toolDest = dest as? FlippDestination.Tool
                 stackKeys.add(key)
-                stackUris.add((dest as? FlippDestination.Tool)?.initialUriString.orEmpty())
+                stackUris.add(toolDest?.initialUriString.orEmpty())
+                stackUriLists.add(encodeUriList(toolDest?.allInitialUriStrings.orEmpty()))
             }
         }
         savedStateHandle[STATE_DETAIL_STACK] = stackKeys
         savedStateHandle[STATE_DETAIL_URIS] = stackUris
+        savedStateHandle[STATE_DETAIL_URI_LISTS] = stackUriLists
         savedStateHandle[STATE_QUICK_MENU] = state.isQuickMenuVisible
+    }
+
+    private fun encodeUriList(uris: List<String>): String {
+        if (uris.isEmpty()) return ""
+        val arr = org.json.JSONArray()
+        uris.forEach { arr.put(it) }
+        return arr.toString()
+    }
+
+    private fun decodeUriList(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val value = arr.optString(i)
+                    if (value.isNotBlank()) add(value)
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     fun selectTab(tab: RootTab, onClearClosedTools: (List<String>) -> Unit = {}) {
@@ -167,11 +216,28 @@ class FlippNavigationViewModel(
         initialUriString: String? = null,
         onClearClosedTools: (List<String>) -> Unit = {}
     ) {
+        openToolWithUris(
+            screenKey = screenKey,
+            initialUriStrings = listOfNotNull(initialUriString?.takeIf { it.isNotBlank() }),
+            onClearClosedTools = onClearClosedTools
+        )
+    }
+
+    fun openToolWithUris(
+        screenKey: String,
+        initialUriStrings: List<String>,
+        onClearClosedTools: (List<String>) -> Unit = {}
+    ) {
         if (screenKey == FlippDestination.KEY_PRIVACY_TAB_SHORTCUT) {
             selectTab(RootTab.SETTINGS, onClearClosedTools)
             return
         }
-        val target = FlippDestination.fromToolKey(screenKey, initialUriString) ?: return
+        val cleaned = initialUriStrings.filter { it.isNotBlank() }
+        val target = FlippDestination.fromToolKey(
+            screenKey = screenKey,
+            initialUriString = cleaned.firstOrNull(),
+            initialUriStrings = cleaned
+        ) ?: return
         var replacingSameToolWithDifferentUri = false
         _uiState.update { current ->
             if (current.currentDetail == target && !current.isQuickMenuVisible) {
@@ -253,6 +319,7 @@ class FlippNavigationViewModel(
         const val STATE_SELECTED_TAB = "flipp_nav_selected_tab"
         const val STATE_DETAIL_STACK = "flipp_nav_detail_stack"
         const val STATE_DETAIL_URIS = "flipp_nav_detail_uris"
+        const val STATE_DETAIL_URI_LISTS = "flipp_nav_detail_uri_lists"
         const val STATE_QUICK_MENU = "flipp_nav_quick_menu"
     }
 }

@@ -17,7 +17,14 @@
     <string name="cancel_active_work_confirm">Cancel &amp; Go Back</string>
     <string name="cancel_active_work_dismiss">Keep Running</string>
 
-    <string name="files_clear_history">Clear</string>
+    <string name="files_clear_history">Clear List</string>
+    <string name="files_clear_cache">Clear Cache</string>
+    <string name="files_clear_history_title">Clear session history?</string>
+    <string name="files_clear_history_message">This removes shortcuts from My Files for this session. Your saved files on device storage will not be deleted.</string>
+    <string name="files_clear_history_confirm">Clear List</string>
+    <string name="clear_cache_title">Clear temporary cache?</string>
+    <string name="clear_cache_message">Deletes temporary internal working files created during document previews and exports. Your saved documents are unaffected.</string>
+    <string name="clear_cache_confirm">Clear Cache</string>
 
     <string name="scanner_searchable_ocr_title">Make PDF Searchable (Offline OCR)</string>
     <string name="scanner_searchable_ocr_subtitle">Off by default for fast export. Embeds an invisible selectable text layer on-device.</string>

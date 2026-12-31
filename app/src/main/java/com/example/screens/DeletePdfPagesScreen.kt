@@ -79,7 +79,6 @@ import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
-import com.example.ui.theme.InkColor
 import com.example.PdfErrorMapper
 import com.example.toUserMessage
 import kotlinx.coroutines.CancellationException
@@ -372,9 +371,6 @@ fun DeletePdfPagesScreen(
                     primaryButtonText = "Choose PDF",
                     primaryButtonIcon = Icons.Rounded.Delete,
                     onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
-                    showDashedDropZone = true,
-                    dropZoneTitle = "Tap to choose a PDF",
-                    dropZoneSubtitle = "100% offline • Keep remaining pages sharp",
                     featureRows = listOf(
                         ToolFeatureHighlight(
                             icon = CandyIcons.DeleteSweep,
@@ -444,13 +440,17 @@ fun DeletePdfPagesScreen(
                                             if (!hasMarked) colors.surfaceContainerLow else colors.candyCoral,
                                             CircleShape
                                         )
-                                        .border(FlippBorders.Ui, if (!hasMarked) colors.border else InkColor, CircleShape)
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        .border(
+                                        FlippBorders.Ui,
+                                        if (!hasMarked) colors.border else MaterialTheme.colorScheme.outline,
+                                        CircleShape
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
                                 ) {
                                     Text(
                                         text = "${markedPagesList.size} MARKED",
                                         style = FlippTheme.typography.labelSm,
-                                        color = if (!hasMarked) MaterialTheme.colorScheme.onSurface else InkColor
+                                        color = if (!hasMarked) MaterialTheme.colorScheme.onSurface else colors.onCandyCoral
                                     )
                                 }
                                 if (hasMarked) {
@@ -472,6 +472,7 @@ fun DeletePdfPagesScreen(
                         val isDeleted = markedPagesList.contains(pageNum)
                         val bitmap = thumbnails[zeroIdx]
                         val numLabel = String.format(Locale.US, "%02d", pageNum)
+                        val cardInteraction = remember { MutableInteractionSource() }
 
                         Box(
                             modifier = Modifier
@@ -480,7 +481,7 @@ fun DeletePdfPagesScreen(
                                 .testTag("delete_page_card_$pageNum")
                                 .toggleable(
                                     value = isDeleted,
-                                    interactionSource = remember { MutableInteractionSource() },
+                                    interactionSource = cardInteraction,
                                     indication = null,
                                     role = Role.Checkbox,
                                     onValueChange = { marked ->
@@ -496,10 +497,11 @@ fun DeletePdfPagesScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 containerColor = if (isDeleted) colors.candyCoral else colors.surfaceContainerLowest,
                                 shadowOffset = if (isDeleted) FlippShadow.Md else FlippShadow.Sm,
-                                shape = RoundedCornerShape(FlippRadius.Xl)
+                                shape = RoundedCornerShape(FlippRadius.Xl),
+                                pressIndicationSource = cardInteraction
                             ) {
-                                val cardTextColor = if (isDeleted) InkColor else MaterialTheme.colorScheme.onSurface
-                                val cardBorderColor = if (isDeleted) InkColor else colors.border
+                                val cardTextColor = if (isDeleted) colors.onCandyCoral else MaterialTheme.colorScheme.onSurface
+                                val cardBorderColor = if (isDeleted) MaterialTheme.colorScheme.outline else colors.border
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -530,7 +532,7 @@ fun DeletePdfPagesScreen(
                                                 )
                                                 .border(
                                                     FlippBorders.Ui,
-                                                    if (isDeleted) MaterialTheme.colorScheme.outline else InkColor,
+                                                    MaterialTheme.colorScheme.outline,
                                                     CircleShape
                                                 ),
                                             contentAlignment = Alignment.Center
@@ -538,7 +540,7 @@ fun DeletePdfPagesScreen(
                                             Text(
                                                 text = numLabel,
                                                 style = FlippTheme.typography.monoSm,
-                                                color = if (isDeleted) MaterialTheme.colorScheme.onSurface else InkColor
+                                                color = if (isDeleted) MaterialTheme.colorScheme.onSurface else colors.onCandyMint
                                             )
                                         }
                                         Spacer(modifier = Modifier.height(6.dp))
@@ -552,7 +554,7 @@ fun DeletePdfPagesScreen(
                                     Text(
                                         text = if (isDeleted) "Delete" else "Keep",
                                         style = FlippTheme.typography.bodyMd,
-                                        color = if (isDeleted) InkColor else colors.onSurfaceVariant
+                                        color = if (isDeleted) colors.onCandyCoral else colors.onSurfaceVariant
                                     )
                                 }
                             }
@@ -575,7 +577,7 @@ fun DeletePdfPagesScreen(
                                             Icon(
                                                 imageVector = Icons.Rounded.Close,
                                                 contentDescription = "Marked for deletion",
-                                                tint = InkColor,
+                                                tint = colors.onCandyYellow,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                         }

@@ -62,7 +62,6 @@ import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
-import com.example.ui.theme.InkColor
 
 /**
  * Stage B: Multi-Page Document Review & Management screen.
@@ -126,7 +125,7 @@ fun DocumentReviewView(
                 text = "Export",
                 onClick = onProceedToExport,
                 containerColor = if (pages.isNotEmpty()) colors.candyYellow else colors.surfaceContainerLow,
-                contentColor = if (pages.isNotEmpty()) InkColor else MaterialTheme.colorScheme.onSurface,
+                contentColor = if (pages.isNotEmpty()) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface,
                 visualHeight = 40.dp,
                 testTag = "review_export_button"
             )
@@ -174,7 +173,7 @@ fun DocumentReviewView(
                             leadingIcon = CandyIcons.CameraAlt,
                             onClick = onAddScan,
                             containerColor = colors.candyYellow,
-                            contentColor = InkColor,
+                            contentColor = colors.onCandyYellow,
                             modifier = Modifier.fillMaxWidth(),
                             testTag = "empty_scan_button"
                         )
@@ -183,7 +182,7 @@ fun DocumentReviewView(
                             leadingIcon = CandyIcons.Image,
                             onClick = onImportFiles,
                             containerColor = colors.candyBlue,
-                            contentColor = InkColor,
+                            contentColor = colors.onCandyBlue,
                             modifier = Modifier.fillMaxWidth(),
                             testTag = "empty_import_button"
                         )
@@ -250,7 +249,7 @@ fun DocumentReviewView(
                 leadingIcon = CandyIcons.CameraAlt,
                 onClick = onAddScan,
                 containerColor = colors.candyMint,
-                contentColor = InkColor,
+                contentColor = colors.onCandyMint,
                 modifier = Modifier.weight(1f),
                 testTag = "review_add_scan_button"
             )
@@ -259,7 +258,7 @@ fun DocumentReviewView(
                 leadingIcon = Icons.Rounded.Add,
                 onClick = onImportFiles,
                 containerColor = colors.candyBlue,
-                contentColor = InkColor,
+                contentColor = colors.onCandyBlue,
                 modifier = Modifier.weight(1f),
                 testTag = "review_import_button"
             )
@@ -340,13 +339,13 @@ private fun ReviewPageCard(
                             .padding(4.dp)
                             .clip(CircleShape)
                             .background(colors.candyYellow)
-                            .border(1.5.dp, InkColor, CircleShape)
+                            .border(1.5.dp, MaterialTheme.colorScheme.outline, CircleShape)
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
                             text = "${pageIndex + 1}",
                             style = FlippTheme.typography.monoSm,
-                            color = InkColor
+                            color = colors.onCandyYellow
                         )
                     }
                 }
@@ -446,7 +445,7 @@ private fun ReviewPageCard(
                     leadingIcon = CandyIcons.Crop,
                     onClick = onEdit,
                     containerColor = colors.candyYellow,
-                    contentColor = InkColor,
+                    contentColor = colors.onCandyYellow,
                     visualHeight = 36.dp,
                     modifier = Modifier.weight(1f),
                     testTag = "page_adjust_${pageIndex + 1}"
@@ -456,7 +455,7 @@ private fun ReviewPageCard(
                     leadingIcon = Icons.Rounded.Edit,
                     onClick = onAnnotate,
                     containerColor = colors.candyLavender,
-                    contentColor = InkColor,
+                    contentColor = colors.onCandyLavender,
                     visualHeight = 36.dp,
                     modifier = Modifier.weight(1f),
                     testTag = "page_annotate_${pageIndex + 1}"
@@ -501,7 +500,7 @@ private fun ReviewPageCard(
                     contentDescription = "Share page ${pageIndex + 1} as image",
                     onClick = onShareSingle,
                     containerColor = colors.candyPink,
-                    contentColor = InkColor,
+                    contentColor = colors.onCandyPink,
                     visualSize = 36.dp,
                     testTag = "page_share_${pageIndex + 1}"
                 )

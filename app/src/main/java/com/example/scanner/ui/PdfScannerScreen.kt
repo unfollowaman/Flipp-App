@@ -408,7 +408,7 @@ fun PdfScannerScreen(
                         .widthIn(max = 520.dp)
                         .testTag("scanner_error_banner"),
                     containerColor = colors.candyCoral,
-                    borderColor = InkColor,
+                    borderColor = MaterialTheme.colorScheme.outline,
                     shadowColor = colors.shadow,
                     shadowOffset = FlippShadow.Md,
                     shape = RoundedCornerShape(FlippRadius.Md)
@@ -422,14 +422,14 @@ fun PdfScannerScreen(
                         Text(
                             text = errorMsg,
                             style = FlippTheme.typography.titleMd,
-                            color = InkColor
+                            color = colors.onCandyCoral
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)) {
                             CandyPillButton(
                                 text = "Retry",
                                 onClick = viewModel::retryLastAction,
                                 containerColor = colors.candyYellow,
-                                contentColor = InkColor,
+                                contentColor = colors.onCandyYellow,
                                 visualHeight = 36.dp,
                                 testTag = "scanner_error_retry_button"
                             )
@@ -550,7 +550,7 @@ fun PdfScannerScreen(
                         onBack()
                     },
                     containerColor = colors.candyCoral,
-                    contentColor = InkColor,
+                    contentColor = colors.onCandyCoral,
                     visualHeight = 40.dp,
                     testTag = "discard_confirm_button"
                 )
@@ -592,7 +592,7 @@ fun PdfScannerScreen(
                     text = "Delete",
                     onClick = viewModel::confirmDeletePage,
                     containerColor = colors.candyCoral,
-                    contentColor = InkColor,
+                    contentColor = colors.onCandyCoral,
                     visualHeight = 40.dp,
                     testTag = "delete_page_confirm_button"
                 )

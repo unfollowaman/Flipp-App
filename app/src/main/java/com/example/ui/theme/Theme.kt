@@ -63,7 +63,32 @@ data class FlippExtendedColors(
     val surfaceContainerHigh: Color,
     val onSurfaceVariant: Color,
     val outlineVariant: Color
-)
+) {
+    fun resolveCandyColor(lightToken: Color): Color {
+        if (!isDark) return lightToken
+        return when (lightToken) {
+            CandyYellow -> candyYellow
+            CandyPink -> candyPink
+            CandyBlue -> candyBlue
+            CandyMint -> candyMint
+            CandyLavender -> candyLavender
+            CandyCyan -> candyCyan
+            CandyCoral -> candyCoral
+            else -> lightToken
+        }
+    }
+
+    fun onCandyColor(candyColor: Color): Color = when (candyColor) {
+        candyYellow, CandyYellow -> onCandyYellow
+        candyPink, CandyPink -> onCandyPink
+        candyBlue, CandyBlue -> onCandyBlue
+        candyMint, CandyMint -> onCandyMint
+        candyLavender, CandyLavender -> onCandyLavender
+        candyCyan, CandyCyan -> onCandyCyan
+        candyCoral, CandyCoral -> onCandyCoral
+        else -> if (candyColor.luminance() > 0.42f) InkColor else DarkOnSurface
+    }
+}
 
 private val LightFlippExtendedColors = FlippExtendedColors(
     isDark = false,
@@ -112,33 +137,33 @@ private val DarkFlippExtendedColors = FlippExtendedColors(
     ink = InkColor,
     border = DarkOutline,
     shadow = DarkShadow,
-    shadowPink = ShadowPinkColor,
-    shadowLavender = CandyLavender,
-    candyYellow = CandyYellow,
-    onCandyYellow = OnCandyYellow,
-    candyPink = CandyPink,
-    onCandyPink = OnCandyPink,
-    candyBlue = CandyBlue,
-    onCandyBlue = OnCandyBlue,
-    candyMint = CandyMint,
-    onCandyMint = OnCandyMint,
-    candyLavender = CandyLavender,
-    onCandyLavender = OnCandyLavender,
-    candyCyan = CandyCyan,
-    onCandyCyan = OnCandyCyan,
-    candyCoral = CandyCoral,
-    onCandyCoral = OnCandyCoral,
-    blushPink = BlushPink,
-    amber = AmberAccent,
+    shadowPink = DarkShadowPink,
+    shadowLavender = DarkShadowLavender,
+    candyYellow = DarkCandyYellow,
+    onCandyYellow = OnDarkCandyYellow,
+    candyPink = DarkCandyPink,
+    onCandyPink = OnDarkCandyPink,
+    candyBlue = DarkCandyBlue,
+    onCandyBlue = OnDarkCandyBlue,
+    candyMint = DarkCandyMint,
+    onCandyMint = OnDarkCandyMint,
+    candyLavender = DarkCandyLavender,
+    onCandyLavender = OnDarkCandyLavender,
+    candyCyan = DarkCandyCyan,
+    onCandyCyan = OnDarkCandyCyan,
+    candyCoral = DarkCandyCoral,
+    onCandyCoral = OnDarkCandyCoral,
+    blushPink = DarkSecondaryContainer,
+    amber = DarkCandyYellow,
     cream = DarkSurfaceContainerLow,
     line = DarkOutlineVariant,
     editorStageBg = DarkSurfaceContainer,
-    selectionBlue = SelectionBlue,
+    selectionBlue = Color(0xFF60A5FA),
     mutedText = DarkOnSurfaceVariant,
-    success = CandyMint,
+    success = DarkCandyMint,
     onSuccess = InkColor,
     successSurface = Color(0xFF143825),
-    warning = AmberAccent,
+    warning = DarkCandyYellow,
     onWarning = InkColor,
     warningSurface = Color(0xFF3A2D0B),
     surfaceContainerLowest = DarkSurfaceContainerLowest,

@@ -438,9 +438,6 @@ fun RearrangePdfScreen(
                     primaryButtonText = "Select PDF to Reorder",
                     primaryButtonIcon = CandyIcons.SwapVert,
                     onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
-                    showDashedDropZone = true,
-                    dropZoneTitle = "Tap to choose a PDF",
-                    dropZoneSubtitle = "100% offline • Instant page preview",
                     featureRows = listOf(
                         ToolFeatureHighlight(
                             icon = CandyIcons.SwapVert,
@@ -516,20 +513,20 @@ fun RearrangePdfScreen(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(Color.White, CircleShape)
+                                    .background(colors.surfaceContainerLowest, CircleShape)
                                     .drawBehind {
                                         drawRect(
                                             color = colors.candyMint,
                                             size = Size(size.width * previewFraction, size.height)
                                         )
                                     }
-                                    .border(FlippBorders.Ui, InkColor, CircleShape)
+                                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                                     .testTag("rearrange_preview_status_pill")
                             ) {
                                 Text(
                                     text = "${thumbnails.size}/$previewLoadTarget PREVIEWS",
                                     style = FlippTheme.typography.labelSm,
-                                    color = InkColor,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                                 )
@@ -538,13 +535,13 @@ fun RearrangePdfScreen(
                             Box(
                                 modifier = Modifier
                                     .background(colors.candyYellow, CircleShape)
-                                    .border(FlippBorders.Ui, InkColor, CircleShape)
+                                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                                     .padding(horizontal = 10.dp, vertical = 3.dp)
                             ) {
                                 Text(
                                     text = "$totalPages PAGES",
                                     style = FlippTheme.typography.labelSm,
-                                    color = InkColor,
+                                    color = colors.onCandyYellow,
                                     maxLines = 1
                                 )
                             }
@@ -581,7 +578,7 @@ fun RearrangePdfScreen(
                             )
                             .border(
                                 FlippBorders.Ui,
-                                if (isLifted) InkColor else colors.border,
+                                MaterialTheme.colorScheme.outline,
                                 RoundedCornerShape(FlippRadius.Default)
                             )
                             .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -589,7 +586,7 @@ fun RearrangePdfScreen(
                         Text(
                             text = hintText,
                             style = FlippTheme.typography.labelSm,
-                            color = if (isLifted) InkColor else MaterialTheme.colorScheme.onSurface,
+                            color = if (isLifted) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

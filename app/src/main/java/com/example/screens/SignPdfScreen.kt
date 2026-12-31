@@ -491,9 +491,6 @@ fun SignPdfScreen(
                     primaryButtonText = "Sign a Document",
                     primaryButtonIcon = CandyIcons.Draw,
                     onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
-                    showDashedDropZone = true,
-                    dropZoneTitle = "Tap to choose a PDF",
-                    dropZoneSubtitle = "100% offline • Stored only on device",
                     primaryButtonTestTag = "sign_pdf_choose_button",
                     featureRows = listOf(
                         ToolFeatureHighlight(

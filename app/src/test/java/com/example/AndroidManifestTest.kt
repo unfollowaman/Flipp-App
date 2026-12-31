@@ -2,7 +2,11 @@ package com.example
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
@@ -41,6 +45,46 @@ class AndroidManifestTest {
     val permissions = packageInfo.requestedPermissions ?: emptyArray()
     assertFalse("Manifest must not declare INTERNET permission", permissions.contains("android.permission.INTERNET"))
     assertFalse("Manifest must not declare ACCESS_NETWORK_STATE permission", permissions.contains("android.permission.ACCESS_NETWORK_STATE"))
+    assertFalse("Manifest must not declare READ_EXTERNAL_STORAGE permission", permissions.contains("android.permission.READ_EXTERNAL_STORAGE"))
+    assertFalse("Manifest must not declare READ_MEDIA_IMAGES permission", permissions.contains("android.permission.READ_MEDIA_IMAGES"))
+    assertFalse("Manifest must not declare READ_MEDIA_VIDEO permission", permissions.contains("android.permission.READ_MEDIA_VIDEO"))
+  }
+
+  @Test
+  fun `mainActivity resolves external VIEW SEND and SEND_MULTIPLE intents for PDF and images with singleTop`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val componentName = ComponentName(context, MainActivity::class.java)
+    val activityInfo = context.packageManager.getActivityInfo(componentName, 0)
+    assertEquals(ActivityInfo.LAUNCH_SINGLE_TOP, activityInfo.launchMode)
+
+    val viewPdfIntent = Intent(Intent.ACTION_VIEW).apply {
+      setPackage(context.packageName)
+      setDataAndType(Uri.parse("content://com.example.docs/sample.pdf"), "application/pdf")
+    }
+    val sendPdfIntent = Intent(Intent.ACTION_SEND).apply {
+      setPackage(context.packageName)
+      type = "application/pdf"
+    }
+    val sendMultiImagesIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+      setPackage(context.packageName)
+      type = "image/*"
+    }
+
+    assertTrue(
+      "MainActivity must resolve ACTION_VIEW for PDFs",
+      context.packageManager.queryIntentActivities(viewPdfIntent, PackageManager.MATCH_DEFAULT_ONLY)
+        .any { it.activityInfo.name == MainActivity::class.java.name }
+    )
+    assertTrue(
+      "MainActivity must resolve ACTION_SEND for PDFs",
+      context.packageManager.queryIntentActivities(sendPdfIntent, PackageManager.MATCH_DEFAULT_ONLY)
+        .any { it.activityInfo.name == MainActivity::class.java.name }
+    )
+    assertTrue(
+      "MainActivity must resolve ACTION_SEND_MULTIPLE for images",
+      context.packageManager.queryIntentActivities(sendMultiImagesIntent, PackageManager.MATCH_DEFAULT_ONLY)
+        .any { it.activityInfo.name == MainActivity::class.java.name }
+    )
   }
 
   @Test

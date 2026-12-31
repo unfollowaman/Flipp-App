@@ -88,7 +88,6 @@ import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
-import com.example.ui.theme.InkColor
 import com.example.ui.theme.rememberPrefersReducedMotion
 import com.example.PdfErrorMapper
 import com.example.toUserMessage
@@ -381,9 +380,6 @@ fun MergePdfScreen(
                     primaryButtonText = "Choose PDFs",
                     primaryButtonIcon = CandyIcons.Layers,
                     onPrimaryClick = { filePicker.launch(arrayOf("application/pdf")) },
-                    showDashedDropZone = true,
-                    dropZoneTitle = "Tap to select PDFs",
-                    dropZoneSubtitle = "Select 2 or more files • 100% offline",
                     featureRows = listOf(
                         ToolFeatureHighlight(
                             icon = CandyIcons.Layers,
@@ -433,13 +429,13 @@ fun MergePdfScreen(
                             Box(
                                 modifier = Modifier
                                     .background(colors.candyMint, CircleShape)
-                                    .border(FlippBorders.Ui, InkColor, CircleShape)
+                                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                                     .padding(horizontal = 12.dp, vertical = 4.dp)
                             ) {
                                 Text(
                                     text = "${selectedPdfUris.size} FILES",
                                     style = FlippTheme.typography.labelSm,
-                                    color = InkColor
+                                    color = colors.onCandyMint
                                 )
                             }
                         }
@@ -448,8 +444,8 @@ fun MergePdfScreen(
                     if (canReorder) {
                         item(key = "merge_hint") {
                             val hintBg = if (liftedIndex != null) colors.candyYellow else colors.surfaceContainerLow
-                            val hintBorder = if (liftedIndex != null) InkColor else colors.border
-                            val hintTextColor = if (liftedIndex != null) InkColor else MaterialTheme.colorScheme.onSurface
+                            val hintBorder = if (liftedIndex != null) MaterialTheme.colorScheme.outline else colors.border
+                            val hintTextColor = if (liftedIndex != null) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface
                             val hintText = if (liftedIndex != null) {
                                 val liftedNum = String.format(Locale.US, "%02d", liftedIndex + 1)
                                 "Moving #$liftedNum — drag or tap any position to place"
@@ -488,7 +484,7 @@ fun MergePdfScreen(
                                     Text(
                                         text = "Tap tile to drop",
                                         style = FlippTheme.typography.labelSm,
-                                        color = InkColor,
+                                        color = colors.onCandyYellow,
                                         modifier = Modifier.padding(start = 8.dp)
                                     )
                                 }
@@ -570,7 +566,7 @@ fun MergePdfScreen(
                             }
                         }
 
-                        val cardContentColor = if (isLifted) InkColor else MaterialTheme.colorScheme.onSurface
+                        val cardContentColor = if (isLifted) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface
                         val cardBg = when {
                             isLifted -> colors.candyYellow
                             isTargetSlot -> colors.surfaceContainerLow
@@ -582,6 +578,7 @@ fun MergePdfScreen(
                             isTargetSlot -> "Move lifted document to position ${index + 1}"
                             else -> "Lift document $displayName to reorder"
                         }
+                        val cardInteraction = remember { MutableInteractionSource() }
 
                         CandyShadowSurface(
                             modifier = Modifier
@@ -599,7 +596,7 @@ fun MergePdfScreen(
                                     if (canReorder) {
                                         Modifier
                                             .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
+                                                interactionSource = cardInteraction,
                                                 indication = null,
                                                 role = Role.Button,
                                                 onClickLabel = cardClickLabel,
@@ -693,7 +690,8 @@ fun MergePdfScreen(
                                 .testTag("merge_queue_item_$index"),
                             containerColor = cardBg,
                             shadowOffset = animatedShadow,
-                            shape = RoundedCornerShape(FlippRadius.Xl)
+                            shape = RoundedCornerShape(FlippRadius.Xl),
+                            pressIndicationSource = if (canReorder) cardInteraction else null
                         ) {
                             Row(
                                 modifier = Modifier
@@ -707,16 +705,17 @@ fun MergePdfScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                                    val badgeBg = badgePalette[index % badgePalette.size]
                                     Box(
                                         modifier = Modifier
                                             .size(38.dp)
                                             .background(
-                                                if (isLifted) colors.surfaceContainerLowest else badgePalette[index % badgePalette.size],
+                                                if (isLifted) colors.surfaceContainerLowest else badgeBg,
                                                 CircleShape
                                             )
                                             .border(
                                                 FlippBorders.Ui,
-                                                if (isLifted) MaterialTheme.colorScheme.outline else InkColor,
+                                                MaterialTheme.colorScheme.outline,
                                                 CircleShape
                                             ),
                                         contentAlignment = Alignment.Center
@@ -724,7 +723,7 @@ fun MergePdfScreen(
                                         Text(
                                             text = numberLabel,
                                             style = FlippTheme.typography.monoSm,
-                                            color = if (isLifted) MaterialTheme.colorScheme.onSurface else InkColor
+                                            color = if (isLifted) MaterialTheme.colorScheme.onSurface else colors.onCandyColor(badgeBg)
                                         )
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
@@ -738,7 +737,7 @@ fun MergePdfScreen(
                                         Text(
                                             text = if (isLifted) "Lifted • Drag or tap destination" else metaStr,
                                             style = FlippTheme.typography.monoSm,
-                                            color = if (isLifted) InkColor else colors.onSurfaceVariant,
+                                            color = if (isLifted) colors.onCandyYellow else colors.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -754,14 +753,14 @@ fun MergePdfScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .background(colors.candyMint, CircleShape)
-                                                    .border(FlippBorders.Ui, InkColor, CircleShape)
+                                                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                                                     .padding(horizontal = 10.dp, vertical = 5.dp)
                                                     .testTag("merge_place_badge_$index")
                                             ) {
                                                 Text(
                                                     text = "Place",
                                                     style = FlippTheme.typography.labelSm,
-                                                    color = InkColor
+                                                    color = colors.onCandyMint
                                                 )
                                             }
                                         } else {

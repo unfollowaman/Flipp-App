@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -74,7 +75,6 @@ import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
-import com.example.ui.theme.InkColor
 import kotlin.math.roundToInt
 
 /**
@@ -180,7 +180,7 @@ fun PageAnnotateView(
                 text = "Done",
                 onClick = onDone,
                 containerColor = colors.candyYellow,
-                contentColor = InkColor,
+                contentColor = colors.onCandyYellow,
                 visualHeight = 40.dp,
                 testTag = "annotate_done_button"
             )
@@ -372,7 +372,7 @@ fun PageAnnotateView(
                                 .selectable(
                                     selected = isSelected,
                                     interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
+                                    indication = ripple(bounded = false, radius = 24.dp),
                                     role = Role.RadioButton,
                                     onClick = { onColorSelected(colorArgb) }
                                 )

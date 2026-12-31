@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -57,6 +59,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -67,7 +71,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.navigation.LocalHostedInFlippNav
 import com.example.navigation.predictiveBackPreviewTransform
+import com.example.ui.theme.DarkOnSurface
 import com.example.ui.theme.FlippBorders
+import com.example.ui.theme.FlippMotion
 import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
@@ -168,7 +174,7 @@ fun StitchToolScaffold(
                             contentDescription = "Go back",
                             onClick = onBack,
                             containerColor = colors.candyLavender,
-                            contentColor = InkColor,
+                            contentColor = colors.onCandyLavender,
                             shadowOffset = FlippShadow.Sm,
                             visualSize = 44.dp,
                             testTag = "tool_back_button"
@@ -403,7 +409,7 @@ fun StitchToolEmptyState(
                 icon = primaryButtonIcon,
                 onClick = onPrimaryClick,
                 containerColor = colors.candyYellow,
-                contentColor = InkColor,
+                contentColor = colors.onCandyYellow,
                 shadowColor = colors.shadow,
                 testTag = primaryButtonTestTag
             )
@@ -417,13 +423,14 @@ fun StitchToolEmptyState(
                 verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
             ) {
                 featureRows.forEach { row ->
+                    val resolvedBadge = colors.resolveCandyColor(row.badgeColor)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
                     ) {
                         CandyShadowSurface(
-                            containerColor = row.badgeColor,
+                            containerColor = resolvedBadge,
                             shadowOffset = FlippShadow.Sm,
                             shape = CircleShape
                         ) {
@@ -434,7 +441,7 @@ fun StitchToolEmptyState(
                                 Icon(
                                     imageVector = row.icon,
                                     contentDescription = null,
-                                    tint = InkColor,
+                                    tint = colors.onCandyColor(resolvedBadge),
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -474,8 +481,18 @@ fun StitchDashedUploadCard(
     testTag: String = "dashed_upload_card"
 ) {
     val colors = FlippTheme.colors
+    val reducedMotion = rememberPrefersReducedMotion()
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
     val shape = RoundedCornerShape(FlippRadius.Xl)
     val shadowOffset = FlippShadow.Sm
+    val pressShift by animateDpAsState(
+        targetValue = if (isPressed) FlippMotion.PressTranslation.coerceAtMost(shadowOffset) else 0.dp,
+        animationSpec = FlippMotion.pressSnapDpSpec(reducedMotion),
+        label = "dashedUploadPress"
+    )
+    val resolvedBadge = colors.resolveCandyColor(badgeColor)
+    val rippleColor = if (colors.surfaceContainerLowest.luminance() > 0.42f) InkColor else DarkOnSurface
 
     Box(
         modifier = modifier
@@ -492,6 +509,11 @@ fun StitchDashedUploadCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .graphicsLayer {
+                    val px = pressShift.toPx()
+                    translationX = px
+                    translationY = px
+                }
                 .clip(shape)
                 .background(colors.surfaceContainerLowest, shape)
                 .drawBehind {
@@ -507,8 +529,8 @@ fun StitchDashedUploadCard(
                 }
                 .testTag(testTag)
                 .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
+                    interactionSource = interactionSource,
+                    indication = ripple(bounded = true, color = rippleColor),
                     role = Role.Button,
                     onClickLabel = title,
                     onClick = onClick
@@ -518,7 +540,7 @@ fun StitchDashedUploadCard(
             verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
         ) {
             CandyShadowSurface(
-                containerColor = badgeColor,
+                containerColor = resolvedBadge,
                 shadowOffset = FlippShadow.Sm,
                 shape = CircleShape
             ) {
@@ -529,7 +551,7 @@ fun StitchDashedUploadCard(
                     Icon(
                         imageVector = CandyIcons.UploadFile,
                         contentDescription = null,
-                        tint = InkColor,
+                        tint = colors.onCandyColor(resolvedBadge),
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -566,10 +588,22 @@ fun StitchSelectedDocumentCard(
     changeLabel: String = "Change"
 ) {
     val colors = FlippTheme.colors
+    val resolvedContainer = colors.resolveCandyColor(containerColor)
+    val resolvedBadge = colors.resolveCandyColor(badgeColor)
+    val primaryTextColor = if (resolvedContainer == colors.candyLavender) {
+        colors.onCandyLavender
+    } else {
+        contentColorForCandyOrSurface(resolvedContainer)
+    }
+    val secondaryTextColor = if (resolvedContainer == colors.candyLavender) {
+        colors.onCandyLavender.copy(alpha = 0.78f)
+    } else {
+        colors.onSurfaceVariant
+    }
 
     CandyShadowSurface(
         modifier = modifier.fillMaxWidth(),
-        containerColor = containerColor,
+        containerColor = resolvedContainer,
         shadowOffset = FlippShadow.Md,
         shape = RoundedCornerShape(FlippRadius.Xl),
         testTag = "selected_document_card"
@@ -591,14 +625,14 @@ fun StitchSelectedDocumentCard(
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .background(badgeColor, CircleShape)
-                        .border(FlippBorders.Ui, InkColor, CircleShape),
+                        .background(resolvedBadge, CircleShape)
+                        .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = badgeIcon,
                         contentDescription = null,
-                        tint = InkColor,
+                        tint = colors.onCandyColor(resolvedBadge),
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -609,14 +643,14 @@ fun StitchSelectedDocumentCard(
                     Text(
                         text = fileName.ifBlank { "document.pdf" },
                         style = FlippTheme.typography.titleLg,
-                        color = contentColorForCandyOrSurface(containerColor),
+                        color = primaryTextColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = metadata,
                         style = FlippTheme.typography.monoSm,
-                        color = if (containerColor == colors.candyLavender) InkColor.copy(alpha = 0.78f) else colors.onSurfaceVariant,
+                        color = secondaryTextColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -628,9 +662,13 @@ fun StitchSelectedDocumentCard(
             Box(
                 modifier = Modifier
                     .sizeIn(minHeight = FlippSpacing.MinTouchTarget)
+                    .clip(CircleShape)
                     .clickable(
                         interactionSource = changeInteractionSource,
-                        indication = null,
+                        indication = ripple(
+                            bounded = true,
+                            color = if (changePressed) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface
+                        ),
                         role = Role.Button,
                         onClickLabel = "Change selected document",
                         onClick = onChangeClick
@@ -640,6 +678,11 @@ fun StitchSelectedDocumentCard(
             ) {
                 Box(
                     modifier = Modifier
+                        .graphicsLayer {
+                            val s = if (changePressed) 0.96f else 1f
+                            scaleX = s
+                            scaleY = s
+                        }
                         .background(
                             if (changePressed) colors.candyYellow else colors.surfaceContainerLow,
                             CircleShape
@@ -651,7 +694,7 @@ fun StitchSelectedDocumentCard(
                     Text(
                         text = changeLabel,
                         style = FlippTheme.typography.labelMd,
-                        color = if (changePressed) InkColor else MaterialTheme.colorScheme.onSurface
+                        color = if (changePressed) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface
                     )
                 }
             }

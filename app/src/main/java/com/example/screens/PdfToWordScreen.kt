@@ -285,9 +285,6 @@ fun PdfToWordScreen(
                     primaryButtonText = "Choose PDF",
                     primaryButtonIcon = CandyIcons.Description,
                     onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
-                    showDashedDropZone = true,
-                    dropZoneTitle = "Tap to choose a PDF",
-                    dropZoneSubtitle = "100% offline • Structural .docx output",
                     featureRows = listOf(
                         ToolFeatureHighlight(
                             icon = CandyIcons.Description,

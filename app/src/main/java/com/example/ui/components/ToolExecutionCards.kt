@@ -112,7 +112,8 @@ fun StitchOptionCard(
         animationSpec = FlippMotion.pressSnapDpSpec(reducedMotion),
         label = "stitchOptionPress"
     )
-    val bgColor = if (selected) selectedColor else colors.surfaceContainerLowest
+    val resolvedSelectedColor = colors.resolveCandyColor(selectedColor)
+    val bgColor = if (selected) resolvedSelectedColor else colors.surfaceContainerLowest
 
     Box(
         modifier = modifier
@@ -136,7 +137,8 @@ fun StitchOptionCard(
                 },
             containerColor = bgColor,
             shadowOffset = (FlippShadow.Md - pressShift).coerceAtLeast(0.dp),
-            shape = RoundedCornerShape(FlippRadius.Xl)
+            shape = RoundedCornerShape(FlippRadius.Xl),
+            pressIndicationSource = interactionSource
         ) {
             Column(
                 modifier = Modifier
@@ -146,8 +148,8 @@ fun StitchOptionCard(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                val contentInk = if (selected) InkColor else MaterialTheme.colorScheme.onSurface
-                val subtitleInk = if (selected) InkColor.copy(alpha = 0.78f) else colors.onSurfaceVariant
+                val contentInk = if (selected) colors.onCandyColor(resolvedSelectedColor) else MaterialTheme.colorScheme.onSurface
+                val subtitleInk = if (selected) contentInk.copy(alpha = 0.78f) else colors.onSurfaceVariant
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
@@ -191,7 +193,7 @@ fun StitchOptionCard(
                         Icon(
                             imageVector = Icons.Rounded.Check,
                             contentDescription = "Selected",
-                            tint = InkColor,
+                            tint = colors.onCandyLavender,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -467,13 +469,13 @@ fun StitchCompletionCard(
                     modifier = Modifier
                         .size(44.dp)
                         .background(colors.candyYellow, CircleShape)
-                        .border(FlippBorders.Ui, InkColor, CircleShape),
+                        .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = "Complete",
-                        tint = InkColor,
+                        tint = colors.onCandyYellow,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -484,12 +486,12 @@ fun StitchCompletionCard(
                     Text(
                         text = title,
                         style = FlippTheme.typography.titleLg,
-                        color = InkColor
+                        color = colors.onCandyMint
                     )
                     Text(
                         text = metadata,
                         style = FlippTheme.typography.monoSm,
-                        color = InkColor.copy(alpha = 0.85f)
+                        color = colors.onCandyMint.copy(alpha = 0.85f)
                     )
                 }
             }

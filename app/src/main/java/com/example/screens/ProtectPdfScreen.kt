@@ -351,9 +351,6 @@ fun ProtectPdfScreen(
                     primaryButtonText = "Set Password",
                     primaryButtonIcon = Icons.Rounded.Lock,
                     onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
-                    showDashedDropZone = true,
-                    dropZoneTitle = "Tap to choose a PDF",
-                    dropZoneSubtitle = "100% offline • AES-256 encryption",
                     primaryButtonTestTag = "protect_choose_pdf_button",
                     featureRows = listOf(
                         ToolFeatureHighlight(
@@ -508,9 +505,17 @@ fun ProtectPdfScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             val isStrengthEmpty = strength == PasswordStrengthLevel.EMPTY
-                            val badgeBg = strength.badgeColor ?: colors.surfaceContainerLow
-                            val badgeBorder = if (isStrengthEmpty) colors.border else InkColor
-                            val badgeText = if (isStrengthEmpty) MaterialTheme.colorScheme.onSurface else InkColor
+                            val badgeBg = if (isStrengthEmpty) {
+                                colors.surfaceContainerLow
+                            } else {
+                                colors.resolveCandyColor(strength.badgeColor ?: colors.surfaceContainerLow)
+                            }
+                            val badgeBorder = MaterialTheme.colorScheme.outline
+                            val badgeText = if (isStrengthEmpty) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                colors.onCandyColor(badgeBg)
+                            }
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)

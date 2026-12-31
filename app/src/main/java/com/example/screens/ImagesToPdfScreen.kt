@@ -254,7 +254,7 @@ fun ImagesToPdfScreen(
                 icon = CandyIcons.Image,
                 onClick = ::startConversion,
                 containerColor = colors.candyCoral,
-                contentColor = InkColor,
+                contentColor = colors.onCandyCoral,
                 testTag = "images_to_pdf_convert_button"
             )
         }
@@ -278,9 +278,6 @@ fun ImagesToPdfScreen(
                     primaryButtonText = "Choose Images",
                     primaryButtonIcon = CandyIcons.UploadFile,
                     onPrimaryClick = { filePicker.launch(arrayOf("image/*")) },
-                    showDashedDropZone = true,
-                    dropZoneTitle = "Tap to choose images",
-                    dropZoneSubtitle = "PNG, JPG, WebP • 100% offline",
                     primaryButtonTestTag = "images_to_pdf_choose_button",
                     featureRows = listOf(
                         ToolFeatureHighlight(
@@ -321,7 +318,7 @@ fun ImagesToPdfScreen(
                         leadingIcon = Icons.Rounded.Add,
                         onClick = { filePicker.launch(arrayOf("image/*")) },
                         containerColor = colors.candyYellow,
-                        contentColor = InkColor,
+                        contentColor = colors.onCandyYellow,
                         testTag = "images_to_pdf_add_more_button"
                     )
                 }
@@ -350,13 +347,13 @@ fun ImagesToPdfScreen(
                                     modifier = Modifier
                                         .size(34.dp)
                                         .background(colors.candyBlue, CircleShape)
-                                        .border(FlippBorders.Ui, InkColor, CircleShape),
+                                        .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = "${index + 1}",
                                         style = FlippTheme.typography.monoSm,
-                                        color = InkColor
+                                        color = colors.onCandyBlue
                                     )
                                 }
 
@@ -458,20 +455,22 @@ fun ImagesToPdfScreen(
                         ) {
                             listOf("AUTO" to "Fit Image", "A4" to "210×297 mm", "LETTER" to "8.5×11 in").forEach { (option, sub) ->
                                 val selected = pageSizeSelection == option
+                                val optionInteraction = remember { MutableInteractionSource() }
                                 CandyShadowSurface(
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("images_page_size_${option.lowercase()}")
                                         .selectable(
                                             selected = selected,
-                                            interactionSource = remember { MutableInteractionSource() },
+                                            interactionSource = optionInteraction,
                                             indication = null,
                                             role = Role.RadioButton,
                                             onClick = { pageSizeSelection = option }
                                         ),
                                     containerColor = if (selected) colors.candyYellow else colors.surfaceContainerLow,
                                     shadowOffset = if (selected) FlippShadow.Sm else 0.dp,
-                                    shape = RoundedCornerShape(FlippRadius.Default)
+                                    shape = RoundedCornerShape(FlippRadius.Default),
+                                    pressIndicationSource = optionInteraction
                                 ) {
                                     Column(
                                         modifier = Modifier
@@ -484,13 +483,13 @@ fun ImagesToPdfScreen(
                                         Text(
                                             text = option,
                                             style = FlippTheme.typography.labelLg,
-                                            color = if (selected) InkColor else MaterialTheme.colorScheme.onSurface,
+                                            color = if (selected) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface,
                                             textAlign = TextAlign.Center
                                         )
                                         Text(
                                             text = sub,
                                             style = FlippTheme.typography.labelSm,
-                                            color = if (selected) InkColor.copy(alpha = 0.78f) else colors.onSurfaceVariant,
+                                            color = if (selected) colors.onCandyYellow.copy(alpha = 0.78f) else colors.onSurfaceVariant,
                                             textAlign = TextAlign.Center
                                         )
                                     }

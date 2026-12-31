@@ -314,18 +314,19 @@ private fun PrivacyDetailCard(
             horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd),
             verticalAlignment = Alignment.Top
         ) {
+            val resolvedAccent = colors.resolveCandyColor(accent)
             Box(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(accent)
-                    .border(FlippBorders.Ui, InkColor, CircleShape),
+                    .background(resolvedAccent)
+                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Lock,
                     contentDescription = null,
-                    tint = InkColor,
+                    tint = colors.onCandyColor(resolvedAccent),
                     modifier = Modifier.size(18.dp)
                 )
             }

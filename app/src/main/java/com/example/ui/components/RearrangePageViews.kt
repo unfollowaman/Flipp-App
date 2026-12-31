@@ -125,6 +125,7 @@ fun RearrangePageListView(
             val liftScale = 1f + 0.02f * liftProgress
             val animatedShadow = FlippShadow.Sm + (FlippShadow.Lg - FlippShadow.Sm) * liftProgress
 
+            val listCardInteraction = remember { MutableInteractionSource() }
             CandyShadowSurface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -140,7 +141,7 @@ fun RearrangePageListView(
                     .then(
                         if (canReorder) {
                             Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
+                                interactionSource = listCardInteraction,
                                 indication = null,
                                 role = Role.Button,
                                 onClickLabel = when {
@@ -170,7 +171,8 @@ fun RearrangePageListView(
                     else -> colors.surfaceContainerLowest
                 },
                 shadowOffset = animatedShadow,
-                shape = RoundedCornerShape(FlippRadius.Xl)
+                shape = RoundedCornerShape(FlippRadius.Xl),
+                pressIndicationSource = if (canReorder) listCardInteraction else null
             ) {
                 Row(
                     modifier = Modifier
@@ -193,7 +195,7 @@ fun RearrangePageListView(
                                 )
                                 .border(
                                     FlippBorders.Ui,
-                                    if (isLifted) MaterialTheme.colorScheme.outline else InkColor,
+                                    MaterialTheme.colorScheme.outline,
                                     CircleShape
                                 ),
                             contentAlignment = Alignment.Center
@@ -201,7 +203,7 @@ fun RearrangePageListView(
                             Text(
                                 text = posLabel,
                                 style = FlippTheme.typography.monoSm,
-                                color = if (isLifted) MaterialTheme.colorScheme.onSurface else InkColor
+                                color = if (isLifted) MaterialTheme.colorScheme.onSurface else colors.onCandyColor(badgePalette[positionIndex % badgePalette.size])
                             )
                         }
 
@@ -219,7 +221,7 @@ fun RearrangePageListView(
                             Text(
                                 text = "Page $originalPageNum",
                                 style = FlippTheme.typography.titleMd,
-                                color = if (isLifted) InkColor else MaterialTheme.colorScheme.onSurface
+                                color = if (isLifted) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = when {
@@ -228,7 +230,7 @@ fun RearrangePageListView(
                                     else -> "Moved from p.$originalPageNum → #${positionIndex + 1}"
                                 },
                                 style = FlippTheme.typography.bodyMd,
-                                color = if (isLifted) InkColor else colors.onSurfaceVariant
+                                color = if (isLifted) colors.onCandyYellow else colors.onSurfaceVariant
                             )
                         }
                     }
@@ -237,14 +239,14 @@ fun RearrangePageListView(
                         Box(
                             modifier = Modifier
                                 .background(colors.candyMint, CircleShape)
-                                .border(FlippBorders.Ui, InkColor, CircleShape)
+                                .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                                 .testTag("rearrange_place_badge_$positionIndex")
                         ) {
                             Text(
                                 text = "Place",
                                 style = FlippTheme.typography.labelSm,
-                                color = InkColor
+                                color = colors.onCandyMint
                             )
                         }
                     } else {
@@ -269,7 +271,7 @@ fun RearrangePageListView(
                                         )
                                         .border(
                                             FlippBorders.Ui,
-                                            if (positionIndex > 0) InkColor else MaterialTheme.colorScheme.outline,
+                                            MaterialTheme.colorScheme.outline,
                                             CircleShape
                                         ),
                                     contentAlignment = Alignment.Center
@@ -277,7 +279,7 @@ fun RearrangePageListView(
                                     Icon(
                                         imageVector = Icons.Rounded.KeyboardArrowUp,
                                         contentDescription = "Move page $originalPageNum up",
-                                        tint = if (positionIndex > 0) InkColor else colors.outlineVariant
+                                        tint = if (positionIndex > 0) colors.onCandyMint else colors.outlineVariant
                                     )
                                 }
                             }
@@ -302,7 +304,7 @@ fun RearrangePageListView(
                                         )
                                         .border(
                                             FlippBorders.Ui,
-                                            if (positionIndex < pageOrderList.lastIndex) InkColor else MaterialTheme.colorScheme.outline,
+                                            MaterialTheme.colorScheme.outline,
                                             CircleShape
                                         ),
                                     contentAlignment = Alignment.Center
@@ -310,7 +312,7 @@ fun RearrangePageListView(
                                     Icon(
                                         imageVector = Icons.Rounded.KeyboardArrowDown,
                                         contentDescription = "Move page $originalPageNum down",
-                                        tint = if (positionIndex < pageOrderList.lastIndex) InkColor else colors.outlineVariant
+                                        tint = if (positionIndex < pageOrderList.lastIndex) colors.onCandyMint else colors.outlineVariant
                                     )
                                 }
                             }
@@ -386,6 +388,7 @@ fun RearrangePageGridView(
                     val liftScale = 1f + 0.03f * liftProgress
                     val animatedShadow = FlippShadow.Sm + (FlippShadow.Lg - FlippShadow.Sm) * liftProgress
 
+                    val gridCardInteraction = remember { MutableInteractionSource() }
                     CandyShadowSurface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -401,7 +404,7 @@ fun RearrangePageGridView(
                             .then(
                                 if (canReorder) {
                                     Modifier.clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
+                                        interactionSource = gridCardInteraction,
                                         indication = null,
                                         role = Role.Button,
                                         onClickLabel = when {
@@ -431,7 +434,8 @@ fun RearrangePageGridView(
                             else -> colors.surfaceContainerLowest
                         },
                         shadowOffset = animatedShadow,
-                        shape = RoundedCornerShape(FlippRadius.Xl)
+                        shape = RoundedCornerShape(FlippRadius.Xl),
+                        pressIndicationSource = if (canReorder) gridCardInteraction else null
                     ) {
                         Column(
                             modifier = Modifier
@@ -454,7 +458,7 @@ fun RearrangePageGridView(
                                         )
                                         .border(
                                             FlippBorders.Ui,
-                                            if (isLifted) MaterialTheme.colorScheme.outline else InkColor,
+                                            MaterialTheme.colorScheme.outline,
                                             CircleShape
                                         ),
                                     contentAlignment = Alignment.Center
@@ -462,7 +466,7 @@ fun RearrangePageGridView(
                                     Text(
                                         text = posLabel,
                                         style = FlippTheme.typography.monoSm,
-                                        color = if (isLifted) MaterialTheme.colorScheme.onSurface else InkColor
+                                        color = if (isLifted) MaterialTheme.colorScheme.onSurface else colors.onCandyColor(badgePalette[positionIndex % badgePalette.size])
                                     )
                                 }
 
@@ -513,7 +517,7 @@ fun RearrangePageGridView(
                                 Text(
                                     text = "Page $originalPageNum",
                                     style = FlippTheme.typography.titleMd,
-                                    color = if (isLifted) InkColor else MaterialTheme.colorScheme.onSurface,
+                                    color = if (isLifted) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     textAlign = TextAlign.Center
                                 )
@@ -524,7 +528,7 @@ fun RearrangePageGridView(
                                         else -> "Moved to #${positionIndex + 1}"
                                     },
                                     style = FlippTheme.typography.labelSm,
-                                    color = if (isLifted) InkColor else colors.onSurfaceVariant,
+                                    color = if (isLifted) colors.onCandyYellow else colors.onSurfaceVariant,
                                     maxLines = 1,
                                     textAlign = TextAlign.Center
                                 )
@@ -541,14 +545,14 @@ fun RearrangePageGridView(
                                         Box(
                                             modifier = Modifier
                                                 .background(colors.candyMint, CircleShape)
-                                                .border(FlippBorders.Ui, InkColor, CircleShape)
+                                                .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                                                 .padding(horizontal = 14.dp, vertical = 6.dp)
                                                 .testTag("rearrange_place_badge_$positionIndex")
                                         ) {
                                             Text(
                                                 text = "Place",
                                                 style = FlippTheme.typography.labelSm,
-                                                color = InkColor
+                                                color = colors.onCandyMint
                                             )
                                         }
                                     }
@@ -578,7 +582,7 @@ fun RearrangePageGridView(
                                                     )
                                                     .border(
                                                         FlippBorders.Ui,
-                                                        if (positionIndex > 0) InkColor else MaterialTheme.colorScheme.outline,
+                                                        MaterialTheme.colorScheme.outline,
                                                         CircleShape
                                                     ),
                                                 contentAlignment = Alignment.Center
@@ -586,7 +590,7 @@ fun RearrangePageGridView(
                                                 Icon(
                                                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                                                     contentDescription = "Move page $originalPageNum earlier",
-                                                    tint = if (positionIndex > 0) InkColor else colors.outlineVariant
+                                                    tint = if (positionIndex > 0) colors.onCandyMint else colors.outlineVariant
                                                 )
                                             }
                                         }
@@ -611,7 +615,7 @@ fun RearrangePageGridView(
                                                     )
                                                     .border(
                                                         FlippBorders.Ui,
-                                                        if (positionIndex < pageOrderList.lastIndex) InkColor else MaterialTheme.colorScheme.outline,
+                                                        MaterialTheme.colorScheme.outline,
                                                         CircleShape
                                                     ),
                                                 contentAlignment = Alignment.Center
@@ -619,7 +623,7 @@ fun RearrangePageGridView(
                                                 Icon(
                                                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                                     contentDescription = "Move page $originalPageNum later",
-                                                    tint = if (positionIndex < pageOrderList.lastIndex) InkColor else colors.outlineVariant
+                                                    tint = if (positionIndex < pageOrderList.lastIndex) colors.onCandyMint else colors.outlineVariant
                                                 )
                                             }
                                         }

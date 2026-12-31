@@ -179,6 +179,7 @@ fun OpenSourceLicensesScreen(
             ) {
                 OpenSourceTab.entries.forEachIndexed { index, tab ->
                     val isSelected = selectedTabIndex == index
+                    val tabInteraction = remember { MutableInteractionSource() }
                     CandyShadowSurface(
                         modifier = Modifier
                             .weight(1f)
@@ -186,7 +187,7 @@ fun OpenSourceLicensesScreen(
                             .testTag(tab.testTag)
                             .selectable(
                                 selected = isSelected,
-                                interactionSource = remember { MutableInteractionSource() },
+                                interactionSource = tabInteraction,
                                 indication = null,
                                 role = Role.Tab,
                                 onClick = { selectedTabIndex = index }
@@ -195,7 +196,8 @@ fun OpenSourceLicensesScreen(
                         borderColor = MaterialTheme.colorScheme.outline,
                         shadowColor = colors.shadow,
                         shadowOffset = if (isSelected) FlippShadow.Sm else FlippShadow.None,
-                        shape = CircleShape
+                        shape = CircleShape,
+                        pressIndicationSource = tabInteraction
                     ) {
                         Box(
                             modifier = Modifier
@@ -207,7 +209,7 @@ fun OpenSourceLicensesScreen(
                             Text(
                                 text = tab.label,
                                 style = FlippTheme.typography.labelMd.copy(fontWeight = FontWeight.ExtraBold),
-                                color = if (isSelected) InkColor else MaterialTheme.colorScheme.onSurface,
+                                color = if (isSelected) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -256,36 +258,36 @@ fun OpenSourceLicensesScreen(
                                                 .size(36.dp)
                                                 .clip(CircleShape)
                                                 .background(colors.surfaceContainerLowest)
-                                                .border(FlippBorders.Ui, InkColor, CircleShape),
+                                                .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
                                                 imageVector = CandyIcons.ShieldCheck,
                                                 contentDescription = null,
-                                                tint = InkColor,
+                                                tint = MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
                                         Text(
                                             text = licenseName.uppercase(),
                                             style = FlippTheme.typography.monoSm,
-                                            color = InkColor
+                                            color = colors.onCandyYellow
                                         )
                                     }
                                     Text(
                                         text = "Free Software Under GNU AGPL-3.0",
                                         style = FlippTheme.typography.headlineMd,
-                                        color = InkColor
+                                        color = colors.onCandyYellow
                                     )
                                     Text(
                                         text = "You can inspect, study, modify, and redistribute Flipp under the GNU Affero General Public License v3.0. Complete corresponding source code must remain available under GNU AGPL-3.0 alongside binary distributions.",
                                         style = FlippTheme.typography.bodyMd,
-                                        color = InkColor
+                                        color = colors.onCandyYellow
                                     )
                                     Text(
                                         text = repoUrl,
                                         style = FlippTheme.typography.monoSm,
-                                        color = InkColor
+                                        color = colors.onCandyYellow
                                     )
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -308,7 +310,7 @@ fun OpenSourceLicensesScreen(
                                                 copyPlainText(context, "Flipp Repository URL", repoUrl, "Repository URL copied")
                                             },
                                             containerColor = colors.candyBlue,
-                                            contentColor = InkColor,
+                                            contentColor = colors.onCandyBlue,
                                             visualHeight = 44.dp,
                                             testTag = "licenses_copy_repo_button"
                                         )
@@ -347,13 +349,13 @@ fun OpenSourceLicensesScreen(
                                             modifier = Modifier
                                                 .clip(CircleShape)
                                                 .background(item.accentColor)
-                                                .border(FlippBorders.Compact, InkColor, CircleShape)
+                                                .border(FlippBorders.Compact, MaterialTheme.colorScheme.outline, CircleShape)
                                                 .padding(horizontal = 10.dp, vertical = 4.dp)
                                         ) {
                                             Text(
                                                 text = item.license,
                                                 style = FlippTheme.typography.labelSm,
-                                                color = InkColor
+                                                color = colors.onCandyColor(item.accentColor)
                                             )
                                         }
                                     }
@@ -459,7 +461,7 @@ private fun RawDocumentViewer(
                         leadingIcon = CandyIcons.ContentCopy,
                         onClick = onCopy,
                         containerColor = colors.candyLavender,
-                        contentColor = InkColor,
+                        contentColor = colors.onCandyLavender,
                         visualHeight = 40.dp,
                         testTag = "${listTestTag}_copy_button"
                     )

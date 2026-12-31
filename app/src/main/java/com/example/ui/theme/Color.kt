@@ -82,16 +82,31 @@ val NeutralTextSecondary = LightOnSurfaceVariant
 val NeutralTextSubtle = LightOnSurfaceVariant
 val NeutralTextMuted = Color(0xFF5D584B)
 
-// Dark Theme Palette Constants (Retained for token completeness; D1 uses Light-only theme)
-val DarkPrimary = CandyYellow
+// Dark Theme Palette Tokens (Cohesive Candy Brutalism: softened candy fills, unified cream outlines, lifted stone shadow)
+val DarkCandyYellow = Color(0xFFE5C935)
+val OnDarkCandyYellow = InkColor
+val DarkCandyPink = Color(0xFFE6709E)
+val OnDarkCandyPink = InkColor
+val DarkCandyBlue = Color(0xFF72B4DE)
+val OnDarkCandyBlue = InkColor
+val DarkCandyMint = Color(0xFF5ECF7A)
+val OnDarkCandyMint = InkColor
+val DarkCandyLavender = Color(0xFFC4A7EC)
+val OnDarkCandyLavender = InkColor
+val DarkCandyCyan = Color(0xFF7FD1DC)
+val OnDarkCandyCyan = InkColor
+val DarkCandyCoral = Color(0xFFEB6B6B)
+val OnDarkCandyCoral = InkColor
+
+val DarkPrimary = DarkCandyYellow
 val DarkOnPrimary = InkColor
 val DarkPrimaryContainer = Color(0xFF383000)
-val DarkOnPrimaryContainer = CandyYellow
-val DarkSecondary = CandyPink
+val DarkOnPrimaryContainer = DarkCandyYellow
+val DarkSecondary = DarkCandyPink
 val DarkOnSecondary = InkColor
 val DarkSecondaryContainer = Color(0xFF4D172E)
 val DarkOnSecondaryContainer = LightSecondaryContainer
-val DarkTertiary = CandyBlue
+val DarkTertiary = DarkCandyBlue
 val DarkOnTertiary = InkColor
 val DarkError = Color(0xFFFFB4AB)
 val DarkOnError = Color(0xFF690005)
@@ -104,11 +119,13 @@ val DarkSurfaceContainerLowest = Color(0xFF1F1D18)
 val DarkSurfaceContainerLow = Color(0xFF26241D)
 val DarkSurfaceContainer = Color(0xFF2E2B23)
 val DarkSurfaceContainerHigh = Color(0xFF38352B)
-val DarkOnSurface = CreamSurface
+val DarkOnSurface = Color(0xFFF6F2E6)
 val DarkOnSurfaceVariant = Color(0xFFCEC6B4)
-val DarkOutline = CreamSurface
+val DarkOutline = Color(0xFFE8E1CF)
 val DarkOutlineVariant = Color(0xFF4C4739)
-val DarkShadow = Color(0xFF000000)
+val DarkShadow = Color(0xFF5C5546)
+val DarkShadowPink = Color(0xFFD64580)
+val DarkShadowLavender = Color(0xFFA98CD4)
 
 // -----------------------------------------------------------------------------
 // Legacy Token Aliases (Unified onto Stitch Candy Brutalism Tokens)

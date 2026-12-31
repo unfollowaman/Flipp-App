@@ -43,6 +43,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -228,7 +229,7 @@ private fun CameraPermissionGate(
                     text = "$pageCount ${if (pageCount == 1) "Page" else "Pages"}",
                     onClick = onOpenReview,
                     containerColor = colors.candyMint,
-                    contentColor = InkColor,
+                    contentColor = colors.onCandyMint,
                     visualHeight = 40.dp,
                     testTag = "scanner_review_pages_pill"
                 )
@@ -260,13 +261,13 @@ private fun CameraPermissionGate(
                         .size(64.dp)
                         .clip(RoundedCornerShape(FlippRadius.Md))
                         .background(colors.candyYellow)
-                        .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Md)),
+                        .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, RoundedCornerShape(FlippRadius.Md)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = CandyIcons.DocumentScanner,
                         contentDescription = null,
-                        tint = InkColor,
+                        tint = colors.onCandyYellow,
                         modifier = Modifier.size(32.dp)
                     )
                 }
@@ -294,7 +295,7 @@ private fun CameraPermissionGate(
                     leadingIcon = CandyIcons.CameraAlt,
                     onClick = onRequestPermission,
                     containerColor = colors.candyYellow,
-                    contentColor = InkColor,
+                    contentColor = colors.onCandyYellow,
                     modifier = Modifier.fillMaxWidth(),
                     testTag = "grant_camera_permission_button"
                 )
@@ -315,7 +316,7 @@ private fun CameraPermissionGate(
                     leadingIcon = CandyIcons.Image,
                     onClick = onImportClick,
                     containerColor = colors.candyBlue,
-                    contentColor = InkColor,
+                    contentColor = colors.onCandyBlue,
                     modifier = Modifier.fillMaxWidth(),
                     testTag = "permission_import_fallback_button"
                 )
@@ -556,7 +557,7 @@ private fun ScannerCameraActiveViewport(
                             leadingIcon = CandyIcons.Image,
                             onClick = onImportClick,
                             containerColor = colors.candyYellow,
-                            contentColor = InkColor
+                            contentColor = colors.onCandyYellow
                         )
                     }
                 }
@@ -619,7 +620,7 @@ private fun ScannerCameraActiveViewport(
                     text = if (autoCaptureEnabled) "Auto" else "Manual",
                     onClick = { onToggleAutoCapture(!autoCaptureEnabled) },
                     containerColor = if (autoCaptureEnabled) colors.candyMint else colors.surfaceContainerLowest,
-                    contentColor = if (autoCaptureEnabled) InkColor else MaterialTheme.colorScheme.onSurface,
+                    contentColor = if (autoCaptureEnabled) colors.onCandyMint else MaterialTheme.colorScheme.onSurface,
                     visualHeight = 40.dp,
                     testTag = "scanner_auto_capture_toggle"
                 )
@@ -630,7 +631,7 @@ private fun ScannerCameraActiveViewport(
                     contentDescription = "Flash ${flashMode.label}",
                     onClick = onToggleFlash,
                     containerColor = if (flashMode == ScannerFlashMode.OFF) colors.surfaceContainerLowest else colors.candyYellow,
-                    contentColor = if (flashMode == ScannerFlashMode.OFF) MaterialTheme.colorScheme.onSurface else InkColor,
+                    contentColor = if (flashMode == ScannerFlashMode.OFF) MaterialTheme.colorScheme.onSurface else colors.onCandyYellow,
                     testTag = "scanner_flash_toggle"
                 )
             }
@@ -677,7 +678,7 @@ private fun ScannerCameraActiveViewport(
                 contentDescription = "Import PDF or images",
                 onClick = onImportClick,
                 containerColor = colors.candyBlue,
-                contentColor = InkColor,
+                contentColor = colors.onCandyBlue,
                 testTag = "scanner_import_button"
             )
 
@@ -693,7 +694,7 @@ private fun ScannerCameraActiveViewport(
                     .clickable(
                         enabled = !isBusy && cameraUnavailableMessage == null,
                         interactionSource = shutterInteraction,
-                        indication = null,
+                        indication = ripple(bounded = false, radius = 38.dp),
                         role = Role.Button,
                         onClickLabel = "Capture document",
                         onClick = { triggerShutterCapture() }
@@ -735,7 +736,7 @@ private fun ScannerCameraActiveViewport(
                     text = "$pageCount ➔",
                     onClick = onOpenReview,
                     containerColor = colors.candyMint,
-                    contentColor = InkColor,
+                    contentColor = colors.onCandyMint,
                     visualHeight = 44.dp,
                     testTag = "scanner_review_pages_pill"
                 )

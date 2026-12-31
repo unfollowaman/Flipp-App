@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -66,11 +68,25 @@ import com.example.ui.theme.InkColor
 fun ToolsDirectoryScreen(
     onToolClick: (String) -> Unit,
     initialQuery: String = "",
+    pendingSearchFocus: Boolean = false,
+    onConsumeSearchFocus: () -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(0.dp)
 ) {
     val colors = FlippTheme.colors
     var searchQuery by rememberSaveable { mutableStateOf(initialQuery) }
     var selectedCategory by rememberSaveable { mutableStateOf(ToolCategory.ALL) }
+    val searchFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(pendingSearchFocus) {
+        if (pendingSearchFocus) {
+            try {
+                searchFocusRequester.requestFocus()
+            } catch (_: Exception) {
+            } finally {
+                onConsumeSearchFocus()
+            }
+        }
+    }
 
     val searchResponse = remember(searchQuery, selectedCategory) {
         ToolSearchEngine.search(
@@ -113,7 +129,7 @@ fun ToolsDirectoryScreen(
                         horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterXs)
                     ) {
                         Text(
-                            text = "All 17 Tools",
+                            text = "All ${FlippToolCatalog.allTools.size} Tools",
                             style = FlippTheme.typography.headlineLg,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.semantics { heading() }
@@ -124,13 +140,13 @@ fun ToolsDirectoryScreen(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(colors.candyMint)
-                            .border(FlippBorders.Ui, InkColor, CircleShape)
+                            .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = "100% OFFLINE",
                             style = FlippTheme.typography.monoSm,
-                            color = InkColor
+                            color = colors.onCandyMint
                         )
                     }
                 }
@@ -141,6 +157,7 @@ fun ToolsDirectoryScreen(
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
                     placeholder = "Search PDF & image tools...",
+                    focusRequester = searchFocusRequester,
                     testTag = "tools_search_input"
                 )
             }
@@ -198,7 +215,7 @@ fun ToolsDirectoryScreen(
                                     text = "Show in All Tools",
                                     onClick = { selectedCategory = ToolCategory.ALL },
                                     containerColor = colors.candyYellow,
-                                    contentColor = InkColor,
+                                    contentColor = colors.onCandyYellow,
                                     testTag = "tools_cross_category_rescue_button"
                                 )
                             } else {
@@ -233,7 +250,7 @@ fun ToolsDirectoryScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(FlippRadius.Default))
                                 .background(colors.candyYellow)
-                                .border(FlippBorders.Compact, InkColor, RoundedCornerShape(FlippRadius.Default))
+                                .border(FlippBorders.Compact, MaterialTheme.colorScheme.outline, RoundedCornerShape(FlippRadius.Default))
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                                 .testTag("tools_search_suggestion_banner"),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -242,7 +259,7 @@ fun ToolsDirectoryScreen(
                             Text(
                                 text = "Best match: ${filteredTools.first().title} • $topReason",
                                 style = FlippTheme.typography.labelSm,
-                                color = InkColor
+                                color = colors.onCandyYellow
                             )
                         }
                     }

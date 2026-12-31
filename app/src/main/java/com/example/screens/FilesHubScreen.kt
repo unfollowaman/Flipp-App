@@ -11,7 +11,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,8 +21,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -28,13 +32,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,8 +56,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,7 +83,6 @@ import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
-import com.example.ui.theme.InkColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -105,6 +114,7 @@ fun FilesHubScreen(
     onClearSessionFiles: () -> Unit = {},
     onToolClick: (String) -> Unit = {},
     onToolWithFileClick: (String, Uri) -> Unit = { key, _ -> onToolClick(key) },
+    onOpenFileActions: ((SessionInspectedFile) -> Unit)? = null,
     onThumbnailLoaded: (Uri, Bitmap) -> Unit = { _, _ -> },
     contentPadding: PaddingValues = PaddingValues(0.dp)
 ) {
@@ -114,25 +124,26 @@ fun FilesHubScreen(
     var scratchBytes by remember { mutableLongStateOf(0L) }
     var isInspecting by remember { mutableStateOf(false) }
     var sortOrder by rememberSaveable { mutableStateOf(FilesSortOrder.NEWEST) }
+    var showConfirmClearHistory by remember { mutableStateOf(false) }
+    var showConfirmClearCache by remember { mutableStateOf(false) }
 
     fun clearAndRefreshScratch() {
-        scope.launch(Dispatchers.IO) {
-            ScratchFileManager.clearStaleScratchFiles(context.cacheDir)
-            val bytes = calculateScratchBytes(context.cacheDir)
-            withContext(Dispatchers.Main) {
-                scratchBytes = bytes
-                Toast.makeText(context, "Temporary cache cleared", Toast.LENGTH_SHORT).show()
+        scope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                ScratchFileManager.clearStaleScratchFiles(context.cacheDir)
+                PdfBitmapCache.clearAll()
+                calculateScratchBytes(context.cacheDir)
             }
+            scratchBytes = bytes
+            Toast.makeText(context, "Temporary cache cleared", Toast.LENGTH_SHORT).show()
         }
     }
 
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            val bytes = calculateScratchBytes(context.cacheDir)
-            withContext(Dispatchers.Main) {
-                scratchBytes = bytes
-            }
+        val bytes = withContext(Dispatchers.IO) {
+            calculateScratchBytes(context.cacheDir)
         }
+        scratchBytes = bytes
     }
 
     val pickerLauncher = rememberLauncherForActivityResult(
@@ -229,7 +240,7 @@ fun FilesHubScreen(
                     CandyShadowSurface(
                         modifier = Modifier.testTag("files_session_count_badge"),
                         containerColor = colors.candyYellow,
-                        borderColor = InkColor,
+                        borderColor = MaterialTheme.colorScheme.outline,
                         shadowColor = colors.shadow,
                         shadowOffset = FlippShadow.Sm,
                         shape = CircleShape
@@ -237,7 +248,7 @@ fun FilesHubScreen(
                         Text(
                             text = "This Session (${sessionFiles.size})",
                             style = FlippTheme.typography.labelMd,
-                            color = InkColor,
+                            color = colors.onCandyYellow,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                         )
                     }
@@ -250,9 +261,9 @@ fun FilesHubScreen(
                             CandyPillButton(
                                 text = stringResource(R.string.files_clear_history),
                                 leadingIcon = Icons.Rounded.Delete,
-                                onClick = onClearSessionFiles,
+                                onClick = { showConfirmClearHistory = true },
                                 containerColor = colors.candyCoral,
-                                contentColor = InkColor,
+                                contentColor = colors.onCandyCoral,
                                 shadowOffset = FlippShadow.None,
                                 visualHeight = 36.dp,
                                 testTag = "files_clear_history_button"
@@ -300,13 +311,13 @@ fun FilesHubScreen(
                                     .size(52.dp)
                                     .clip(CircleShape)
                                     .background(colors.candyYellow)
-                                    .border(FlippBorders.Ui, InkColor, CircleShape),
+                                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = CandyIcons.FolderFilled,
                                     contentDescription = null,
-                                    tint = InkColor,
+                                    tint = colors.onCandyYellow,
                                     modifier = Modifier.size(26.dp)
                                 )
                             }
@@ -328,26 +339,34 @@ fun FilesHubScreen(
                     items = displayedFiles,
                     key = { it.uri.toString() }
                 ) { file ->
+                    val openExternalAction: () -> Unit = {
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(file.uri, file.mimeType)
+                                clipData = ClipData.newUri(context.contentResolver, file.name, file.uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            val chooser = Intent.createChooser(intent, "Open ${file.name}").apply {
+                                if (context !is Activity) {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                            }
+                            context.startActivity(chooser)
+                        }.onFailure {
+                            Toast.makeText(context, "No viewer found for this file", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                     SessionFileCard(
                         file = file,
                         onThumbnailLoaded = onThumbnailLoaded,
-                        onOpenExternal = {
-                            runCatching {
-                                val intent = Intent(Intent.ACTION_VIEW).apply {
-                                    setDataAndType(file.uri, file.mimeType)
-                                    clipData = ClipData.newUri(context.contentResolver, file.name, file.uri)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                val chooser = Intent.createChooser(intent, "Open ${file.name}").apply {
-                                    if (context !is Activity) {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                }
-                                context.startActivity(chooser)
-                            }.onFailure {
-                                Toast.makeText(context, "No viewer found for this file", Toast.LENGTH_SHORT).show()
+                        onCardClick = {
+                            if (onOpenFileActions != null) {
+                                onOpenFileActions(file)
+                            } else {
+                                openExternalAction()
                             }
                         },
+                        onOpenExternal = openExternalAction,
                         onShareExternal = {
                             runCatching {
                                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -415,17 +434,105 @@ fun FilesHubScreen(
                             }
                         }
                         CandyPillButton(
-                            text = "Clear",
+                            text = stringResource(R.string.files_clear_cache),
                             leadingIcon = Icons.Rounded.Delete,
-                            onClick = { clearAndRefreshScratch() },
+                            onClick = { showConfirmClearCache = true },
                             containerColor = colors.candyCoral,
-                            contentColor = InkColor,
+                            contentColor = colors.onCandyCoral,
                             visualHeight = 40.dp,
                             testTag = "files_clear_cache_button"
                         )
                     }
                 }
             }
+        }
+
+        if (showConfirmClearHistory) {
+            AlertDialog(
+                onDismissRequest = { showConfirmClearHistory = false },
+                modifier = Modifier.testTag("confirm_clear_history_dialog"),
+                containerColor = colors.surfaceContainerLowest,
+                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                textContentColor = colors.onSurfaceVariant,
+                title = {
+                    Text(
+                        text = stringResource(R.string.files_clear_history_title),
+                        style = FlippTheme.typography.titleLg
+                    )
+                },
+                text = {
+                    Text(
+                        text = stringResource(R.string.files_clear_history_message),
+                        style = FlippTheme.typography.bodyMd
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showConfirmClearHistory = false
+                            onClearSessionFiles()
+                        },
+                        modifier = Modifier.testTag("confirm_clear_history_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.files_clear_history_confirm),
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { showConfirmClearHistory = false },
+                        modifier = Modifier.testTag("dismiss_clear_history_button")
+                    ) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                }
+            )
+        }
+
+        if (showConfirmClearCache) {
+            AlertDialog(
+                onDismissRequest = { showConfirmClearCache = false },
+                modifier = Modifier.testTag("confirm_clear_cache_dialog"),
+                containerColor = colors.surfaceContainerLowest,
+                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                textContentColor = colors.onSurfaceVariant,
+                title = {
+                    Text(
+                        text = stringResource(R.string.clear_cache_title),
+                        style = FlippTheme.typography.titleLg
+                    )
+                },
+                text = {
+                    Text(
+                        text = stringResource(R.string.clear_cache_message),
+                        style = FlippTheme.typography.bodyMd
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showConfirmClearCache = false
+                            clearAndRefreshScratch()
+                        },
+                        modifier = Modifier.testTag("confirm_clear_cache_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.clear_cache_confirm),
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { showConfirmClearCache = false },
+                        modifier = Modifier.testTag("dismiss_clear_cache_button")
+                    ) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                }
+            )
         }
     }
 }
@@ -434,6 +541,7 @@ fun FilesHubScreen(
 private fun SessionFileCard(
     file: SessionInspectedFile,
     onThumbnailLoaded: (Uri, Bitmap) -> Unit,
+    onCardClick: () -> Unit,
     onOpenExternal: () -> Unit,
     onShareExternal: () -> Unit,
     onRemove: () -> Unit,
@@ -481,9 +589,7 @@ private fun SessionFileCard(
     }
 
     CandyShadowSurface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("session_file_card_${file.name}"),
+        modifier = Modifier.fillMaxWidth(),
         containerColor = colors.surfaceContainerLowest,
         borderColor = MaterialTheme.colorScheme.outline,
         shadowColor = colors.shadow,
@@ -496,16 +602,32 @@ private fun SessionFileCard(
                 .padding(FlippSpacing.GutterLg),
             verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
         ) {
+            val headerInteraction = remember { MutableInteractionSource() }
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(FlippRadius.Md))
+                    .clickable(
+                        interactionSource = headerInteraction,
+                        indication = ripple(bounded = true, color = MaterialTheme.colorScheme.onSurface),
+                        role = Role.Button,
+                        onClickLabel = "Choose tool for ${file.name}",
+                        onClick = onCardClick
+                    )
+                    .padding(vertical = 2.dp)
+                    .testTag("session_file_card_${file.name}"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
             ) {
+                val thumbShape = RoundedCornerShape(FlippRadius.Xs)
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
+                        .width(48.dp)
+                        .height(64.dp)
+                        .clip(thumbShape)
                         .background(if (isPdf) colors.candyYellow else colors.candyPink)
-                        .border(FlippBorders.Ui, InkColor, CircleShape),
+                        .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, thumbShape)
+                        .testTag("session_file_thumb_${file.name}"),
                     contentAlignment = Alignment.Center
                 ) {
                     val thumb = hydratedThumb?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
@@ -513,15 +635,16 @@ private fun SessionFileCard(
                         Image(
                             bitmap = thumb.asImageBitmap(),
                             contentDescription = "Preview of ${file.name}",
+                            contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clip(CircleShape)
+                                .clip(thumbShape)
                         )
                     } else {
                         Icon(
                             imageVector = if (isPdf) CandyIcons.Description else CandyIcons.Image,
                             contentDescription = null,
-                            tint = InkColor,
+                            tint = if (isPdf) colors.onCandyYellow else colors.onCandyPink,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -539,7 +662,7 @@ private fun SessionFileCard(
                         if (file.pageCount != null && file.pageCount > 0) {
                             append(" • ${file.pageCount} ${if (file.pageCount == 1) "page" else "pages"}")
                         }
-                        append(" • This session")
+                        append(" • Choose tool")
                     }
                     Text(
                         text = meta,
@@ -549,6 +672,12 @@ private fun SessionFileCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
             }
 
             HorizontalDivider(thickness = 2.dp, color = colors.surfaceContainerHigh)
@@ -582,7 +711,7 @@ private fun SessionFileCard(
                     contentDescription = "Remove ${file.name} from session list",
                     onClick = onRemove,
                     containerColor = colors.candyCoral,
-                    contentColor = InkColor,
+                    contentColor = colors.onCandyCoral,
                     shadowOffset = FlippShadow.None,
                     visualSize = 40.dp,
                     shape = CircleShape
@@ -600,7 +729,7 @@ private fun SessionFileCard(
                         text = "Compress",
                         onClick = { onToolWithFileClick("compress_pdf", file.uri) },
                         containerColor = colors.candyYellow,
-                        contentColor = InkColor,
+                        contentColor = colors.onCandyYellow,
                         shadowOffset = FlippShadow.None,
                         visualHeight = 36.dp,
                         testTag = "session_file_action_compress"
@@ -609,7 +738,7 @@ private fun SessionFileCard(
                         text = "Split",
                         onClick = { onToolWithFileClick("split_pdf", file.uri) },
                         containerColor = colors.candyBlue,
-                        contentColor = InkColor,
+                        contentColor = colors.onCandyBlue,
                         shadowOffset = FlippShadow.None,
                         visualHeight = 36.dp,
                         testTag = "session_file_action_split"
@@ -618,7 +747,7 @@ private fun SessionFileCard(
                         text = "Protect",
                         onClick = { onToolWithFileClick("protect_pdf", file.uri) },
                         containerColor = colors.candyPink,
-                        contentColor = InkColor,
+                        contentColor = colors.onCandyPink,
                         shadowOffset = FlippShadow.None,
                         visualHeight = 36.dp,
                         testTag = "session_file_action_protect"
@@ -627,7 +756,7 @@ private fun SessionFileCard(
                         text = "Edit",
                         onClick = { onToolWithFileClick("edit_pdf", file.uri) },
                         containerColor = colors.candyLavender,
-                        contentColor = InkColor,
+                        contentColor = colors.onCandyLavender,
                         shadowOffset = FlippShadow.None,
                         visualHeight = 36.dp,
                         testTag = "session_file_action_edit"
@@ -637,7 +766,7 @@ private fun SessionFileCard(
                         text = "Images to PDF",
                         onClick = { onToolWithFileClick("image_pdf", file.uri) },
                         containerColor = colors.candyBlue,
-                        contentColor = InkColor,
+                        contentColor = colors.onCandyBlue,
                         shadowOffset = FlippShadow.None,
                         visualHeight = 36.dp,
                         testTag = "session_file_action_image_pdf"
@@ -646,7 +775,7 @@ private fun SessionFileCard(
                         text = "Add Watermark",
                         onClick = { onToolWithFileClick("add_watermark", file.uri) },
                         containerColor = colors.candyPink,
-                        contentColor = InkColor,
+                        contentColor = colors.onCandyPink,
                         shadowOffset = FlippShadow.None,
                         visualHeight = 36.dp,
                         testTag = "session_file_action_watermark"

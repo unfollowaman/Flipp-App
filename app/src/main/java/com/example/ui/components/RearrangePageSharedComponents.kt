@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -56,7 +57,6 @@ import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
-import com.example.ui.theme.InkColor
 import com.example.ui.theme.rememberPrefersReducedMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -124,7 +124,7 @@ private fun RearrangeLayoutToggleOption(
                 if (selected) {
                     Modifier
                         .background(colors.candyYellow, CircleShape)
-                        .border(FlippBorders.Compact, InkColor, CircleShape)
+                        .border(FlippBorders.Compact, MaterialTheme.colorScheme.outline, CircleShape)
                 } else {
                     Modifier
                 }
@@ -133,7 +133,7 @@ private fun RearrangeLayoutToggleOption(
             .selectable(
                 selected = selected,
                 interactionSource = remember { MutableInteractionSource() },
-                indication = null,
+                indication = ripple(),
                 role = Role.Tab,
                 onClick = onClick
             )
@@ -148,13 +148,13 @@ private fun RearrangeLayoutToggleOption(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) InkColor else colors.onSurfaceVariant,
+                tint = if (selected) colors.onCandyYellow else colors.onSurfaceVariant,
                 modifier = Modifier.size(16.dp)
             )
             Text(
                 text = label,
                 style = FlippTheme.typography.labelSm,
-                color = if (selected) InkColor else colors.onSurfaceVariant,
+                color = if (selected) colors.onCandyYellow else colors.onSurfaceVariant,
                 maxLines = 1,
                 softWrap = false
             )
@@ -291,7 +291,7 @@ internal fun ProgressivePageThumbnailBox(
         modifier = modifier
             .clip(cornerShape)
             .background(if (hasValidBitmap) Color.White else colors.surfaceContainerLow)
-            .border(1.5.dp, if (hasValidBitmap) InkColor else MaterialTheme.colorScheme.outline, cornerShape)
+            .border(1.5.dp, MaterialTheme.colorScheme.outline, cornerShape)
             .drawWithContent {
                 drawContent()
                 if (!hasValidBitmap && isLoadingPreviews && shimmerPhase >= -0.5f) {

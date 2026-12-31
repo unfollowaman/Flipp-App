@@ -285,7 +285,7 @@ fun AddPageNumScreen(
                 icon = CandyIcons.Numbers,
                 onClick = ::startStamping,
                 containerColor = colors.candyYellow,
-                contentColor = InkColor,
+                contentColor = colors.onCandyYellow,
                 enabled = startNumValid,
                 testTag = "add_page_num_stamp_button"
             )
@@ -310,9 +310,6 @@ fun AddPageNumScreen(
                     primaryButtonText = "Choose PDF",
                     primaryButtonIcon = CandyIcons.Numbers,
                     onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
-                    showDashedDropZone = true,
-                    dropZoneTitle = "Tap to choose a PDF",
-                    dropZoneSubtitle = "100% offline • Zero uploads",
                     primaryButtonTestTag = "add_page_num_choose_button",
                     featureRows = listOf(
                         ToolFeatureHighlight(
@@ -425,20 +422,22 @@ fun AddPageNumScreen(
                                 ) {
                                     rowItems.forEach { (key, label) ->
                                         val selected = position == key
+                                        val posInteraction = remember { MutableInteractionSource() }
                                         CandyShadowSurface(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .testTag("page_num_pos_${key.replace('-', '_')}")
                                                 .selectable(
                                                     selected = selected,
-                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    interactionSource = posInteraction,
                                                     indication = null,
                                                     role = Role.RadioButton,
                                                     onClick = { position = key }
                                                 ),
                                             containerColor = if (selected) colors.candyYellow else colors.surfaceContainerLow,
                                             shadowOffset = if (selected) FlippShadow.Sm else 0.dp,
-                                            shape = RoundedCornerShape(FlippRadius.Default)
+                                            shape = RoundedCornerShape(FlippRadius.Default),
+                                            pressIndicationSource = posInteraction
                                         ) {
                                             Box(
                                                 modifier = Modifier
@@ -450,7 +449,7 @@ fun AddPageNumScreen(
                                                 Text(
                                                     text = label,
                                                     style = FlippTheme.typography.labelMd,
-                                                    color = if (selected) InkColor else MaterialTheme.colorScheme.onSurface,
+                                                    color = if (selected) colors.onCandyYellow else MaterialTheme.colorScheme.onSurface,
                                                     textAlign = TextAlign.Center
                                                 )
                                             }

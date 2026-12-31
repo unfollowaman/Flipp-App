@@ -57,7 +57,6 @@ import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
-import com.example.ui.theme.InkColor
 import com.example.ui.theme.ShadowPinkColor
 
 /**
@@ -161,13 +160,13 @@ fun ScannerExportView(
                                 .size(48.dp)
                                 .clip(RoundedCornerShape(FlippRadius.Default))
                                 .background(colors.candyYellow)
-                                .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default)),
+                                .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, RoundedCornerShape(FlippRadius.Default)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = CandyIcons.DocumentScanner,
                                 contentDescription = null,
-                                tint = InkColor,
+                                tint = colors.onCandyYellow,
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -175,7 +174,7 @@ fun ScannerExportView(
                             Text(
                                 text = previewFileName,
                                 style = FlippTheme.typography.titleLg,
-                                color = InkColor
+                                color = colors.onCandyLavender
                             )
                             val detail = buildString {
                                 append("${pages.size} ${if (pages.size == 1) "page" else "pages"}")
@@ -194,7 +193,7 @@ fun ScannerExportView(
                             Text(
                                 text = detail,
                                 style = FlippTheme.typography.monoSm,
-                                color = InkColor
+                                color = colors.onCandyLavender
                             )
                         }
                     }
@@ -325,9 +324,9 @@ fun ScannerExportView(
                                         .testTag("scanner_searchable_pdf_toggle")
                                         .semantics { contentDescription = "Make PDF searchable with offline OCR" },
                                     colors = SwitchDefaults.colors(
-                                        checkedThumbColor = InkColor,
+                                        checkedThumbColor = colors.onCandyMint,
                                         checkedTrackColor = colors.candyMint,
-                                        checkedBorderColor = InkColor,
+                                        checkedBorderColor = MaterialTheme.colorScheme.outline,
                                         uncheckedThumbColor = MaterialTheme.colorScheme.onSurface,
                                         uncheckedTrackColor = colors.surfaceContainer,
                                         uncheckedBorderColor = MaterialTheme.colorScheme.outline
@@ -342,7 +341,7 @@ fun ScannerExportView(
                     CandyShadowSurface(
                         modifier = Modifier.fillMaxWidth(),
                         containerColor = colors.candyMint,
-                        borderColor = InkColor,
+                        borderColor = MaterialTheme.colorScheme.outline,
                         shadowColor = colors.shadow,
                         shadowOffset = FlippShadow.Sm,
                         shape = RoundedCornerShape(FlippRadius.Md)
@@ -357,12 +356,12 @@ fun ScannerExportView(
                             Icon(
                                 imageVector = Icons.Rounded.Check,
                                 contentDescription = null,
-                                tint = InkColor
+                                tint = colors.onCandyMint
                             )
                             Text(
                                 text = statusMessage,
                                 style = FlippTheme.typography.titleMd,
-                                color = InkColor
+                                color = colors.onCandyMint
                             )
                         }
                     }
@@ -380,7 +379,7 @@ fun ScannerExportView(
                         },
                         onClick = onSaveToDevice,
                         containerColor = colors.candyYellow,
-                        contentColor = InkColor,
+                        contentColor = colors.onCandyYellow,
                         modifier = Modifier.fillMaxWidth(),
                         testTag = "export_save_device_button"
                     )
@@ -394,7 +393,7 @@ fun ScannerExportView(
                         leadingIcon = Icons.Rounded.Share,
                         onClick = onShareDocument,
                         containerColor = colors.candyPink,
-                        contentColor = InkColor,
+                        contentColor = colors.onCandyPink,
                         modifier = Modifier.fillMaxWidth(),
                         testTag = "export_share_button"
                     )

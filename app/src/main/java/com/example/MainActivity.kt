@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
@@ -28,8 +29,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -41,6 +44,8 @@ import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.intent.IncomingFileRequest
+import com.example.intent.IntentIntakeParser
 import com.example.navigation.FlippDestination
 import com.example.navigation.FlippNavigationViewModel
 import com.example.navigation.LocalHostedInFlippNav
@@ -55,6 +60,7 @@ import com.example.screens.FlippBottomNavBar
 import com.example.screens.FlippNavigationRail
 import com.example.screens.FlippQuickMenuSheet
 import com.example.screens.FlippTopShellHeader
+import com.example.screens.IncomingFileActionSheet
 import com.example.screens.OpenSourceLicensesScreen
 import com.example.screens.RootTab
 import com.example.screens.SettingsScreen
@@ -96,6 +102,8 @@ val WATERMARK_COLORS_LIST = listOf(
 )
 
 class MainActivity : ComponentActivity() {
+    private var incomingIntentSignal by mutableStateOf<Pair<Int, Intent?>>(0 to null)
+
     private fun applySystemBarPolarity(isDark: Boolean) {
         if (isDark) {
             enableEdgeToEdge(
@@ -122,6 +130,9 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             clearStaleScratchFiles(applicationContext)
         }
+        if (savedInstanceState == null && IntentIntakeParser.isIntakeAction(intent?.action)) {
+            incomingIntentSignal = 1 to intent
+        }
         val initialMode = ThemePreferenceStore.themeMode.value
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
@@ -138,8 +149,19 @@ class MainActivity : ComponentActivity() {
                 applySystemBarPolarity(isDark)
             }
             MyApplicationTheme(darkTheme = isDark) {
-                MainApp()
+                MainApp(
+                    incomingIntent = incomingIntentSignal.second,
+                    incomingIntentToken = incomingIntentSignal.first
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (IntentIntakeParser.isIntakeAction(intent.action)) {
+            incomingIntentSignal = (incomingIntentSignal.first + 1) to intent
         }
     }
 }
@@ -147,7 +169,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun MainApp(
     navViewModel: FlippNavigationViewModel = viewModel(),
-    toolSessionViewModel: ToolSessionViewModel = viewModel()
+    toolSessionViewModel: ToolSessionViewModel = viewModel(),
+    incomingIntent: Intent? = null,
+    incomingIntentToken: Int = 0
 ) {
     val navState by navViewModel.uiState.collectAsStateWithLifecycle()
     val sessionFiles by toolSessionViewModel.sessionFiles.collectAsStateWithLifecycle()
@@ -159,6 +183,24 @@ fun MainApp(
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
     var predictiveSwipeEdgeLeft by remember { mutableStateOf(true) }
     var showCancelActiveWorkDialog by remember { mutableStateOf(false) }
+    var activeIncomingRequest by remember { mutableStateOf<IncomingFileRequest?>(null) }
+    var lastProcessedIntentToken by rememberSaveable { mutableIntStateOf(0) }
+
+    LaunchedEffect(incomingIntentToken, incomingIntent) {
+        if (incomingIntentToken > lastProcessedIntentToken && incomingIntent != null) {
+            lastProcessedIntentToken = incomingIntentToken
+            val parsed = IntentIntakeParser.inspectIncomingIntent(appContext, incomingIntent)
+            if (parsed != null) {
+                if (parsed.errorMessage == null) {
+                    parsed.uris.forEach { uri ->
+                        val pageCount = if (uri == parsed.primaryFile?.uri) parsed.primaryFile.pageCount else null
+                        toolSessionViewModel.recordSessionUri(appContext, uri, pageCount)
+                    }
+                }
+                activeIncomingRequest = parsed
+            }
+        }
+    }
 
     LaunchedEffect(appContext) {
         toolSessionViewModel.pruneInaccessibleSessionFiles(appContext)
@@ -174,6 +216,16 @@ fun MainApp(
         {
             navViewModel.navigateBack { closedKey ->
                 toolSessionViewModel.clearTool(closedKey)
+            }
+        }
+    }
+
+    val attemptCloseTopDetail: () -> Unit = remember(toolSessionViewModel, closeTopDetail) {
+        {
+            if (toolSessionViewModel.hasActiveProcessingWork()) {
+                showCancelActiveWorkDialog = true
+            } else {
+                closeTopDetail()
             }
         }
     }
@@ -194,6 +246,14 @@ fun MainApp(
         }
     }
 
+    val openToolForUris: (String, List<Uri>) -> Unit = remember(navViewModel, toolSessionViewModel) {
+        { key, uris ->
+            navViewModel.openToolWithUris(key, uris.map(Uri::toString)) { clearedKeys ->
+                clearedKeys.forEach(toolSessionViewModel::clearTool)
+            }
+        }
+    }
+
     val selectTab: (RootTab) -> Unit = remember(navViewModel, toolSessionViewModel) {
         { tab ->
             navViewModel.selectTab(tab) { clearedKeys ->
@@ -206,6 +266,7 @@ fun MainApp(
     PredictiveBackHandler(
         enabled = navState.detailStack.isNotEmpty() &&
             !navState.isQuickMenuVisible &&
+            activeIncomingRequest == null &&
             navState.currentToolKey != "pdf_scanner"
     ) { progressFlow ->
         try {
@@ -214,11 +275,7 @@ fun MainApp(
                 predictiveBackProgress = backEvent.progress
             }
             predictiveBackProgress = 0f
-            if (toolSessionViewModel.hasActiveProcessingWork()) {
-                showCancelActiveWorkDialog = true
-            } else {
-                closeTopDetail()
-            }
+            attemptCloseTopDetail()
         } catch (_: CancellationException) {
             predictiveBackProgress = 0f
         }
@@ -228,6 +285,7 @@ fun MainApp(
     PredictiveBackHandler(
         enabled = navState.detailStack.isEmpty() &&
             !navState.isQuickMenuVisible &&
+            activeIncomingRequest == null &&
             navState.selectedTab != RootTab.HOME
     ) { progressFlow ->
         try {
@@ -290,7 +348,7 @@ fun MainApp(
                         CompositionLocalProvider(LocalHostedInFlippNav provides true) {
                             DetailDestinationContent(
                                 destination = activeDetail,
-                                onBack = closeTopDetail
+                                onBack = attemptCloseTopDetail
                             )
                         }
                     }
@@ -315,6 +373,9 @@ fun MainApp(
                         onTabSelected = selectTab,
                         onOpenTool = openTool,
                         onOpenToolForFile = openToolForFile,
+                        onOpenFileActions = { file ->
+                            activeIncomingRequest = IntentIntakeParser.requestFromSessionFile(file)
+                        },
                         onFileInspected = toolSessionViewModel::addSessionFile,
                         onRemoveFile = { uri -> toolSessionViewModel.removeSessionFile(uri) },
                         onClearFiles = toolSessionViewModel::clearSessionFiles,
@@ -331,6 +392,19 @@ fun MainApp(
                 }
             }
         }
+
+        IncomingFileActionSheet(
+            request = activeIncomingRequest,
+            onSelectTool = { tool, uris ->
+                activeIncomingRequest = null
+                openToolForUris(tool.screenKey, uris)
+            },
+            onOpenInFiles = {
+                activeIncomingRequest = null
+                selectTab(RootTab.FILES)
+            },
+            onDismiss = { activeIncomingRequest = null }
+        )
 
         if (showCancelActiveWorkDialog) {
             AlertDialog(
@@ -388,12 +462,15 @@ private fun FlippShellContent(
     onTabSelected: (RootTab) -> Unit,
     onOpenTool: (String) -> Unit,
     onOpenToolForFile: (String, Uri) -> Unit,
+    onOpenFileActions: (com.example.screens.SessionInspectedFile) -> Unit = {},
     onFileInspected: (com.example.screens.SessionInspectedFile) -> Unit,
     onRemoveFile: (Uri) -> Unit,
     onClearFiles: () -> Unit,
     onThumbnailLoaded: (Uri, Bitmap) -> Unit,
     onOpenLicenses: () -> Unit
 ) {
+    var pendingSearchFocus by remember { mutableStateOf(false) }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -416,7 +493,10 @@ private fun FlippShellContent(
                     FlippTopShellHeader(
                         onMenuClick = onMenuClick,
                         onLogoClick = { onTabSelected(RootTab.HOME) },
-                        onSearchClick = { onTabSelected(RootTab.TOOLS) }
+                        onSearchClick = {
+                            pendingSearchFocus = true
+                            onTabSelected(RootTab.TOOLS)
+                        }
                     )
                 },
                 bottomBar = {
@@ -445,6 +525,8 @@ private fun FlippShellContent(
                             )
                             RootTab.TOOLS -> ToolsDirectoryScreen(
                                 onToolClick = onOpenTool,
+                                pendingSearchFocus = pendingSearchFocus,
+                                onConsumeSearchFocus = { pendingSearchFocus = false },
                                 contentPadding = innerPadding
                             )
                             RootTab.FILES -> FilesHubScreen(
@@ -454,6 +536,7 @@ private fun FlippShellContent(
                                 onClearSessionFiles = onClearFiles,
                                 onToolClick = onOpenTool,
                                 onToolWithFileClick = onOpenToolForFile,
+                                onOpenFileActions = onOpenFileActions,
                                 onThumbnailLoaded = onThumbnailLoaded,
                                 contentPadding = innerPadding
                             )
@@ -475,11 +558,11 @@ private fun DetailDestinationContent(
     onBack: () -> Unit
 ) {
     val screenKey = FlippDestination.routeKeyOf(destination) ?: return
-    val initialUri = (destination as? FlippDestination.Tool)
-        ?.initialUriString
-        ?.takeIf { it.isNotBlank() }
-        ?.let { runCatching { it.toUri() }.getOrNull() }
-    val initialUris = listOfNotNull(initialUri)
+    val toolDest = destination as? FlippDestination.Tool
+    val initialUris = toolDest?.allInitialUriStrings
+        ?.mapNotNull { raw -> runCatching { raw.toUri() }.getOrNull() }
+        .orEmpty()
+    val initialUri = initialUris.firstOrNull()
 
     when (screenKey) {
         "pdf_png" -> PdfToPngScreen(onBack = onBack, initialUri = initialUri)

@@ -61,11 +61,6 @@ import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
 import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
-import com.example.ui.theme.CandyCoral
-import com.example.ui.theme.CandyLavender
-import com.example.ui.theme.CandyMint
-import com.example.ui.theme.CandyPink
-import com.example.ui.theme.CandyYellow
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
@@ -83,6 +78,7 @@ fun EditPdfScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val colors = FlippTheme.colors
     val recordSessionFile = LocalRecordSessionFile.current
 
     val workflow = rememberToolWorkflowHost(
@@ -477,8 +473,8 @@ fun EditPdfScreen(
                 StitchStickyActionFooter(
                     text = if (annotationState.totalRedactionCount > 0) "Apply Redactions & Save PDF" else "Save Edited PDF",
                     onClick = ::requestExportWithRedactionCheck,
-                    containerColor = CandyCoral,
-                    shadowColor = CandyLavender,
+                    containerColor = colors.candyCoral,
+                    shadowColor = colors.candyLavender,
                     testTag = "edit_pdf_save_button"
                 )
             }
@@ -493,26 +489,23 @@ fun EditPdfScreen(
                     primaryButtonText = "Open PDF Editor",
                     primaryButtonIcon = Icons.Rounded.Edit,
                     onPrimaryClick = { pdfPicker.launch(arrayOf("application/pdf")) },
-                    showDashedDropZone = true,
-                    dropZoneTitle = "Tap to choose a PDF",
-                    dropZoneSubtitle = "100% offline • Real text editing & redaction",
                     primaryButtonTestTag = "edit_pdf_choose_button",
                     featureRows = listOf(
                         ToolFeatureHighlight(
                             icon = CandyIcons.TextSnippet,
-                            badgeColor = CandyMint,
+                            badgeColor = colors.candyMint,
                             title = "Edit or insert native PDF text",
                             description = "Select existing text blocks to replace or delete content, or insert new text."
                         ),
                         ToolFeatureHighlight(
                             icon = CandyIcons.VisibilityOff,
-                            badgeColor = CandyCoral,
+                            badgeColor = colors.candyCoral,
                             title = "Permanent content redaction",
                             description = "Irreversibly strips underlying glyphs, raster pixels, and annotations on export."
                         ),
                         ToolFeatureHighlight(
                             icon = CandyIcons.Highlight,
-                            badgeColor = CandyYellow,
+                            badgeColor = colors.candyYellow,
                             title = "Highlight, ink & vector notes",
                             description = "Mark up documents with translucent highlights, freehand strokes, and draggable notes."
                         )
@@ -523,7 +516,7 @@ fun EditPdfScreen(
             2 -> {
                 CandyShadowSurface(
                     modifier = Modifier.fillMaxWidth(),
-                    containerColor = CandyLavender,
+                    containerColor = colors.candyLavender,
                     shadowOffset = FlippShadow.Md,
                     shape = RoundedCornerShape(FlippRadius.Xl),
                     testTag = "edit_pdf_header_card"
@@ -545,14 +538,14 @@ fun EditPdfScreen(
                             Box(
                                 modifier = Modifier
                                     .size(44.dp)
-                                    .background(CandyPink, CircleShape)
-                                    .border(FlippBorders.Ui, InkColor, CircleShape),
+                                    .background(colors.candyPink, CircleShape)
+                                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Edit,
                                     contentDescription = null,
-                                    tint = InkColor,
+                                    tint = colors.onCandyPink,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -560,29 +553,29 @@ fun EditPdfScreen(
                                 Text(
                                     text = pdfFileName.ifBlank { "document.pdf" },
                                     style = FlippTheme.typography.titleMd,
-                                    color = InkColor,
+                                    color = colors.onCandyLavender,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = "Page $currentPageIndex of $totalPages",
                                     style = FlippTheme.typography.monoSm,
-                                    color = InkColor
+                                    color = colors.onCandyLavender
                                 )
                             }
                         }
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(CandyYellow)
-                                .border(FlippBorders.Ui, InkColor, CircleShape)
+                                .background(colors.candyYellow)
+                                .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
                                 .padding(horizontal = 12.dp, vertical = 4.dp)
                                 .testTag("edit_pdf_edits_badge")
                         ) {
                             Text(
                                 text = "$totalEdits ${if (totalEdits == 1) "EDIT" else "EDITS"}",
                                 style = FlippTheme.typography.labelSm.copy(fontWeight = FontWeight.Bold),
-                                color = InkColor
+                                color = colors.onCandyYellow
                             )
                         }
                     }

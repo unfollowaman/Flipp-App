@@ -1,9 +1,11 @@
 package com.example.ui.components
 
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -25,9 +27,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,6 +39,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
@@ -44,6 +50,7 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.node.DrawModifierNode
@@ -59,12 +66,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Size
+import com.example.ui.theme.DarkOnSurface
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippMotion
 import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
+import com.example.ui.theme.InkColor
 import com.example.ui.theme.ShadowPinkColor
 import com.example.ui.theme.rememberPrefersReducedMotion
 
@@ -86,6 +95,7 @@ fun CandyShadowSurface(
     shape: Shape = RoundedCornerShape(FlippRadius.Md),
     enabled: Boolean = true,
     interactionSource: MutableInteractionSource? = null,
+    pressIndicationSource: MutableInteractionSource? = null,
     onClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
     testTag: String? = null,
@@ -95,6 +105,8 @@ fun CandyShadowSurface(
     val reducedMotion = rememberPrefersReducedMotion()
     val effectiveBaseX = if (enabled) shadowOffsetX else FlippShadow.None
     val effectiveBaseY = if (enabled) shadowOffsetY else FlippShadow.None
+    val rippleColor = if (containerColor.luminance() > 0.42f) InkColor else DarkOnSurface
+    val candyRipple = ripple(bounded = true, color = rippleColor)
 
     if (onClick != null) {
         val resolvedInteractionSource = interactionSource ?: remember { MutableInteractionSource() }
@@ -115,6 +127,15 @@ fun CandyShadowSurface(
         } else {
             remember { mutableStateOf(0.dp) }
         }
+        val flatScaleState = if (everPressed && maxShift == 0.dp && !reducedMotion) {
+            animateFloatAsState(
+                targetValue = if (enabled && isPressed) 0.975f else 1f,
+                animationSpec = FlippMotion.progressFloatSpec(reducedMotion = false),
+                label = "candyFlatScale"
+            )
+        } else {
+            remember { mutableFloatStateOf(1f) }
+        }
 
         Box(
             modifier = modifier
@@ -128,6 +149,9 @@ fun CandyShadowSurface(
                         val shift = pressShiftState.value
                         translationX = shift.coerceAtMost(effectiveBaseX).toPx()
                         translationY = shift.coerceAtMost(effectiveBaseY).toPx()
+                        val scale = flatScaleState.value
+                        scaleX = scale
+                        scaleY = scale
                     }
                     .candyHardShadow(
                         shape = shape,
@@ -145,7 +169,7 @@ fun CandyShadowSurface(
                     .clickable(
                         enabled = enabled,
                         interactionSource = resolvedInteractionSource,
-                        indication = null,
+                        indication = candyRipple,
                         role = Role.Button,
                         onClickLabel = onClickLabel,
                         onClick = {
@@ -180,6 +204,13 @@ fun CandyShadowSurface(
                     .then(if (!testTag.isNullOrEmpty()) Modifier.testTag(testTag) else Modifier)
                     .clip(shape)
                     .background(containerColor, shape)
+                    .then(
+                        if (pressIndicationSource != null && enabled) {
+                            Modifier.indication(pressIndicationSource, candyRipple)
+                        } else {
+                            Modifier
+                        }
+                    )
                     .border(borderWidth, borderColor, shape),
                 propagateMinConstraints = true,
                 content = content
@@ -350,6 +381,15 @@ fun CandyIconButton(
     } else {
         remember { mutableStateOf(0.dp) }
     }
+    val flatScale by if (everPressed && shadowOffset == FlippShadow.None && !reducedMotion) {
+        animateFloatAsState(
+            targetValue = if (enabled && isPressed) 0.94f else 1f,
+            animationSpec = FlippMotion.progressFloatSpec(reducedMotion = false),
+            label = "candyIconFlatScale"
+        )
+    } else {
+        remember { mutableFloatStateOf(1f) }
+    }
 
     Box(
         modifier = modifier
@@ -375,12 +415,15 @@ fun CandyIconButton(
             modifier = Modifier.graphicsLayer {
                 translationX = pressShift.toPx()
                 translationY = pressShift.toPx()
+                scaleX = flatScale
+                scaleY = flatScale
             },
             containerColor = containerColor,
             shadowColor = shadowColor,
             shadowOffset = (shadowOffset - pressShift).coerceAtLeast(0.dp),
             shape = shape,
-            enabled = enabled
+            enabled = enabled,
+            pressIndicationSource = interactionSource
         ) {
             Box(
                 modifier = Modifier.size(visualSize),
@@ -435,6 +478,15 @@ fun CandyPillButton(
     } else {
         remember { mutableStateOf(0.dp) }
     }
+    val flatScale by if (everPressed && shadowOffset == FlippShadow.None && !reducedMotion) {
+        animateFloatAsState(
+            targetValue = if (enabled && isPressed) 0.96f else 1f,
+            animationSpec = FlippMotion.progressFloatSpec(reducedMotion = false),
+            label = "candyPillFlatScale"
+        )
+    } else {
+        remember { mutableFloatStateOf(1f) }
+    }
 
     Box(
         modifier = modifier
@@ -460,12 +512,15 @@ fun CandyPillButton(
             modifier = Modifier.graphicsLayer {
                 translationX = pressShift.toPx()
                 translationY = pressShift.toPx()
+                scaleX = flatScale
+                scaleY = flatScale
             },
             containerColor = containerColor,
             shadowColor = shadowColor,
             shadowOffset = (shadowOffset - pressShift).coerceAtLeast(0.dp),
             shape = CircleShape,
-            enabled = enabled
+            enabled = enabled,
+            pressIndicationSource = interactionSource
         ) {
             Row(
                 modifier = Modifier
@@ -535,6 +590,15 @@ fun CandyFilterChip(
     } else {
         remember { mutableStateOf(0.dp) }
     }
+    val flatScale by if (everPressed && baseShadow == 0.dp && !reducedMotion) {
+        animateFloatAsState(
+            targetValue = if (isPressed) 0.96f else 1f,
+            animationSpec = FlippMotion.progressFloatSpec(reducedMotion = false),
+            label = "candyChipFlatScale"
+        )
+    } else {
+        remember { mutableFloatStateOf(1f) }
+    }
     val bgColor = if (selected) selectedColor else colors.surfaceContainerLowest
     val textColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
     val borderColor = MaterialTheme.colorScheme.outline
@@ -557,12 +621,15 @@ fun CandyFilterChip(
                 val px = pressShift.toPx()
                 translationX = px
                 translationY = px
+                scaleX = flatScale
+                scaleY = flatScale
             },
             containerColor = bgColor,
             borderColor = borderColor,
             shadowColor = colors.shadow,
             shadowOffset = (baseShadow - pressShift).coerceAtLeast(0.dp),
-            shape = CircleShape
+            shape = CircleShape,
+            pressIndicationSource = interactionSource
         ) {
             Text(
                 text = label,
@@ -576,7 +643,7 @@ fun CandyFilterChip(
 
 /**
  * Stitch Candy Brutalism search input (`rounded-full`, `52dp` height, `cb-shadow-sm`,
- * `2dp` `#111111` border) with clear button and >= 48dp touch height.
+ * `2dp` outline border) with clear button, focus support, and >= 48dp touch height.
  */
 @Composable
 fun CandySearchBar(
@@ -584,6 +651,7 @@ fun CandySearchBar(
     onQueryChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
     testTag: String = "tools_search_input"
 ) {
     val colors = FlippTheme.colors
@@ -629,6 +697,7 @@ fun CandySearchBar(
                     cursorBrush = SolidColor(ShadowPinkColor),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                         .onFocusChanged { isFocused = it.isFocused }
                         .testTag(testTag)
                         .semantics { contentDescription = placeholder }

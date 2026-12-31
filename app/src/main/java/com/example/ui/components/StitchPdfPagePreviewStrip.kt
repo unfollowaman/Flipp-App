@@ -312,13 +312,13 @@ fun StitchPdfPagePreviewStrip(
                                 .padding(end = 4.dp)
                                 .size(28.dp)
                                 .background(colors.candyYellow, CircleShape)
-                                .border(FlippBorders.Ui, InkColor, CircleShape),
+                                .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                 contentDescription = null,
-                                tint = InkColor,
+                                tint = colors.onCandyYellow,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -371,13 +371,13 @@ private fun PreviewPageCardBody(
                 .align(Alignment.BottomEnd)
                 .padding(6.dp)
                 .background(colors.candyYellow, CircleShape)
-                .border(1.dp, InkColor, CircleShape)
+                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
                 .padding(horizontal = 7.dp, vertical = 2.dp)
         ) {
             Text(
                 text = "$pageNumber",
                 style = FlippTheme.typography.labelSm,
-                color = InkColor
+                color = colors.onCandyYellow
             )
         }
     }
