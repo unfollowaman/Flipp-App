@@ -196,7 +196,7 @@ class Phase2StabilizationTest {
         val vm = androidx.lifecycle.ViewModelProvider(owner)[ToolSessionViewModel::class.java]
         vm.clearTool("sign_pdf")
         assertFalse(artifactA.file.exists())
-        assertTrue(sigBmp.isRecycled)
+        assertNull(vm.bitmapState("sign_pdf:uploaded_sig").value)
         assertTrue(artifactB.file.exists())
         assertEquals("", vm.textState("sign_pdf:notes").value)
         assertTrue(vm.strokesState("sign_pdf:drawn_strokes").value.isEmpty())

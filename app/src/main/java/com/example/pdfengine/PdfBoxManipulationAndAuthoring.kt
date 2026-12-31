@@ -45,8 +45,24 @@ import java.util.zip.ZipOutputStream
 internal object PdfBoxManipulationAndAuthoring {
 
     private const val MAX_IMAGE_EMBED_EDGE = 2400
+    private const val MAX_DIRECT_IMAGE_BYTES = 16 * 1024 * 1024
     private const val IO_COPY_BUFFER_BYTES = 64 * 1024
     private const val STANDARD_PAGE_MARGIN = 36f
+
+    private fun readBytesBoundedInterruptibly(input: java.io.InputStream, maxBytes: Int): ByteArray? {
+        val baos = ByteArrayOutputStream(minOf(maxBytes, 256 * 1024))
+        val buffer = ByteArray(IO_COPY_BUFFER_BYTES)
+        var total = 0
+        while (true) {
+            PdfBoxEngineRuntime.checkNotInterrupted()
+            val read = input.read(buffer)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) return null
+            baos.write(buffer, 0, read)
+        }
+        return baos.toByteArray()
+    }
 
     private fun prepareNormalizedImageBytes(context: Context, uri: Uri): ByteArray? {
         return try {
@@ -65,7 +81,10 @@ internal object PdfBoxManipulationAndAuthoring {
             val needsDownscale = maxOf(origW, origH) > MAX_IMAGE_EMBED_EDGE
 
             if (!needsOrientation && !needsDownscale) {
-                return context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                val direct = context.contentResolver.openInputStream(uri)?.use { input ->
+                    readBytesBoundedInterruptibly(input, MAX_DIRECT_IMAGE_BYTES)
+                }
+                if (direct != null) return direct
             }
 
             val normalized = ImageUtils.decodeNormalizedBitmap(context, uri, MAX_IMAGE_EMBED_EDGE)

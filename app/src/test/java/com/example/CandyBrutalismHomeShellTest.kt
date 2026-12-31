@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -68,10 +69,14 @@ class CandyBrutalismHomeShellTest {
                 .assertHeightIsEqualTo(45.dp)
         }
 
-        // All Tools 4x2 Preview Grid
+        // All Tools 4x2 Preview Grid (scroll LazyColumn into view on compact test viewport)
+        composeTestRule.onNodeWithTag("home_lazy_column")
+            .performScrollToNode(hasText("All Tools"))
         composeTestRule.onNodeWithText("All Tools").assertExists()
         composeTestRule.onNodeWithTag("home_view_all_button").assertExists()
         FlippToolCatalog.homePreviewTools.forEach { tool ->
+            composeTestRule.onNodeWithTag("home_lazy_column")
+                .performScrollToNode(hasTestTag("tool_card_${tool.screenKey}"))
             composeTestRule.onNodeWithTag("tool_card_${tool.screenKey}").assertExists()
             composeTestRule.onNodeWithTag("tool_icon_badge_${tool.screenKey}", useUnmergedTree = true)
                 .assertExists()
@@ -99,9 +104,9 @@ class CandyBrutalismHomeShellTest {
         assertNotEquals(FlippToolCatalog.editPdf.iconRes, FlippToolCatalog.signPdf.iconRes)
 
         // Privacy Guarantee Banner navigates to Settings when tapped
-        composeTestRule.onNodeWithTag("home_privacy_banner")
-            .performScrollTo()
-            .assertExists()
+        composeTestRule.onNodeWithTag("home_lazy_column")
+            .performScrollToNode(hasTestTag("home_privacy_banner"))
+        composeTestRule.onNodeWithTag("home_privacy_banner").assertExists()
         composeTestRule.onNodeWithText("Your Files Stay on Your Device.").assertExists()
         composeTestRule.onNodeWithTag("home_privacy_banner").performClick()
         composeTestRule.waitForIdle()

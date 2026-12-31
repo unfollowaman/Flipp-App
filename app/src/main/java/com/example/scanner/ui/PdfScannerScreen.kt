@@ -39,9 +39,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.FileUtils
+import com.example.LocalRecordSessionFile
+import com.example.R
 import com.example.navigation.predictiveBackPreviewTransform
 import com.example.scanner.PdfScannerViewModel
 import com.example.scanner.PreparedExportResult
@@ -74,7 +78,12 @@ fun PdfScannerScreen(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val recordSessionFile = LocalRecordSessionFile.current
     val colors = FlippTheme.colors
+
+    LaunchedEffect(context) {
+        viewModel.attachApplicationContext(context)
+    }
 
     var pendingSaveFilePath by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -83,6 +92,10 @@ fun PdfScannerScreen(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         if (uris.isNotEmpty()) {
+            uris.forEach { uri ->
+                FileUtils.tryTakePersistableReadPermission(context, uri)
+                recordSessionFile(uri, null)
+            }
             viewModel.importDocuments(context, uris)
         } else {
             viewModel.setPendingReplacePageForImport(null)
@@ -99,6 +112,8 @@ fun PdfScannerScreen(
             ?: uiState.preparedExport?.primaryFile?.takeIf { it.isFile && it.length() > 0L }
         if (destUri != null) {
             if (targetFile != null) {
+                FileUtils.tryTakePersistableReadWritePermission(context, destUri)
+                recordSessionFile(destUri, null)
                 viewModel.saveExportToUri(context, destUri, targetFile)
             } else {
                 Toast.makeText(
@@ -119,6 +134,10 @@ fun PdfScannerScreen(
     }
 
     fun handleBackPress() {
+        if (uiState.isBusy) {
+            viewModel.cancelActiveWork()
+            return
+        }
         when (uiState.step) {
             ScannerStep.PAGE_ANNOTATE -> viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW)
             ScannerStep.EXPORT -> viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW)
@@ -314,11 +333,13 @@ fun PdfScannerScreen(
                     pages = uiState.pages,
                     documentName = uiState.documentName,
                     exportFormat = uiState.exportFormat,
+                    makeSearchablePdf = uiState.makeSearchablePdf,
                     preparedExport = uiState.preparedExport,
                     statusMessage = uiState.statusMessage,
                     onBack = { viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW) },
                     onDocumentNameChange = viewModel::updateDocumentName,
                     onExportFormatChange = viewModel::setExportFormat,
+                    onMakeSearchablePdfChange = viewModel::setMakeSearchablePdf,
                     onSaveToDevice = {
                         viewModel.prepareExport(context.cacheDir) { prepared ->
                             pendingSaveFilePath = prepared.primaryFile.absolutePath
@@ -487,6 +508,15 @@ fun PdfScannerScreen(
                                 color = colors.onSurfaceVariant
                             )
                         }
+                        CandyPillButton(
+                            text = stringResource(R.string.action_cancel),
+                            onClick = viewModel::cancelActiveWork,
+                            containerColor = colors.surfaceContainerLow,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            visualHeight = 38.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "scanner_cancel_busy_button"
+                        )
                     }
                 }
             }

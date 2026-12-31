@@ -9,6 +9,8 @@ import android.net.Uri
 import com.example.PdfStroke
 import com.example.ScratchOperation
 import com.example.pdfengine.PdfBoxDocumentEngine
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
@@ -148,11 +150,21 @@ object ScannerPdfEngine {
         context: Context,
         pages: List<ScannedPage>,
         config: com.example.ocr.OcrConfig = com.example.ocr.OcrConfig(),
-        maxImageDimension: Int = DocumentImageProcessor.EXPORT_MAX_DIMENSION
+        maxImageDimension: Int = DocumentImageProcessor.EXPORT_MAX_DIMENSION,
+        computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+        onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): List<com.example.ocr.SearchablePdfPageLayer> {
         val layers = mutableListOf<com.example.ocr.SearchablePdfPageLayer>()
+        val total = pages.size.coerceAtLeast(1)
         pages.forEachIndexed { index, page ->
-            val bitmap = DocumentImageProcessor.renderProcessedPage(page, maxImageDimension) ?: return@forEachIndexed
+            if (Thread.currentThread().isInterrupted) {
+                throw java.io.InterruptedIOException("Scanner OCR interrupted")
+            }
+            val bitmap = DocumentImageProcessor.renderProcessedPage(page, maxImageDimension)
+            if (bitmap == null) {
+                onProgress(index + 1, total)
+                return@forEachIndexed
+            }
             try {
                 val fitted = fitContentToA4(bitmap.width.toFloat(), bitmap.height.toFloat())
                 val layer = com.example.ocr.OcrRepository.buildSearchableLayerForBitmap(
@@ -161,7 +173,8 @@ object ScannerPdfEngine {
                     bitmap = bitmap,
                     pageWidthPt = fitted.width,
                     pageHeightPt = fitted.height,
-                    config = config
+                    config = config,
+                    computeDispatcher = computeDispatcher
                 )
                 if (layer != null) {
                     val mapped = layer.lines.map { line ->
@@ -185,8 +198,21 @@ object ScannerPdfEngine {
             } finally {
                 bitmap.recycle()
             }
+            onProgress(index + 1, total)
         }
         return layers
+    }
+
+    fun applySearchableTextLayersToPdf(
+        sourcePdf: File,
+        destinationPdf: File,
+        layers: List<com.example.ocr.SearchablePdfPageLayer>
+    ) {
+        com.example.pdfengine.PdfBoxScannerPdfSupport.applySearchableTextLayersToPdf(
+            sourcePdf = sourcePdf,
+            destinationPdf = destinationPdf,
+            layers = layers
+        )
     }
 
     /**

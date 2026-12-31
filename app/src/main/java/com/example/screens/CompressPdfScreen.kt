@@ -76,6 +76,7 @@ fun CompressPdfScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
+    val recordSessionFile = LocalRecordSessionFile.current
 
     val workflow = rememberToolWorkflowHost(
         toolKey = "compress_pdf",
@@ -104,23 +105,29 @@ fun CompressPdfScreen(
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && pdfFileName.isEmpty()) {
-            val (resolvedName, sizeBytes, count) = withContext(Dispatchers.IO) {
-                val name = FileUtils.getFileName(context, initialUri)
-                val sz = try {
-                    context.contentResolver.openAssetFileDescriptor(initialUri, "r")?.use { it.length.coerceAtLeast(0L) } ?: 0L
-                } catch (_: Exception) {
-                    0L
+            try {
+                val (resolvedName, sizeBytes, count) = withContext(Dispatchers.IO) {
+                    FileUtils.tryTakePersistableReadPermission(context, initialUri)
+                    val name = FileUtils.getFileName(context, initialUri)
+                    val sz = FileUtils.getFileSize(context, initialUri)
+                    val pages = PdfUtils.validateUnencryptedPdfAndCountPages(context, initialUri)
+                    Triple(name, sz, pages)
                 }
-                val pages = try {
-                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
-                } catch (_: Exception) {
-                    1
-                }
-                Triple(name, sz, pages)
+                pdfFileName = resolvedName
+                originalSizeBytes = sizeBytes
+                totalPages = count
+                recordSessionFile(initialUri, count)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.e("CompressPdfScreen", "Error opening initial PDF", e)
+                val pdfError = PdfErrorMapper.fromThrowable(e)
+                errorMessage = pdfError.toUserMessage(
+                    passwordLockedMessage = "This PDF is password-protected. Unlock it first before compressing.",
+                    fallbackMessage = "Could not open this PDF. Check that it is valid and not password-protected."
+                )
+                stage = 5
             }
-            pdfFileName = resolvedName
-            originalSizeBytes = sizeBytes
-            totalPages = count
         }
     }
 
@@ -150,34 +157,20 @@ fun CompressPdfScreen(
                 savedNotice = null
                 tempCompressedFileState.clear()
                 workflow.launchWork { pickToken ->
-                    var resolvedName = FileUtils.getFileName(context, uri)
-                    var resolvedSize = 0L
                     try {
-                        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                            if (cursor.moveToFirst()) {
-                                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                                if (nameIdx != -1) resolvedName = cursor.getString(nameIdx) ?: resolvedName
-                                if (sizeIdx != -1) resolvedSize = cursor.getLong(sizeIdx)
-                            }
+                        val (resolvedName, resolvedSize, count) = workflow.runInterruptibleIo {
+                            FileUtils.tryTakePersistableReadPermission(context, uri)
+                            val name = FileUtils.getFileName(context, uri)
+                            val size = FileUtils.getFileSize(context, uri)
+                            val pages = PdfUtils.validateUnencryptedPdfAndCountPages(context, uri)
+                            Triple(name, size, pages)
                         }
-                    } catch (_: Exception) {
-                    }
-                    if (resolvedSize <= 0L) {
-                        resolvedSize = try {
-                            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length.coerceAtLeast(0L) } ?: 0L
-                        } catch (_: Exception) {
-                            0L
-                        }
-                    }
-
-                    try {
-                        val count = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
                         withContext(Dispatchers.Main) {
                             if (!workflow.isCurrentRun(pickToken)) return@withContext
                             pdfFileName = resolvedName
                             originalSizeBytes = resolvedSize
                             totalPages = count
+                            recordSessionFile(uri, count)
                             stage = 2
                         }
                     } catch (e: CancellationException) {
@@ -209,6 +202,7 @@ fun CompressPdfScreen(
                 destinationUri = uri,
                 successToast = "Optimized PDF saved!",
                 failureToastPrefix = "Error saving",
+                onSavedUri = { savedUri -> recordSessionFile(savedUri, totalPages) },
                 onSuccess = { savedNotice = "Saved via Android Files. You can save again or share." },
                 onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
             )
@@ -233,14 +227,16 @@ fun CompressPdfScreen(
             }
             try {
                 var metrics: PdfCompressionMetrics? = null
-                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "compressed_document_", ".pdf") { fos ->
-                    metrics = PdfUtils.compressPdfWithMetrics(
-                        context = context,
-                        pdfUri = uri,
-                        level = selectedPreset.apiLevel,
-                        outputStream = fos,
-                        onProgress = reportProgress
-                    )
+                val artifact = workflow.runInterruptibleIo {
+                    ScratchFileManager.createArtifact(context.cacheDir, "compressed_document_", ".pdf") { fos ->
+                        metrics = PdfUtils.compressPdfWithMetrics(
+                            context = context,
+                            pdfUri = uri,
+                            level = selectedPreset.apiLevel,
+                            outputStream = fos,
+                            onProgress = reportProgress
+                        )
+                    }
                 }
                 if (!workflow.isCurrentRun(runToken)) {
                     artifact.close()
@@ -467,7 +463,9 @@ fun CompressPdfScreen(
                 StitchInlineProgressCard(
                     label = progressController.statusLabel.ifEmpty { "Compressing PDF..." },
                     progress = progressController.progress,
-                    detail = progressController.detail.ifEmpty { "Preparing document optimization..." }
+                    detail = progressController.detail.ifEmpty { "Preparing document optimization..." },
+                    operationKey = workflow.currentRunToken,
+                    onCancel = { workflow.cancelProcessing(selectedPdfUri != null) }
                 )
             }
 

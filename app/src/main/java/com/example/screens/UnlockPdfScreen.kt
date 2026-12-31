@@ -112,6 +112,7 @@ fun UnlockPdfScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
+    val recordSessionFile = LocalRecordSessionFile.current
 
     val workflow = rememberToolWorkflowHost(
         toolKey = "unlock_pdf",
@@ -143,6 +144,7 @@ fun UnlockPdfScreen(
             selectedPdfUriString = initialUri.toString()
             withContext(Dispatchers.IO) {
                 try {
+                    FileUtils.tryTakePersistableReadPermission(context, initialUri)
                     val name = FileUtils.getFileName(context, initialUri)
                     val size = FileUtils.getFileSizeString(context, initialUri)
                     val encrypted = PdfUtils.isPdfEncrypted(context, initialUri)
@@ -150,6 +152,7 @@ fun UnlockPdfScreen(
                         pdfFileName = name
                         pdfFileSizeStr = size
                         detectedEncrypted = encrypted
+                        recordSessionFile(initialUri, null)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -195,14 +198,19 @@ fun UnlockPdfScreen(
                 stage = 2
                 workflow.launchWork { pickToken ->
                     try {
-                        val name = FileUtils.getFileName(context, uri)
-                        val size = FileUtils.getFileSizeString(context, uri)
-                        val encrypted = PdfUtils.isPdfEncrypted(context, uri)
+                        val (name, size, encrypted) = workflow.runInterruptibleIo {
+                            FileUtils.tryTakePersistableReadPermission(context, uri)
+                            val n = FileUtils.getFileName(context, uri)
+                            val s = FileUtils.getFileSizeString(context, uri)
+                            val enc = PdfUtils.isPdfEncrypted(context, uri)
+                            Triple(n, s, enc)
+                        }
                         withContext(Dispatchers.Main) {
                             if (workflow.isCurrentRun(pickToken)) {
                                 pdfFileName = name
                                 pdfFileSizeStr = size
                                 detectedEncrypted = encrypted
+                                recordSessionFile(uri, null)
                             }
                         }
                     } catch (e: CancellationException) {
@@ -225,6 +233,7 @@ fun UnlockPdfScreen(
                 destinationUri = uri,
                 successToast = "Unlocked PDF saved successfully!",
                 failureToastPrefix = "Error saving PDF",
+                onSavedUri = { savedUri -> recordSessionFile(savedUri, null) },
                 onSuccess = { savedCount += 1 },
                 onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
             )
@@ -248,8 +257,10 @@ fun UnlockPdfScreen(
                 workflow.isCurrentRun(runToken) && stage == 3
             }
             try {
-                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "unlocked_", ".pdf") { fos ->
-                    PdfUtils.unlockPdf(context, uri, currentPassword, fos, onProgress = reportProgress)
+                val artifact = workflow.runInterruptibleIo {
+                    ScratchFileManager.createArtifact(context.cacheDir, "unlocked_", ".pdf") { fos ->
+                        PdfUtils.unlockPdf(context, uri, currentPassword, fos, onProgress = reportProgress)
+                    }
                 }
                 val bytes = artifact.file.length()
                 if (!workflow.isCurrentRun(runToken)) {
@@ -463,7 +474,9 @@ fun UnlockPdfScreen(
                 StitchInlineProgressCard(
                     label = progressController.statusLabel.ifEmpty { "Decrypting PDF document..." },
                     progress = progressController.progress,
-                    detail = progressController.detail.ifEmpty { "Removing encryption and writing an unrestricted copy locally" }
+                    detail = progressController.detail.ifEmpty { "Removing encryption and writing an unrestricted copy locally" },
+                    operationKey = workflow.currentRunToken,
+                    onCancel = { workflow.cancelProcessing(selectedPdfUri != null) }
                 )
             }
 

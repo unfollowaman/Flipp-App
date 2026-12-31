@@ -77,7 +77,6 @@ import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
-import com.example.ui.theme.LightOutlineVariant
 import com.example.ui.theme.LightSurfaceContainerLow
 import kotlin.math.roundToInt
 
@@ -91,6 +90,32 @@ internal data class SessionSignaturePreset(
     val padHeight: Float = 160f,
     val inkColorName: String = "Black"
 )
+
+internal fun normalizeSignatureStrokes(
+    strokes: List<List<Offset>>,
+    sourceWidth: Float,
+    sourceHeight: Float,
+    targetWidth: Float,
+    targetHeight: Float
+): List<List<Offset>> {
+    if (strokes.isEmpty() || sourceWidth <= 0f || sourceHeight <= 0f || targetWidth <= 0f || targetHeight <= 0f) {
+        return strokes
+    }
+    if (kotlin.math.abs(sourceWidth - targetWidth) <= 1f && kotlin.math.abs(sourceHeight - targetHeight) <= 1f) {
+        return strokes
+    }
+    val uniformScale = minOf(targetWidth / sourceWidth, targetHeight / sourceHeight)
+    val offsetX = (targetWidth - sourceWidth * uniformScale) / 2f
+    val offsetY = (targetHeight - sourceHeight * uniformScale) / 2f
+    return strokes.map { stroke ->
+        stroke.map { pt ->
+            Offset(
+                x = pt.x * uniformScale + offsetX,
+                y = pt.y * uniformScale + offsetY
+            )
+        }
+    }
+}
 
 @Composable
 internal fun SignModeSelectorRow(
@@ -205,7 +230,7 @@ internal fun SignatureWorkspaceCard(
                                 .height(140.dp)
                                 .clip(RoundedCornerShape(FlippRadius.Default))
                                 .background(LightSurfaceContainerLow)
-                                .border(FlippBorders.Ui, InkColor, RoundedCornerShape(FlippRadius.Default))
+                                .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, RoundedCornerShape(FlippRadius.Default))
                                 .onSizeChanged(onDrawPadSizeChanged)
                                 .semantics { contentDescription = "Signature drawing pad" }
                                 .testTag("sign_draw_pad")
@@ -244,7 +269,7 @@ internal fun SignatureWorkspaceCard(
                                 }
                             }
                         }
-                        HorizontalDivider(color = LightOutlineVariant, thickness = 1.5.dp)
+                        HorizontalDivider(color = FlippTheme.colors.outlineVariant, thickness = 1.5.dp)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -559,7 +584,7 @@ internal fun SignaturePlacementPreviewSection(
                             .width(overlayWidthDp)
                             .heightIn(min = FlippSpacing.MinTouchTarget)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(FlippTheme.colors.surfaceContainerLowest.copy(alpha = 0.92f))
+                            .background(LightSurfaceContainerLow.copy(alpha = 0.92f))
                             .border(2.dp, activeInkColor, RoundedCornerShape(12.dp))
                             .padding(horizontal = 8.dp, vertical = 6.dp)
                             .testTag("sign_draggable_overlay")
@@ -600,14 +625,15 @@ internal fun SignaturePlacementPreviewSection(
                                         .fillMaxWidth()
                                         .height(36.dp)
                                 ) {
-                                    val scaleX = size.width / padW
-                                    val scaleY = size.height / padH
+                                    val uniformScale = minOf(size.width / padW, size.height / padH)
+                                    val offsetX = (size.width - padW * uniformScale) / 2f
+                                    val offsetY = (size.height - padH * uniformScale) / 2f
                                     drawPaths.forEach { stroke ->
                                         for (i in 0 until stroke.size - 1) {
                                             drawLine(
                                                 color = activeInkColor,
-                                                start = Offset(stroke[i].x * scaleX, stroke[i].y * scaleY),
-                                                end = Offset(stroke[i + 1].x * scaleX, stroke[i + 1].y * scaleY),
+                                                start = Offset(stroke[i].x * uniformScale + offsetX, stroke[i].y * uniformScale + offsetY),
+                                                end = Offset(stroke[i + 1].x * uniformScale + offsetX, stroke[i + 1].y * uniformScale + offsetY),
                                                 strokeWidth = 3f,
                                                 cap = StrokeCap.Round
                                             )

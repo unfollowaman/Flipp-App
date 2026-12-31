@@ -85,6 +85,7 @@ fun ImagesToPdfScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
+    val recordSessionFile = LocalRecordSessionFile.current
 
     val workflow = rememberToolWorkflowHost(
         toolKey = "image_pdf",
@@ -122,6 +123,7 @@ fun ImagesToPdfScreen(
             val loaded = withContext(Dispatchers.IO) {
                 missing.associateWith { uriStr ->
                     val uri = Uri.parse(uriStr)
+                    FileUtils.tryTakePersistableReadPermission(context, uri)
                     FileUtils.getFileName(context, uri) to FileUtils.getFileSizeString(context, uri)
                 }
             }
@@ -171,6 +173,7 @@ fun ImagesToPdfScreen(
                 destinationUri = uri,
                 successToast = "PDF saved successfully!",
                 failureToastPrefix = "Error saving PDF",
+                onSavedUri = { savedUri -> recordSessionFile(savedUri, selectedImageUris.size) },
                 onSuccess = { savedCount += 1 },
                 onMissingArtifact = { stage = if (selectedImageUris.isNotEmpty()) 2 else 1 }
             )
@@ -198,14 +201,16 @@ fun ImagesToPdfScreen(
                 isStillActive = { workflow.isCurrentRun(runToken) && stage == 3 }
             )
             try {
-                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "combined_pdf_", ".pdf") { fos ->
-                    PdfUtils.combineImagesToPdf(
-                        context = context,
-                        imageUris = urisSnapshot,
-                        pageSizeOption = sizeSnapshot,
-                        outputStream = fos,
-                        onProgress = reportRange
-                    )
+                val artifact = workflow.runInterruptibleIo {
+                    ScratchFileManager.createArtifact(context.cacheDir, "combined_pdf_", ".pdf") { fos ->
+                        PdfUtils.combineImagesToPdf(
+                            context = context,
+                            imageUris = urisSnapshot,
+                            pageSizeOption = sizeSnapshot,
+                            outputStream = fos,
+                            onProgress = reportRange
+                        )
+                    }
                 }
                 if (!workflow.isCurrentRun(runToken)) {
                     artifact.close()
@@ -504,7 +509,9 @@ fun ImagesToPdfScreen(
                 StitchInlineProgressCard(
                     label = progressController.statusLabel.ifEmpty { "Packing images into PDF..." },
                     progress = progressController.progress,
-                    detail = progressController.detail.ifEmpty { "Embedding images locally on your device" }
+                    detail = progressController.detail.ifEmpty { "Embedding images locally on your device" },
+                    operationKey = workflow.currentRunToken,
+                    onCancel = { workflow.cancelProcessing(hasSelectedInput = selectedImageUris.isNotEmpty()) }
                 )
             }
 

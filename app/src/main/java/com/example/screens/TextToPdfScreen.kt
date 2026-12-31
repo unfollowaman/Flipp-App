@@ -77,6 +77,7 @@ fun TextToPdfScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
+    val recordSessionFile = LocalRecordSessionFile.current
 
     val workflow = rememberToolWorkflowHost(
         toolKey = "text_pdf",
@@ -128,6 +129,7 @@ fun TextToPdfScreen(onBack: () -> Unit) {
                 destinationUri = uri,
                 successToast = "PDF saved successfully!",
                 failureToastPrefix = "Error saving PDF",
+                onSavedUri = { savedUri -> recordSessionFile(savedUri, null) },
                 onSuccess = { savedCount += 1 },
                 onMissingArtifact = { stage = if (textInput.isNotBlank()) 2 else 1 }
             )
@@ -164,17 +166,19 @@ fun TextToPdfScreen(onBack: () -> Unit) {
                     else -> 36f
                 }
 
-                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "text_gen_", ".pdf") { fileOut ->
-                    PdfUtils.textToPdf(
-                        context = context,
-                        text = currentText,
-                        pageSizeOption = pageSizeSelection,
-                        fontSize = size,
-                        margin = marginFloat,
-                        alignment = alignment,
-                        outputStream = fileOut,
-                        onProgress = reportProgress
-                    )
+                val artifact = workflow.runInterruptibleIo {
+                    ScratchFileManager.createArtifact(context.cacheDir, "text_gen_", ".pdf") { fileOut ->
+                        PdfUtils.textToPdf(
+                            context = context,
+                            text = currentText,
+                            pageSizeOption = pageSizeSelection,
+                            fontSize = size,
+                            margin = marginFloat,
+                            alignment = alignment,
+                            outputStream = fileOut,
+                            onProgress = reportProgress
+                        )
+                    }
                 }
                 val bytes = artifact.file.length()
                 if (!workflow.isCurrentRun(runToken)) {
@@ -478,7 +482,9 @@ fun TextToPdfScreen(onBack: () -> Unit) {
                 StitchInlineProgressCard(
                     label = progressController.statusLabel.ifEmpty { "Generating PDF..." },
                     progress = progressController.progress,
-                    detail = progressController.detail.ifEmpty { "Formatting typography and pagination locally on your device" }
+                    detail = progressController.detail.ifEmpty { "Formatting typography and pagination locally on your device" },
+                    operationKey = workflow.currentRunToken,
+                    onCancel = { workflow.cancelProcessing(hasSelectedInput = textInput.isNotBlank()) }
                 )
             }
 

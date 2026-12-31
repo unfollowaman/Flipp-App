@@ -134,6 +134,12 @@ object PdfUtils {
     }
 
     /**
+     * Strictly validates that [pdfUri] is a readable, unencrypted PDF with at least 1 page.
+     */
+    fun validateUnencryptedPdfAndCountPages(context: Context, pdfUri: Uri): Int =
+        PdfBoxDocumentEngine.validateUnencryptedPdfAndCountPages(context, pdfUri)
+
+    /**
      * Combines multiple images into a single PDF.
      */
     fun combineImagesToPdf(

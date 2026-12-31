@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.net.Uri
@@ -17,8 +18,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -29,6 +33,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -52,6 +59,8 @@ import com.example.screens.OpenSourceLicensesScreen
 import com.example.screens.RootTab
 import com.example.screens.SettingsScreen
 import com.example.screens.ToolsDirectoryScreen
+import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.ThemePreferenceStore
 import com.example.ui.theme.rememberPrefersReducedMotion
@@ -87,34 +96,46 @@ val WATERMARK_COLORS_LIST = listOf(
 )
 
 class MainActivity : ComponentActivity() {
+    private fun applySystemBarPolarity(isDark: Boolean) {
+        if (isDark) {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+                navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            )
+        } else {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.light(
+                    scrim = AndroidColor.TRANSPARENT,
+                    darkScrim = AndroidColor.TRANSPARENT
+                ),
+                navigationBarStyle = SystemBarStyle.light(
+                    scrim = AndroidColor.TRANSPARENT,
+                    darkScrim = AndroidColor.TRANSPARENT
+                )
+            )
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ThemePreferenceStore.init(applicationContext)
         lifecycleScope.launch(Dispatchers.IO) {
             clearStaleScratchFiles(applicationContext)
         }
-        enableEdgeToEdge()
+        val initialMode = ThemePreferenceStore.themeMode.value
+        val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val initialDark = when (initialMode) {
+            AppThemeMode.DARK -> true
+            AppThemeMode.LIGHT -> false
+            AppThemeMode.SYSTEM -> systemDark
+        }
+        applySystemBarPolarity(initialDark)
         setContent {
             val themeMode by ThemePreferenceStore.themeMode.collectAsStateWithLifecycle()
             val isDark = resolveIsDarkTheme(themeMode)
             LaunchedEffect(isDark) {
-                if (isDark) {
-                    enableEdgeToEdge(
-                        statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
-                        navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                    )
-                } else {
-                    enableEdgeToEdge(
-                        statusBarStyle = SystemBarStyle.light(
-                            scrim = AndroidColor.TRANSPARENT,
-                            darkScrim = AndroidColor.TRANSPARENT
-                        ),
-                        navigationBarStyle = SystemBarStyle.light(
-                            scrim = AndroidColor.TRANSPARENT,
-                            darkScrim = AndroidColor.TRANSPARENT
-                        )
-                    )
-                }
+                applySystemBarPolarity(isDark)
             }
             MyApplicationTheme(darkTheme = isDark) {
                 MainApp()
@@ -132,9 +153,22 @@ fun MainApp(
     val sessionFiles by toolSessionViewModel.sessionFiles.collectAsStateWithLifecycle()
     val reducedMotion = rememberPrefersReducedMotion()
     val tabStateHolder = rememberSaveableStateHolder()
+    val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext }
 
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
     var predictiveSwipeEdgeLeft by remember { mutableStateOf(true) }
+    var showCancelActiveWorkDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(appContext) {
+        toolSessionViewModel.pruneInaccessibleSessionFiles(appContext)
+    }
+
+    val recordSessionFile: (Uri, Int?) -> Unit = remember(toolSessionViewModel, appContext) {
+        { uri, pageCount ->
+            toolSessionViewModel.recordSessionUri(appContext, uri, pageCount)
+        }
+    }
 
     val closeTopDetail: () -> Unit = remember(navViewModel, toolSessionViewModel) {
         {
@@ -180,7 +214,11 @@ fun MainApp(
                 predictiveBackProgress = backEvent.progress
             }
             predictiveBackProgress = 0f
-            closeTopDetail()
+            if (toolSessionViewModel.hasActiveProcessingWork()) {
+                showCancelActiveWorkDialog = true
+            } else {
+                closeTopDetail()
+            }
         } catch (_: CancellationException) {
             predictiveBackProgress = 0f
         }
@@ -204,90 +242,138 @@ fun MainApp(
         }
     }
 
-    AnimatedContent(
-        targetState = navState.currentDetail,
-        transitionSpec = {
-            flippDestinationTransform(navState.lastDirection, reducedMotion)
-        },
-        label = "flippRootNavigator"
-    ) { activeDetail ->
-        if (activeDetail != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surface)
-            ) {
-                // Only render the underlying shell surface while the user is actively dragging Predictive Back
-                // so resting screens keep a clean single-screen semantics tree.
-                if (predictiveBackProgress > 0.001f) {
-                    FlippShellContent(
-                        selectedTab = navState.selectedTab,
-                        tabStateHolder = tabStateHolder,
-                        reducedMotion = reducedMotion,
-                        sessionFiles = sessionFiles,
-                        onMenuClick = {},
-                        onTabSelected = {},
-                        onOpenTool = {},
-                        onOpenToolForFile = { _, _ -> },
-                        onFileInspected = {},
-                        onRemoveFile = {},
-                        onThumbnailLoaded = { _, _ -> },
-                        onOpenLicenses = {}
-                    )
-                    PredictiveBackBackdropScrim(progress = predictiveBackProgress)
-                }
+    CompositionLocalProvider(LocalRecordSessionFile provides recordSessionFile) {
+        AnimatedContent(
+            targetState = navState.currentDetail,
+            transitionSpec = {
+                flippDestinationTransform(navState.lastDirection, reducedMotion)
+            },
+            label = "flippRootNavigator"
+        ) { activeDetail ->
+            if (activeDetail != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surface)
+                ) {
+                    // Only render the underlying shell surface while the user is actively dragging Predictive Back
+                    // so resting screens keep a clean single-screen semantics tree.
+                    if (predictiveBackProgress > 0.001f) {
+                        FlippShellContent(
+                            selectedTab = navState.selectedTab,
+                            tabStateHolder = tabStateHolder,
+                            reducedMotion = reducedMotion,
+                            sessionFiles = sessionFiles,
+                            onMenuClick = {},
+                            onTabSelected = {},
+                            onOpenTool = {},
+                            onOpenToolForFile = { _, _ -> },
+                            onFileInspected = {},
+                            onRemoveFile = {},
+                            onClearFiles = {},
+                            onThumbnailLoaded = { _, _ -> },
+                            onOpenLicenses = {}
+                        )
+                        PredictiveBackBackdropScrim(progress = predictiveBackProgress)
+                    }
 
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.surface)
+                            .predictiveBackPreviewTransform(
+                                progress = predictiveBackProgress,
+                                swipeEdgeLeft = predictiveSwipeEdgeLeft,
+                                reducedMotion = reducedMotion
+                            )
+                    ) {
+                        CompositionLocalProvider(LocalHostedInFlippNav provides true) {
+                            DetailDestinationContent(
+                                destination = activeDetail,
+                                onBack = closeTopDetail
+                            )
+                        }
+                    }
+                }
+            } else {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.surface)
                         .predictiveBackPreviewTransform(
-                            progress = predictiveBackProgress,
+                            progress = if (navState.selectedTab != RootTab.HOME) predictiveBackProgress else 0f,
                             swipeEdgeLeft = predictiveSwipeEdgeLeft,
                             reducedMotion = reducedMotion
                         )
                 ) {
-                    CompositionLocalProvider(LocalHostedInFlippNav provides true) {
-                        DetailDestinationContent(
-                            destination = activeDetail,
-                            onBack = closeTopDetail
-                        )
-                    }
+                    FlippShellContent(
+                        selectedTab = navState.selectedTab,
+                        tabStateHolder = tabStateHolder,
+                        reducedMotion = reducedMotion,
+                        sessionFiles = sessionFiles,
+                        onMenuClick = navViewModel::openQuickMenu,
+                        onTabSelected = selectTab,
+                        onOpenTool = openTool,
+                        onOpenToolForFile = openToolForFile,
+                        onFileInspected = toolSessionViewModel::addSessionFile,
+                        onRemoveFile = { uri -> toolSessionViewModel.removeSessionFile(uri) },
+                        onClearFiles = toolSessionViewModel::clearSessionFiles,
+                        onThumbnailLoaded = toolSessionViewModel::updateSessionFileThumbnail,
+                        onOpenLicenses = { openTool(FlippDestination.KEY_OPEN_SOURCE_LICENSES) }
+                    )
+
+                    FlippQuickMenuSheet(
+                        visible = navState.isQuickMenuVisible,
+                        onNavigateTab = selectTab,
+                        onOpenTool = openTool,
+                        onDismiss = navViewModel::dismissQuickMenu
+                    )
                 }
             }
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .predictiveBackPreviewTransform(
-                        progress = if (navState.selectedTab != RootTab.HOME) predictiveBackProgress else 0f,
-                        swipeEdgeLeft = predictiveSwipeEdgeLeft,
-                        reducedMotion = reducedMotion
-                    )
-            ) {
-                FlippShellContent(
-                    selectedTab = navState.selectedTab,
-                    tabStateHolder = tabStateHolder,
-                    reducedMotion = reducedMotion,
-                    sessionFiles = sessionFiles,
-                    onMenuClick = navViewModel::openQuickMenu,
-                    onTabSelected = selectTab,
-                    onOpenTool = openTool,
-                    onOpenToolForFile = openToolForFile,
-                    onFileInspected = toolSessionViewModel::addSessionFile,
-                    onRemoveFile = { uri -> toolSessionViewModel.removeSessionFile(uri) },
-                    onThumbnailLoaded = toolSessionViewModel::updateSessionFileThumbnail,
-                    onOpenLicenses = { openTool(FlippDestination.KEY_OPEN_SOURCE_LICENSES) }
-                )
+        }
 
-                FlippQuickMenuSheet(
-                    visible = navState.isQuickMenuVisible,
-                    onNavigateTab = selectTab,
-                    onOpenTool = openTool,
-                    onDismiss = navViewModel::dismissQuickMenu
-                )
-            }
+        if (showCancelActiveWorkDialog) {
+            AlertDialog(
+                onDismissRequest = { showCancelActiveWorkDialog = false },
+                modifier = Modifier.testTag("cancel_active_work_dialog"),
+                containerColor = FlippTheme.colors.surfaceContainerLowest,
+                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                textContentColor = FlippTheme.colors.onSurfaceVariant,
+                title = {
+                    Text(
+                        text = stringResource(R.string.cancel_active_work_title),
+                        style = FlippTheme.typography.titleLg
+                    )
+                },
+                text = {
+                    Text(
+                        text = stringResource(R.string.cancel_active_work_message),
+                        style = FlippTheme.typography.bodyMd
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showCancelActiveWorkDialog = false
+                            closeTopDetail()
+                        },
+                        modifier = Modifier.testTag("confirm_cancel_work_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.cancel_active_work_confirm),
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { showCancelActiveWorkDialog = false },
+                        modifier = Modifier.testTag("dismiss_cancel_work_button")
+                    ) {
+                        Text(stringResource(R.string.cancel_active_work_dismiss))
+                    }
+                }
+            )
         }
     }
 }
@@ -304,6 +390,7 @@ private fun FlippShellContent(
     onOpenToolForFile: (String, Uri) -> Unit,
     onFileInspected: (com.example.screens.SessionInspectedFile) -> Unit,
     onRemoveFile: (Uri) -> Unit,
+    onClearFiles: () -> Unit,
     onThumbnailLoaded: (Uri, Bitmap) -> Unit,
     onOpenLicenses: () -> Unit
 ) {
@@ -364,6 +451,7 @@ private fun FlippShellContent(
                                 sessionFiles = sessionFiles,
                                 onFileInspected = onFileInspected,
                                 onRemoveFile = onRemoveFile,
+                                onClearSessionFiles = onClearFiles,
                                 onToolClick = onOpenTool,
                                 onToolWithFileClick = onOpenToolForFile,
                                 onThumbnailLoaded = onThumbnailLoaded,

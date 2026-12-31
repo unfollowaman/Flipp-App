@@ -2,6 +2,7 @@ package com.example.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -19,6 +20,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,7 +51,7 @@ import com.example.ui.components.CandySearchBar
 import com.example.ui.components.CandyShadowSurface
 import com.example.ui.components.ToolIconBadge
 import com.example.ui.components.elasticHorizontalScroll
-import com.example.ui.components.elasticVerticalScroll
+import com.example.ui.components.elasticOverscroll
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
@@ -77,6 +80,7 @@ fun ToolsDirectoryScreen(
         )
     }
     val filteredTools = searchResponse.tools
+    val toolRows = remember(filteredTools) { filteredTools.chunked(2) }
 
     Box(
         modifier = Modifier
@@ -85,185 +89,191 @@ fun ToolsDirectoryScreen(
             .padding(contentPadding),
         contentAlignment = Alignment.TopCenter
     ) {
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = FlippSpacing.ContentMaxWidth)
-                .elasticVerticalScroll(rememberScrollState())
-                .padding(
-                    start = FlippSpacing.PageMargin,
-                    end = FlippSpacing.PageMargin,
-                    top = FlippSpacing.GutterSm,
-                    bottom = 28.dp
-                ),
-            verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterLg)
+                .elasticOverscroll(Orientation.Vertical),
+            contentPadding = PaddingValues(
+                start = FlippSpacing.PageMargin,
+                end = FlippSpacing.PageMargin,
+                top = FlippSpacing.GutterSm,
+                bottom = 28.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            item(key = "header") {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterXs)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "All 17 Tools",
-                        style = FlippTheme.typography.headlineLg,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.semantics { heading() }
-                    )
-                    CandyComicSpark()
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(colors.candyMint)
-                        .border(FlippBorders.Ui, InkColor, CircleShape)
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = "100% OFFLINE",
-                        style = FlippTheme.typography.monoSm,
-                        color = InkColor
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterXs)
+                    ) {
+                        Text(
+                            text = "All 17 Tools",
+                            style = FlippTheme.typography.headlineLg,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                        CandyComicSpark()
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.candyMint)
+                            .border(FlippBorders.Ui, InkColor, CircleShape)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "100% OFFLINE",
+                            style = FlippTheme.typography.monoSm,
+                            color = InkColor
+                        )
+                    }
                 }
             }
 
-            CandySearchBar(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-                placeholder = "Search PDF & image tools...",
-                testTag = "tools_search_input"
-            )
+            item(key = "search_bar") {
+                CandySearchBar(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = "Search PDF & image tools...",
+                    testTag = "tools_search_input"
+                )
+            }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .elasticHorizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
-            ) {
-                ToolCategory.entries.forEach { category ->
-                    key(category.name) {
-                        CandyFilterChip(
-                            label = category.label,
-                            selected = selectedCategory == category,
-                            onClick = { selectedCategory = category },
-                            testTag = "tools_filter_${category.name.lowercase()}"
-                        )
+            item(key = "filters") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .elasticHorizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                ) {
+                    ToolCategory.entries.forEach { category ->
+                        key(category.name) {
+                            CandyFilterChip(
+                                label = category.label,
+                                selected = selectedCategory == category,
+                                onClick = { selectedCategory = category },
+                                testTag = "tools_filter_${category.name.lowercase()}"
+                            )
+                        }
                     }
                 }
             }
 
             if (filteredTools.isEmpty()) {
                 val crossMatches = searchResponse.crossCategoryMatches
-                CandyShadowSurface(
-                    modifier = Modifier.fillMaxWidth(),
-                    containerColor = colors.surfaceContainerLow,
-                    borderColor = MaterialTheme.colorScheme.outline,
-                    shadowColor = colors.shadow,
-                    shadowOffset = FlippShadow.Sm,
-                    shape = RoundedCornerShape(FlippRadius.Xl)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(FlippSpacing.GutterXl),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                item(key = "empty_state") {
+                    CandyShadowSurface(
+                        modifier = Modifier.fillMaxWidth(),
+                        containerColor = colors.surfaceContainerLow,
+                        borderColor = MaterialTheme.colorScheme.outline,
+                        shadowColor = colors.shadow,
+                        shadowOffset = FlippShadow.Sm,
+                        shape = RoundedCornerShape(FlippRadius.Xl)
                     ) {
-                        if (crossMatches.isNotEmpty()) {
-                            Text(
-                                text = "None in ${selectedCategory.label}",
-                                style = FlippTheme.typography.titleLg,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Found ${crossMatches.size} matching ${if (crossMatches.size == 1) "tool" else "tools"} in other categories (${crossMatches.first().tool.title}).",
-                                style = FlippTheme.typography.bodyMd,
-                                color = colors.onSurfaceVariant
-                            )
-                            CandyPillButton(
-                                text = "Show in All Tools",
-                                onClick = { selectedCategory = ToolCategory.ALL },
-                                containerColor = colors.candyYellow,
-                                contentColor = InkColor,
-                                testTag = "tools_cross_category_rescue_button"
-                            )
-                        } else {
-                            Text(
-                                text = "No matching tools",
-                                style = FlippTheme.typography.titleLg,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Try a task like \"shrink\", \"join\", \"lock\", or clear the filter.",
-                                style = FlippTheme.typography.bodyMd,
-                                color = colors.onSurfaceVariant
-                            )
-                            CandyPillButton(
-                                text = "Reset Filters",
-                                onClick = {
-                                    searchQuery = ""
-                                    selectedCategory = ToolCategory.ALL
-                                },
-                                testTag = "reset_tool_filters_button"
-                            )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(FlippSpacing.GutterXl),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                        ) {
+                            if (crossMatches.isNotEmpty()) {
+                                Text(
+                                    text = "None in ${selectedCategory.label}",
+                                    style = FlippTheme.typography.titleLg,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Found ${crossMatches.size} matching ${if (crossMatches.size == 1) "tool" else "tools"} in other categories (${crossMatches.first().tool.title}).",
+                                    style = FlippTheme.typography.bodyMd,
+                                    color = colors.onSurfaceVariant
+                                )
+                                CandyPillButton(
+                                    text = "Show in All Tools",
+                                    onClick = { selectedCategory = ToolCategory.ALL },
+                                    containerColor = colors.candyYellow,
+                                    contentColor = InkColor,
+                                    testTag = "tools_cross_category_rescue_button"
+                                )
+                            } else {
+                                Text(
+                                    text = "No matching tools",
+                                    style = FlippTheme.typography.titleLg,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Try a task like \"shrink\", \"join\", \"lock\", or clear the filter.",
+                                    style = FlippTheme.typography.bodyMd,
+                                    color = colors.onSurfaceVariant
+                                )
+                                CandyPillButton(
+                                    text = "Reset Filters",
+                                    onClick = {
+                                        searchQuery = ""
+                                        selectedCategory = ToolCategory.ALL
+                                    },
+                                    testTag = "reset_tool_filters_button"
+                                )
+                            }
                         }
                     }
                 }
             } else {
                 val topReason = searchResponse.results.firstOrNull()?.matchReason
                 if (searchQuery.isNotBlank() && topReason != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(FlippRadius.Default))
-                            .background(colors.candyYellow)
-                            .border(FlippBorders.Compact, InkColor, RoundedCornerShape(FlippRadius.Default))
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                            .testTag("tools_search_suggestion_banner"),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Best match: ${filteredTools.first().title} • $topReason",
-                            style = FlippTheme.typography.labelSm,
-                            color = InkColor
-                        )
+                    item(key = "suggestion_banner") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(FlippRadius.Default))
+                                .background(colors.candyYellow)
+                                .border(FlippBorders.Compact, InkColor, RoundedCornerShape(FlippRadius.Default))
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .testTag("tools_search_suggestion_banner"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Best match: ${filteredTools.first().title} • $topReason",
+                                style = FlippTheme.typography.labelSm,
+                                color = InkColor
+                            )
+                        }
                     }
                 }
 
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
-                ) {
-                    filteredTools.chunked(2).forEach { rowTools ->
-                        key(rowTools.joinToString(":") { it.screenKey }) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(IntrinsicSize.Max),
-                                horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
-                            ) {
-                                rowTools.forEach { tool ->
-                                    key(tool.screenKey) {
-                                        val handleClick = remember(tool.screenKey, onToolClick) {
-                                            { onToolClick(tool.screenKey) }
-                                        }
-                                        DirectoryToolCard(
-                                            tool = tool,
-                                            onClick = handleClick,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxHeight()
-                                        )
-                                    }
+                items(
+                    items = toolRows,
+                    key = { rowTools -> rowTools.joinToString(":") { it.screenKey } }
+                ) { rowTools ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Max),
+                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                    ) {
+                        rowTools.forEach { tool ->
+                            key(tool.screenKey) {
+                                val handleClick = remember(tool.screenKey, onToolClick) {
+                                    { onToolClick(tool.screenKey) }
                                 }
-                                if (rowTools.size == 1) {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
+                                DirectoryToolCard(
+                                    tool = tool,
+                                    onClick = handleClick,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                )
                             }
+                        }
+                        if (rowTools.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }

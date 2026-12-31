@@ -79,6 +79,7 @@ fun AddPageNumScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
+    val recordSessionFile = LocalRecordSessionFile.current
 
     val workflow = rememberToolWorkflowHost(
         toolKey = "add_page_num",
@@ -106,21 +107,27 @@ fun AddPageNumScreen(
     LaunchedEffect(initialUri) {
         if (initialUri != null && fileName.isEmpty()) {
             selectedPdfUriString = initialUri.toString()
-            withContext(Dispatchers.IO) {
-                val resolvedName = FileUtils.getFileName(context, initialUri)
-                val resolvedSize = FileUtils.getFileSizeString(context, initialUri)
-                val pages = try {
-                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    1
+            try {
+                val (resolvedName, resolvedSize, pages) = withContext(Dispatchers.IO) {
+                    FileUtils.tryTakePersistableReadPermission(context, initialUri)
+                    val name = FileUtils.getFileName(context, initialUri)
+                    val size = FileUtils.getFileSizeString(context, initialUri)
+                    val count = PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
+                    Triple(name, size, count)
                 }
-                withContext(Dispatchers.Main) {
-                    fileName = resolvedName
-                    fileSizeStr = resolvedSize
-                    totalPages = pages
-                }
+                fileName = resolvedName
+                fileSizeStr = resolvedSize
+                totalPages = pages
+                recordSessionFile(initialUri, pages)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.e(ADD_PAGE_NUM_TAG, "Error opening initial PDF", e)
+                errorMessage = PdfErrorMapper.fromThrowable(e).toUserMessage(
+                    passwordLockedMessage = "This PDF is password-protected. Unlock it first before adding page numbers.",
+                    fallbackMessage = "Could not open this PDF. Check that it is valid and unlocked."
+                )
+                stage = 5
             }
         }
     }
@@ -153,21 +160,35 @@ fun AddPageNumScreen(
                 selectedPdfUriString = uri.toString()
                 savedCount = 0
                 workflow.launchWork { pickToken ->
-                    val resolvedName = FileUtils.getFileName(context, uri)
-                    val resolvedSize = FileUtils.getFileSizeString(context, uri)
-                    val pages = try {
-                        PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
+                    try {
+                        val (resolvedName, resolvedSize, pages) = workflow.runInterruptibleIo {
+                            FileUtils.tryTakePersistableReadPermission(context, uri)
+                            val name = FileUtils.getFileName(context, uri)
+                            val size = FileUtils.getFileSizeString(context, uri)
+                            val count = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
+                            Triple(name, size, count)
+                        }
+                        withContext(Dispatchers.Main) {
+                            if (!workflow.isCurrentRun(pickToken)) return@withContext
+                            fileName = resolvedName
+                            fileSizeStr = resolvedSize
+                            totalPages = pages
+                            recordSessionFile(uri, pages)
+                            stage = 2
+                        }
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Exception) {
-                        1
-                    }
-                    withContext(Dispatchers.Main) {
-                        if (!workflow.isCurrentRun(pickToken)) return@withContext
-                        fileName = resolvedName
-                        fileSizeStr = resolvedSize
-                        totalPages = pages
-                        stage = 2
+                    } catch (e: Exception) {
+                        AppLogger.e(ADD_PAGE_NUM_TAG, "Error opening PDF", e)
+                        val mapped = PdfErrorMapper.fromThrowable(e).toUserMessage(
+                            passwordLockedMessage = "This PDF is password-protected. Unlock it first before adding page numbers.",
+                            fallbackMessage = "Could not open this PDF. Check that it is valid and unlocked."
+                        )
+                        withContext(Dispatchers.Main) {
+                            if (!workflow.isCurrentRun(pickToken)) return@withContext
+                            errorMessage = mapped
+                            stage = 5
+                        }
                     }
                 }
             }
@@ -184,6 +205,7 @@ fun AddPageNumScreen(
                 destinationUri = uri,
                 successToast = "Numbered PDF saved successfully!",
                 failureToastPrefix = "Error saving PDF",
+                onSavedUri = { savedUri -> recordSessionFile(savedUri, totalPages) },
                 onSuccess = { savedCount += 1 },
                 onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
             )
@@ -210,15 +232,17 @@ fun AddPageNumScreen(
                 workflow.isCurrentRun(runToken) && stage == 3
             }
             try {
-                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "numbered_", ".pdf") { fos ->
-                    PdfUtils.addPageNumbers(
-                        context = context,
-                        pdfUri = uri,
-                        position = positionSnapshot,
-                        startNumber = startNum,
-                        outputStream = fos,
-                        onProgress = reportProgress
-                    )
+                val artifact = workflow.runInterruptibleIo {
+                    ScratchFileManager.createArtifact(context.cacheDir, "numbered_", ".pdf") { fos ->
+                        PdfUtils.addPageNumbers(
+                            context = context,
+                            pdfUri = uri,
+                            position = positionSnapshot,
+                            startNumber = startNum,
+                            outputStream = fos,
+                            onProgress = reportProgress
+                        )
+                    }
                 }
                 if (!workflow.isCurrentRun(runToken)) {
                     artifact.close()
@@ -447,7 +471,9 @@ fun AddPageNumScreen(
                 StitchInlineProgressCard(
                     label = progressController.statusLabel.ifEmpty { "Stamping page numbers..." },
                     progress = progressController.progress,
-                    detail = progressController.detail.ifEmpty { "Writing sequential page labels locally on your device" }
+                    detail = progressController.detail.ifEmpty { "Writing sequential page labels locally on your device" },
+                    operationKey = workflow.currentRunToken,
+                    onCancel = { workflow.cancelProcessing(hasSelectedInput = selectedPdfUri != null) }
                 )
             }
 

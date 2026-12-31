@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -28,7 +29,8 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -86,7 +88,7 @@ import com.example.ui.components.FlippWordmark
 import com.example.ui.components.HeroPdfIllustration
 import com.example.ui.components.ToolIconBadge
 import com.example.ui.components.drawFluidNavPill
-import com.example.ui.components.elasticVerticalScroll
+import com.example.ui.components.elasticOverscroll
 import com.example.ui.components.rememberFluidNavPillState
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.FlippBorders
@@ -512,7 +514,8 @@ fun CandyHomeScreen(
     contentPadding: PaddingValues = PaddingValues(0.dp)
 ) {
     val colors = FlippTheme.colors
-    val scrollState = rememberScrollState()
+    val quickRows = remember { FlippToolCatalog.quickAccessTools.chunked(2) }
+    val previewRows = remember { FlippToolCatalog.homePreviewTools.chunked(4) }
 
     Box(
         modifier = Modifier
@@ -521,20 +524,22 @@ fun CandyHomeScreen(
             .padding(contentPadding),
         contentAlignment = Alignment.TopCenter
     ) {
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = FlippSpacing.ContentMaxWidth)
-                .elasticVerticalScroll(scrollState)
-                .padding(
-                    start = FlippSpacing.PageMargin,
-                    end = FlippSpacing.PageMargin,
-                    top = FlippSpacing.GutterXs,
-                    bottom = 32.dp
-                ),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .elasticOverscroll(Orientation.Vertical)
+                .testTag("home_lazy_column"),
+            contentPadding = PaddingValues(
+                start = FlippSpacing.PageMargin,
+                end = FlippSpacing.PageMargin,
+                top = FlippSpacing.GutterXs,
+                bottom = 32.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // 1. Hero Section (7-col copy + 5-col vector PDF illustration)
+            item(key = "hero") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth(),
@@ -591,43 +596,39 @@ fun CandyHomeScreen(
                     HeroPdfIllustration(modifier = Modifier.size(136.dp))
                 }
             }
+            }
 
             // 2. Quick-Access 2x2 Grid (Compress, PDF to Images, PDF to Word, Merge)
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                FlippToolCatalog.quickAccessTools.chunked(2).forEachIndexed { rowIndex, rowTools ->
-                    key(rowIndex) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(IntrinsicSize.Max),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            rowTools.forEach { tool ->
-                                key(tool.screenKey) {
-                                    QuickAccessToolCard(
-                                        tool = tool,
-                                        onClick = { onToolClick(tool.screenKey) },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight()
-                                    )
-                                }
-                            }
+            itemsIndexed(
+                items = quickRows,
+                key = { rowIndex, _ -> "quick_row_$rowIndex" }
+            ) { _, rowTools ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    rowTools.forEach { tool ->
+                        key(tool.screenKey) {
+                            QuickAccessToolCard(
+                                tool = tool,
+                                onClick = { onToolClick(tool.screenKey) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            )
                         }
                     }
                 }
             }
 
             // 3. All Tools Preview Section (Header + 4x2 Pink-Shadow Grid)
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            item(key = "all_tools_header") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -655,87 +656,87 @@ fun CandyHomeScreen(
                         testTag = "home_view_all_button"
                     )
                 }
+            }
 
-                // 4x2 Tile Grid with signature pink hard-offset shadows (cb-shadow-pink-lg: 2dp 4dp #FF4D94)
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+            // 4x2 Tile Grid with signature pink hard-offset shadows (cb-shadow-pink-lg: 2dp 4dp #FF4D94)
+            itemsIndexed(
+                items = previewRows,
+                key = { rowIndex, _ -> "preview_row_$rowIndex" }
+            ) { _, rowItems ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
                 ) {
-                    FlippToolCatalog.homePreviewTools.chunked(4).forEachIndexed { rowIndex, rowItems ->
-                        key(rowIndex) {
-                            Row(
+                    rowItems.forEach { tool ->
+                        key(tool.screenKey) {
+                            PreviewToolTile(
+                                tool = tool,
+                                onClick = { onToolClick(tool.screenKey) },
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(IntrinsicSize.Max),
-                                horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
-                            ) {
-                                rowItems.forEach { tool ->
-                                    key(tool.screenKey) {
-                                        PreviewToolTile(
-                                            tool = tool,
-                                            onClick = { onToolClick(tool.screenKey) },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxHeight()
-                                        )
-                                    }
-                                }
-                            }
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            )
                         }
                     }
                 }
             }
 
             // 4. Privacy Guarantee Banner (candy-lavender card-elevated)
-            CandyShadowSurface(
-                modifier = Modifier.fillMaxWidth(),
-                containerColor = colors.candyLavender,
-                borderColor = MaterialTheme.colorScheme.outline,
-                shadowColor = colors.shadow,
-                shadowOffset = FlippShadow.Md,
-                shape = RoundedCornerShape(FlippRadius.Xl),
-                onClick = onPrivacyBannerClick,
-                onClickLabel = "Open privacy and offline guarantee details",
-                testTag = "home_privacy_banner"
-            ) {
-                Row(
+            item(key = "privacy_banner") {
+                CandyShadowSurface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = FlippSpacing.GutterLg, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                        .padding(top = 2.dp),
+                    containerColor = colors.candyLavender,
+                    borderColor = MaterialTheme.colorScheme.outline,
+                    shadowColor = colors.shadow,
+                    shadowOffset = FlippShadow.Md,
+                    shape = RoundedCornerShape(FlippRadius.Xl),
+                    onClick = onPrivacyBannerClick,
+                    onClickLabel = "Open privacy and offline guarantee details",
+                    testTag = "home_privacy_banner"
                 ) {
-                    CandyYellowShieldIcon(modifier = Modifier.size(40.dp))
-
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .width(2.dp)
-                            .height(38.dp)
-                            .background(InkColor)
-                    )
-
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = FlippSpacing.GutterLg, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
                     ) {
-                        Text(
-                            text = "Your Files Stay on Your Device.",
-                            style = FlippTheme.typography.titleMd.copy(fontWeight = FontWeight.ExtraBold),
-                            color = colors.onCandyLavender
+                        CandyYellowShieldIcon(modifier = Modifier.size(40.dp))
+
+                        Box(
+                            modifier = Modifier
+                                .width(2.dp)
+                                .height(38.dp)
+                                .background(InkColor)
                         )
-                        Text(
-                            text = "No uploads • No account • 100% private",
-                            style = FlippTheme.typography.bodyMd,
-                            color = colors.onCandyLavender
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Your Files Stay on Your Device.",
+                                style = FlippTheme.typography.titleMd.copy(fontWeight = FontWeight.ExtraBold),
+                                color = colors.onCandyLavender
+                            )
+                            Text(
+                                text = "No uploads • No account • 100% private",
+                                style = FlippTheme.typography.bodyMd,
+                                color = colors.onCandyLavender
+                            )
+                        }
+
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = colors.onCandyLavender,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
-
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = colors.onCandyLavender,
-                        modifier = Modifier.size(22.dp)
-                    )
                 }
             }
         }

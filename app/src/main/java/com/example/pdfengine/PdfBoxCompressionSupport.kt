@@ -429,7 +429,25 @@ internal object PdfBoxCompressionSupport {
                 res
             })
         }
-        return futures.mapNotNull { it.get() }
+        return try {
+            futures.mapNotNull { future ->
+                PdfBoxEngineRuntime.checkNotInterrupted("PDF compression interrupted")
+                future.get()
+            }
+        } catch (e: InterruptedException) {
+            futures.forEach { it.cancel(true) }
+            Thread.currentThread().interrupt()
+            throw CancellationException("PDF compression interrupted", e)
+        } catch (e: java.util.concurrent.ExecutionException) {
+            futures.forEach { it.cancel(true) }
+            val cause = e.cause
+            if (cause is CancellationException) throw cause
+            if (cause is InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw CancellationException("PDF compression interrupted", cause)
+            }
+            throw e
+        }
     }
 
     private fun transcodeOne(candidate: ImageCandidate, preset: PdfCompressionPreset): TranscodedImage? {

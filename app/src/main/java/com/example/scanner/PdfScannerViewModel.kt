@@ -16,11 +16,13 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -31,7 +33,8 @@ data class PreparedExportResult(
     val primaryFile: File,
     val primaryMimeType: String,
     val individualImages: List<ExportedImagePage> = emptyList(),
-    val pageCount: Int
+    val pageCount: Int,
+    val isSearchable: Boolean = false
 )
 
 data class PdfScannerUiState(
@@ -45,6 +48,7 @@ data class PdfScannerUiState(
     val autoCaptureProgress: Float = 0f,
     val documentName: String = ScannerPdfEngine.defaultBaseName(1),
     val exportFormat: ScannerExportFormat = ScannerExportFormat.PDF,
+    val makeSearchablePdf: Boolean = false,
     val isBusy: Boolean = false,
     val busyMessage: String = "",
     val progressFraction: Float? = null,
@@ -94,9 +98,12 @@ class PdfScannerViewModel(
     private val _uiState = MutableStateFlow(PdfScannerUiState())
     val uiState: StateFlow<PdfScannerUiState> = _uiState.asStateFlow()
 
+    private var applicationContext: Context? = null
     private var sessionOperation: ScratchOperation? = null
     private var previewRenderJob: Job? = null
     private val thumbnailJobs = mutableMapOf<String, Job>()
+    private var importJob: Job? = null
+    private var captureJob: Job? = null
     private var exportJob: Job? = null
     private var lastRetryAction: (() -> Unit)? = null
     private var sequenceCounter: Int = 1
@@ -115,6 +122,30 @@ class PdfScannerViewModel(
         private set
 
     private val lock = Any()
+
+    fun attachApplicationContext(context: Context) {
+        if (applicationContext == null) {
+            applicationContext = context.applicationContext
+        }
+    }
+
+    fun cancelActiveWork() {
+        importJob?.cancel()
+        captureJob?.cancel()
+        exportJob?.cancel()
+        importJob = null
+        captureJob = null
+        exportJob = null
+        _uiState.update {
+            it.copy(
+                isBusy = false,
+                busyMessage = "",
+                progressFraction = null,
+                replacingPageId = if (it.step == ScannerStep.DOCUMENT_REVIEW) null else it.replacingPageId,
+                statusMessage = "Operation cancelled."
+            )
+        }
+    }
 
     fun ensureSessionOperation(cacheDir: File): ScratchOperation = synchronized(lock) {
         sessionOperation ?: ScratchFileManager.beginOperation(cacheDir).also {
@@ -183,7 +214,8 @@ class PdfScannerViewModel(
     fun onCameraPhotoCaptured(photoFile: File, initialQuadHint: DocumentQuad? = null) {
         val retry = { onCameraPhotoCaptured(photoFile, initialQuadHint) }
         lastRetryAction = retry
-        viewModelScope.launch {
+        captureJob?.cancel()
+        captureJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isBusy = true,
@@ -197,7 +229,7 @@ class PdfScannerViewModel(
                     photoFile.delete()
                     throw IOException("Captured photo file is empty or missing.")
                 }
-                val detected = withContext(computeDispatcher) {
+                val detected = runInterruptible(computeDispatcher) {
                     val sample = DocumentImageProcessor.decodeBoundedImageFile(photoFile, 480)
                     try {
                         val found = if (sample != null) {
@@ -241,10 +273,12 @@ class PdfScannerViewModel(
     fun importDocuments(context: Context, uris: List<Uri>) {
         if (uris.isEmpty()) return
         val appContext = context.applicationContext
+        attachApplicationContext(appContext)
         val retry = { importDocuments(appContext, uris) }
         lastRetryAction = retry
 
-        viewModelScope.launch {
+        importJob?.cancel()
+        importJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isBusy = true,
@@ -258,8 +292,11 @@ class PdfScannerViewModel(
                 val importedPages = mutableListOf<ScannedPage>()
                 val warnings = mutableListOf<String>()
 
-                withContext(ioDispatcher) {
+                runInterruptible(ioDispatcher) {
                     uris.forEachIndexed { idx, uri ->
+                        if (Thread.currentThread().isInterrupted) {
+                            throw CancellationException("Import cancelled")
+                        }
                         val displayName = FileUtils.getFileName(appContext, uri)
                         val mime = appContext.contentResolver.getType(uri).orEmpty().lowercase()
                         val isPdf = mime == "application/pdf" || displayName.endsWith(".pdf", ignoreCase = true)
@@ -607,8 +644,6 @@ class PdfScannerViewModel(
         }
         _uiState.update { state ->
             val updated = state.pages.filterNot { it.id == pageId }
-            val evicted = state.thumbnails[pageId]
-            evicted?.let { if (!it.isRecycled) it.recycle() }
             val nextThumbnails = state.thumbnails - pageId
             val nextActive = when {
                 updated.isEmpty() -> null
@@ -715,6 +750,10 @@ class PdfScannerViewModel(
         _uiState.update { it.copy(exportFormat = format, preparedExport = null) }
     }
 
+    fun setMakeSearchablePdf(enabled: Boolean) {
+        _uiState.update { it.copy(makeSearchablePdf = enabled, preparedExport = null) }
+    }
+
     fun prepareExport(cacheDir: File, onReady: ((PreparedExportResult) -> Unit)? = null) {
         val snapshot = _uiState.value
         if (snapshot.pages.isEmpty()) {
@@ -732,6 +771,7 @@ class PdfScannerViewModel(
             cached.format == snapshot.exportFormat &&
             cached.displayFileName == expectedName &&
             cached.pageCount == snapshot.pages.size &&
+            cached.isSearchable == (snapshot.exportFormat == ScannerExportFormat.PDF && snapshot.makeSearchablePdf) &&
             cached.primaryFile.isFile &&
             cached.primaryFile.length() > 0L
         ) {
@@ -753,35 +793,84 @@ class PdfScannerViewModel(
             }
             try {
                 val op = ensureSessionOperation(cacheDir)
-                val result = withContext(ioDispatcher) {
-                    when (snapshot.exportFormat) {
-                        ScannerExportFormat.PDF -> {
-                            val displayName = ScannerPdfEngine.buildExportFileName(snapshot.documentName, "pdf")
-                            val outFile = op.createTempFile("scan_export_", ".pdf")
-                            op.openOutputStream(outFile).use { out ->
+                val result = when (snapshot.exportFormat) {
+                    ScannerExportFormat.PDF -> {
+                        val displayName = ScannerPdfEngine.buildExportFileName(snapshot.documentName, "pdf")
+                        val rawPdfFile = op.createTempFile("scan_export_", ".pdf")
+                        val wantSearchable = snapshot.makeSearchablePdf
+                        runInterruptible(ioDispatcher) {
+                            op.openOutputStream(rawPdfFile).use { out ->
                                 ScannerPdfEngine.exportToA4Pdf(
                                     pages = snapshot.pages,
                                     outputStream = out,
                                     onProgress = { done, total ->
-                                        val ratio = (done.toFloat() / total.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                                        val maxWeight = if (wantSearchable) 0.50f else 1f
+                                        val ratio = ((done.toFloat() / total.coerceAtLeast(1).toFloat()) * maxWeight)
+                                            .coerceIn(0f, 1f)
                                         _uiState.update { s ->
                                             s.copy(progressFraction = maxOf(s.progressFraction ?: 0f, ratio))
                                         }
                                     }
                                 )
                             }
-                            if (!outFile.isFile || outFile.length() <= 0L) {
+                            if (!rawPdfFile.isFile || rawPdfFile.length() <= 0L) {
                                 throw IOException("Generated PDF file is empty.")
                             }
-                            PreparedExportResult(
-                                format = ScannerExportFormat.PDF,
-                                displayFileName = displayName,
-                                primaryFile = outFile,
-                                primaryMimeType = "application/pdf",
-                                pageCount = snapshot.pages.size
-                            )
                         }
-                        ScannerExportFormat.JPG, ScannerExportFormat.PNG -> {
+
+                        var producedSearchable = false
+                        val finalPdfFile = if (wantSearchable) {
+                            val ocrContext = applicationContext
+                            if (ocrContext != null) {
+                                coroutineContext.ensureActive()
+                                _uiState.update {
+                                    it.copy(
+                                        busyMessage = "Running offline OCR...",
+                                        progressFraction = maxOf(it.progressFraction ?: 0f, 0.52f)
+                                    )
+                                }
+                                val layers = ScannerPdfEngine.buildSearchableTextLayers(
+                                    context = ocrContext,
+                                    pages = snapshot.pages,
+                                    computeDispatcher = computeDispatcher,
+                                    onProgress = { done, total ->
+                                        val ocrFraction = 0.52f + 0.38f * (done.toFloat() / total.coerceAtLeast(1).toFloat())
+                                        _uiState.update { s ->
+                                            s.copy(progressFraction = maxOf(s.progressFraction ?: 0f, ocrFraction.coerceIn(0f, 0.90f)))
+                                        }
+                                    }
+                                )
+                                val searchableFile = op.createTempFile("scan_searchable_", ".pdf")
+                                runInterruptible(ioDispatcher) {
+                                    ScannerPdfEngine.applySearchableTextLayersToPdf(
+                                        sourcePdf = rawPdfFile,
+                                        destinationPdf = searchableFile,
+                                        layers = layers
+                                    )
+                                    if (!searchableFile.isFile || searchableFile.length() <= 0L) {
+                                        throw IOException("Searchable PDF file is empty.")
+                                    }
+                                }
+                                producedSearchable = true
+                                searchableFile
+                            } else {
+                                rawPdfFile
+                            }
+                        } else {
+                            rawPdfFile
+                        }
+
+                        PreparedExportResult(
+                            format = ScannerExportFormat.PDF,
+                            displayFileName = displayName,
+                            primaryFile = finalPdfFile,
+                            primaryMimeType = "application/pdf",
+                            pageCount = snapshot.pages.size,
+                            isSearchable = producedSearchable
+                        )
+                    }
+                    ScannerExportFormat.JPG, ScannerExportFormat.PNG -> {
+                        runInterruptible(ioDispatcher) {
                             val exportedImages = ScannerPdfEngine.exportPagesToImageFiles(
                                 pages = snapshot.pages,
                                 baseName = snapshot.documentName,
@@ -880,7 +969,7 @@ class PdfScannerViewModel(
             }
             try {
                 val op = ensureSessionOperation(cacheDir)
-                val outFile = withContext(ioDispatcher) {
+                val outFile = runInterruptible(ioDispatcher) {
                     val file = op.createTempFile("scan_single_", ".${format.extension}")
                     op.openOutputStream(file).use { out ->
                         ScannerPdfEngine.exportSinglePageImage(page, format, out)
@@ -912,13 +1001,14 @@ class PdfScannerViewModel(
      */
     fun saveExportToUri(context: Context, destinationUri: Uri, fileToCopy: File) {
         val appContext = context.applicationContext
+        attachApplicationContext(appContext)
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, busyMessage = "Saving to device...", errorMessage = null) }
             try {
                 if (!fileToCopy.isFile || fileToCopy.length() <= 0L) {
                     throw IOException("Prepared export file is no longer available. Please tap Save again.")
                 }
-                withContext(ioDispatcher) {
+                runInterruptible(ioDispatcher) {
                     val out = appContext.contentResolver.openOutputStream(destinationUri)
                         ?: throw IOException("Unable to open the selected save location.")
                     out.use { dst ->
@@ -980,20 +1070,16 @@ class PdfScannerViewModel(
      */
     fun resetSession() {
         previewRenderJob?.cancel()
+        importJob?.cancel()
+        captureJob?.cancel()
         exportJob?.cancel()
         synchronized(lock) {
             thumbnailJobs.values.forEach { it.cancel() }
             thumbnailJobs.clear()
         }
-        val prev = _uiState.value
-        val bitmapsToRecycle = linkedSetOf<Bitmap>().apply {
-            prev.editOriginalBitmap?.let(::add)
-            prev.editPreviewBitmap?.let(::add)
-            cachedOriginalBitmap?.let(::add)
-            cachedWarpedBitmap?.let(::add)
-            addAll(prev.thumbnails.values)
-        }
-        bitmapsToRecycle.forEach { if (!it.isRecycled) it.recycle() }
+        _uiState.value = PdfScannerUiState(
+            documentName = ScannerPdfEngine.defaultBaseName(sequenceCounter)
+        )
         cachedOriginalKey = null
         cachedOriginalBitmap = null
         cachedWarpedKey = null
@@ -1003,9 +1089,6 @@ class PdfScannerViewModel(
             sessionOperation?.close()
             sessionOperation = null
         }
-        _uiState.value = PdfScannerUiState(
-            documentName = ScannerPdfEngine.defaultBaseName(sequenceCounter)
-        )
     }
 
     private fun requiresCpuEnhancement(adjustments: ImageAdjustments): Boolean {
@@ -1013,12 +1096,6 @@ class PdfScannerViewModel(
         return norm.preset == EnhancementPreset.DOCUMENT ||
             norm.preset == EnhancementPreset.BLACK_WHITE ||
             norm.sharpness > 0.01f
-    }
-
-    private fun recycleIfUnreferenced(candidate: Bitmap?, vararg keep: Bitmap?) {
-        if (candidate == null || candidate.isRecycled) return
-        if (keep.any { it === candidate }) return
-        candidate.recycle()
     }
 
     private fun refreshActivePageBitmaps(
@@ -1039,7 +1116,6 @@ class PdfScannerViewModel(
         // 0 perspective warps, and 0 CPU pixel loops when ColorMatrix covers preset/sliders.
         if (existingOrig != null && existingWarped != null && !requiresCpuEnhancement(page.adjustments)) {
             previewRenderJob?.cancel()
-            val prevPreview = _uiState.value.editPreviewBitmap
             _uiState.update { state ->
                 state.copy(
                     editOriginalBitmap = existingOrig,
@@ -1047,7 +1123,6 @@ class PdfScannerViewModel(
                     previewAppliedAdjustments = ImageAdjustments()
                 )
             }
-            recycleIfUnreferenced(prevPreview, existingOrig, existingWarped, _uiState.value.editPreviewBitmap)
             return
         }
 
@@ -1099,11 +1174,6 @@ class PdfScannerViewModel(
                 val newPreview = result.third.first
                 val appliedAdj = result.third.second
 
-                val oldCachedOrig = cachedOriginalBitmap
-                val oldCachedWarped = cachedWarpedBitmap
-                val oldUiOrig = _uiState.value.editOriginalBitmap
-                val oldUiPreview = _uiState.value.editPreviewBitmap
-
                 cachedOriginalKey = if (newOrig != null) origKey else null
                 cachedOriginalBitmap = newOrig
                 cachedWarpedKey = if (newWarped != null) warpedKey else null
@@ -1116,11 +1186,6 @@ class PdfScannerViewModel(
                         previewAppliedAdjustments = appliedAdj
                     )
                 }
-
-                recycleIfUnreferenced(oldCachedOrig, newOrig, newWarped, newPreview)
-                recycleIfUnreferenced(oldCachedWarped, newOrig, newWarped, newPreview)
-                recycleIfUnreferenced(oldUiOrig, newOrig, newWarped, newPreview)
-                recycleIfUnreferenced(oldUiPreview, newOrig, newWarped, newPreview)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1139,10 +1204,6 @@ class PdfScannerViewModel(
                     if (state.pages.none { it.id == page.id }) {
                         if (!thumb.isRecycled) thumb.recycle()
                         return@update state
-                    }
-                    val old = state.thumbnails[page.id]
-                    if (old != null && old !== thumb && !old.isRecycled) {
-                        old.recycle()
                     }
                     state.copy(thumbnails = state.thumbnails + (page.id to thumb))
                 }

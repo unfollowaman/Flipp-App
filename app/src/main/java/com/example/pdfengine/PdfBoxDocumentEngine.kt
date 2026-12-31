@@ -38,6 +38,9 @@ object PdfBoxDocumentEngine {
     fun isPdfEncrypted(context: Context, pdfUri: Uri): Boolean =
         PdfBoxSecurityAndInspection.isPdfEncrypted(context, pdfUri)
 
+    fun validateUnencryptedPdfAndCountPages(context: Context, pdfUri: Uri): Int =
+        PdfBoxSecurityAndInspection.validateUnencryptedPdfAndCountPages(context, pdfUri)
+
     fun getPdfPageGeometry(context: Context, pdfUri: Uri, pageIndex: Int): PdfPageGeometry =
         PdfBoxSecurityAndInspection.getPdfPageGeometry(context, pdfUri, pageIndex)
 

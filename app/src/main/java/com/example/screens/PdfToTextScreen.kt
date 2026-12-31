@@ -90,6 +90,7 @@ fun PdfToTextScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
+    val recordSessionFile = LocalRecordSessionFile.current
 
     val workflow = rememberToolWorkflowHost(
         toolKey = "pdf_text",
@@ -127,17 +128,17 @@ fun PdfToTextScreen(
 
         workflow.launchWork { pickToken ->
             try {
-                val name = FileUtils.getFileName(context, uri)
-                val size = FileUtils.getFileSizeString(context, uri)
-                val detectedImage = forcedImage ?: isImageSourceUri(context, uri, name)
-                val pages = if (detectedImage) {
-                    1
-                } else {
-                    try {
-                        PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
-                    } catch (_: Exception) {
+                val (name, size, detectedImage, pages) = workflow.runInterruptibleIo {
+                    FileUtils.tryTakePersistableReadPermission(context, uri)
+                    val resolvedName = FileUtils.getFileName(context, uri)
+                    val resolvedSize = FileUtils.getFileSizeString(context, uri)
+                    val isImg = forcedImage ?: isImageSourceUri(context, uri, resolvedName)
+                    val pageCount = if (isImg) {
                         1
+                    } else {
+                        PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
                     }
+                    QuadruplePdfTextMeta(resolvedName, resolvedSize, isImg, pageCount)
                 }
                 withContext(Dispatchers.Main) {
                     if (workflow.isCurrentRun(pickToken)) {
@@ -145,6 +146,7 @@ fun PdfToTextScreen(
                         fileSizeStr = size
                         isImageSource = detectedImage
                         totalPages = pages
+                        recordSessionFile(uri, if (detectedImage) null else pages)
                         stage = 2
                     }
                 }
@@ -152,6 +154,17 @@ fun PdfToTextScreen(
                 throw e
             } catch (e: Exception) {
                 AppLogger.w("PdfToTextScreen", "Error reading selected file", e)
+                val friendlyError = PdfErrorMapper.fromThrowable(e).toUserMessage(
+                    passwordLockedMessage = "This PDF is password-protected. Unlock it first before extracting text.",
+                    corruptedMessage = "This document appears corrupted or incomplete and cannot be opened.",
+                    permissionDeniedMessage = "Storage permission to read this file was lost. Please re-select the file.",
+                    fallbackMessage = "Could not open this file. Verify it is a valid PDF or image."
+                )
+                withContext(Dispatchers.Main) {
+                    if (!workflow.isCurrentRun(pickToken)) return@withContext
+                    errorMessage = friendlyError
+                    stage = 5
+                }
             }
         }
     }
@@ -220,7 +233,9 @@ fun PdfToTextScreen(
                             stream.write(contentToSave.toByteArray(Charsets.UTF_8))
                             stream.flush()
                         }
+                        FileUtils.tryTakePersistableReadWritePermission(context, uri)
                         withContext(Dispatchers.Main) {
+                            recordSessionFile(uri, null)
                             savedNotice = "Saved .txt via Android Files."
                             Toast.makeText(context, "Text file saved!", Toast.LENGTH_SHORT).show()
                         }
@@ -255,7 +270,9 @@ fun PdfToTextScreen(
         )
 
         var lastProgressEmitMs = 0L
-        workflow.launchWork { runToken ->
+        workflow.launchWork(
+            onCancel = { OcrRepository.cancelActive() }
+        ) { runToken ->
             fun handleOcrProgress(progress: OcrProgress) {
                 val now = System.currentTimeMillis()
                 if (now - lastProgressEmitMs < 80L && progress.fraction < 0.99f) return
@@ -480,17 +497,10 @@ fun PdfToTextScreen(
                 StitchInlineProgressCard(
                     label = progressController.statusLabel.ifEmpty { "Extracting text..." },
                     progress = progressController.progress,
-                    detail = progressController.detail.ifEmpty { "Processing offline on your device" }
-                )
-
-                CandyPillButton(
-                    text = "Cancel",
-                    leadingIcon = Icons.Rounded.Close,
-                    onClick = { cancelActiveExtraction() },
-                    containerColor = colors.surfaceContainerLowest,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.fillMaxWidth(),
-                    testTag = "ocr_cancel_button"
+                    detail = progressController.detail.ifEmpty { "Processing offline on your device" },
+                    operationKey = workflow.currentRunToken,
+                    cancelTestTag = "ocr_cancel_button",
+                    onCancel = { cancelActiveExtraction() }
                 )
             }
 
@@ -604,3 +614,10 @@ fun PdfToTextScreen(
         }
     }
 }
+
+private data class QuadruplePdfTextMeta(
+    val name: String,
+    val size: String?,
+    val isImage: Boolean,
+    val pageCount: Int
+)

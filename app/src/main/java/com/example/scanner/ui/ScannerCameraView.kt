@@ -243,7 +243,7 @@ private fun CameraPermissionGate(
                 .widthIn(max = 460.dp)
                 .testTag("camera_permission_card"),
             containerColor = colors.surfaceContainerLowest,
-            borderColor = InkColor,
+            borderColor = MaterialTheme.colorScheme.outline,
             shadowColor = colors.shadow,
             shadowOffset = FlippShadow.Md,
             shape = RoundedCornerShape(FlippRadius.Lg)
@@ -304,7 +304,7 @@ private fun CameraPermissionGate(
                         text = "Open App Settings",
                         onClick = onOpenSettings,
                         containerColor = colors.surfaceContainerLow,
-                        contentColor = InkColor,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.fillMaxWidth(),
                         testTag = "open_camera_settings_button"
                     )
@@ -445,7 +445,7 @@ private fun ScannerCameraActiveViewport(
                 factory = { viewContext ->
                     val previewView = PreviewView(viewContext).apply {
                         scaleType = PreviewView.ScaleType.FILL_CENTER
-                        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                        implementationMode = PreviewView.ImplementationMode.PERFORMANCE
                     }
                     val providerFuture = ProcessCameraProvider.getInstance(viewContext)
                     providerFuture.addListener(
@@ -530,7 +530,7 @@ private fun ScannerCameraActiveViewport(
             ) {
                 CandyShadowSurface(
                     containerColor = colors.surfaceContainerLowest,
-                    borderColor = InkColor,
+                    borderColor = MaterialTheme.colorScheme.outline,
                     shadowColor = colors.shadow,
                     shadowOffset = FlippShadow.Md,
                     shape = RoundedCornerShape(FlippRadius.Lg)
@@ -543,7 +543,7 @@ private fun ScannerCameraActiveViewport(
                         Text(
                             text = "Camera Unavailable",
                             style = FlippTheme.typography.headlineMd,
-                            color = InkColor
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = cameraUnavailableMessage.orEmpty(),
@@ -606,7 +606,7 @@ private fun ScannerCameraActiveViewport(
                 contentDescription = "Exit scanner",
                 onClick = onBack,
                 containerColor = colors.surfaceContainerLowest,
-                contentColor = InkColor,
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 testTag = "scanner_back_button"
             )
 
@@ -619,7 +619,7 @@ private fun ScannerCameraActiveViewport(
                     text = if (autoCaptureEnabled) "Auto" else "Manual",
                     onClick = { onToggleAutoCapture(!autoCaptureEnabled) },
                     containerColor = if (autoCaptureEnabled) colors.candyMint else colors.surfaceContainerLowest,
-                    contentColor = InkColor,
+                    contentColor = if (autoCaptureEnabled) InkColor else MaterialTheme.colorScheme.onSurface,
                     visualHeight = 40.dp,
                     testTag = "scanner_auto_capture_toggle"
                 )
@@ -630,7 +630,7 @@ private fun ScannerCameraActiveViewport(
                     contentDescription = "Flash ${flashMode.label}",
                     onClick = onToggleFlash,
                     containerColor = if (flashMode == ScannerFlashMode.OFF) colors.surfaceContainerLowest else colors.candyYellow,
-                    contentColor = InkColor,
+                    contentColor = if (flashMode == ScannerFlashMode.OFF) MaterialTheme.colorScheme.onSurface else InkColor,
                     testTag = "scanner_flash_toggle"
                 )
             }

@@ -56,6 +56,7 @@ fun PdfToPngScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
+    val recordSessionFile = LocalRecordSessionFile.current
 
     val workflow = rememberToolWorkflowHost(
         toolKey = "pdf_png",
@@ -80,19 +81,29 @@ fun PdfToPngScreen(
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && fileName.isEmpty()) {
-            val (resolvedName, resolvedSize, pages) = withContext(Dispatchers.IO) {
-                val name = FileUtils.getFileName(context, initialUri)
-                val size = FileUtils.getFileSizeString(context, initialUri)
-                val count = try {
-                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
-                } catch (_: Exception) {
-                    1
+            try {
+                val (resolvedName, resolvedSize, pages) = withContext(Dispatchers.IO) {
+                    FileUtils.tryTakePersistableReadPermission(context, initialUri)
+                    val name = FileUtils.getFileName(context, initialUri)
+                    val size = FileUtils.getFileSizeString(context, initialUri)
+                    val count = PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
+                    Triple(name, size, count)
                 }
-                Triple(name, size, count)
+                fileName = resolvedName
+                fileSizeStr = resolvedSize
+                totalPages = pages
+                recordSessionFile(initialUri, pages)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.e("PdfToPngScreen", "Failed to open initial PDF", e)
+                val pdfError = PdfErrorMapper.fromThrowable(e)
+                errorMessage = pdfError.toUserMessage(
+                    passwordLockedMessage = "This PDF is password-protected. Unlock it first before converting.",
+                    fallbackMessage = "Failed to load PDF. Is it a valid, unencrypted document?"
+                )
+                stage = 5
             }
-            fileName = resolvedName
-            fileSizeStr = resolvedSize
-            totalPages = pages
         }
     }
 
@@ -123,14 +134,19 @@ fun PdfToPngScreen(
                 // Open Stage 2 immediately once metadata & page count are known; previews stream lazily
                 workflow.launchWork { pickToken ->
                     try {
-                        val resolvedName = FileUtils.getFileName(context, uri)
-                        val resolvedSize = FileUtils.getFileSizeString(context, uri)
-                        val count = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
+                        val (resolvedName, resolvedSize, count) = workflow.runInterruptibleIo {
+                            FileUtils.tryTakePersistableReadPermission(context, uri)
+                            val name = FileUtils.getFileName(context, uri)
+                            val size = FileUtils.getFileSizeString(context, uri)
+                            val pages = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
+                            Triple(name, size, pages)
+                        }
                         withContext(Dispatchers.Main) {
                             if (!workflow.isCurrentRun(pickToken)) return@withContext
                             fileName = resolvedName
                             fileSizeStr = resolvedSize
                             totalPages = count
+                            recordSessionFile(uri, count)
                             stage = 2
                         }
                     } catch (e: CancellationException) {
@@ -162,6 +178,7 @@ fun PdfToPngScreen(
                 destinationUri = uri,
                 successToast = "Image ZIP saved!",
                 failureToastPrefix = "Error saving ZIP",
+                onSavedUri = { savedUri -> recordSessionFile(savedUri, null) },
                 onSuccess = { savedNotice = "ZIP saved via Android Files. You can save again or share." },
                 onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
             )
@@ -188,15 +205,17 @@ fun PdfToPngScreen(
                 isStillActive = { workflow.isCurrentRun(runToken) && stage == 3 }
             )
             try {
-                val zipArtifact = ScratchFileManager.createArtifact(context.cacheDir, "converted_images_", ".zip") { fos ->
-                    PdfUtils.exportPdfToImagesZip(
-                        context = context,
-                        pdfUri = uri,
-                        format = formatOption,
-                        scale = scaleOption,
-                        outputStream = fos,
-                        onProgress = reportRange
-                    )
+                val zipArtifact = workflow.runInterruptibleIo {
+                    ScratchFileManager.createArtifact(context.cacheDir, "converted_images_", ".zip") { fos ->
+                        PdfUtils.exportPdfToImagesZip(
+                            context = context,
+                            pdfUri = uri,
+                            format = formatOption,
+                            scale = scaleOption,
+                            outputStream = fos,
+                            onProgress = reportRange
+                        )
+                    }
                 }
                 if (!workflow.isCurrentRun(runToken)) {
                     zipArtifact.close()
@@ -369,7 +388,9 @@ fun PdfToPngScreen(
                 StitchInlineProgressCard(
                     label = progressController.statusLabel.ifEmpty { "Rendering pages to $formatOption..." },
                     progress = progressController.progress,
-                    detail = progressController.detail.ifEmpty { "Rendering at ${scaleOption}× scale locally on your device" }
+                    detail = progressController.detail.ifEmpty { "Rendering at ${scaleOption}× scale locally on your device" },
+                    operationKey = workflow.currentRunToken,
+                    onCancel = { workflow.cancelProcessing(selectedPdfUri != null) }
                 )
             }
 

@@ -178,6 +178,7 @@ internal object PdfFastImageExporter {
         allowEmptyDocument: Boolean,
         onProgress: (Int, Int) -> Unit
     ): ConversionResult? {
+        checkNotInterrupted()
         val isJpg = isJpgFormat(format)
         val clampedScale = scale.coerceIn(1, 4)
         val extension = if (isJpg) "jpg" else "png"
@@ -210,6 +211,7 @@ internal object PdfFastImageExporter {
 
             pfd.use { descriptor ->
                 PdfRenderer(descriptor).use { renderer ->
+                    checkNotInterrupted()
                     val totalPages = renderer.pageCount
                     val range = pageRange ?: (0 until totalPages)
                     val validRange = range.filter { it in 0 until totalPages }
@@ -265,7 +267,7 @@ internal object PdfFastImageExporter {
                             // Drain completed head items while keeping the encoder queue saturated
                             while (pendingFutures.size >= workerCount + 1) {
                                 checkNotInterrupted()
-                                flushOneEncodedPage(pendingFutures.removeFirst().get())
+                                flushOneEncodedPage(awaitEncodedPage(pendingFutures.removeFirst()))
                             }
 
                             inFlightLimit.acquire()
@@ -326,7 +328,7 @@ internal object PdfFastImageExporter {
 
                         while (pendingFutures.isNotEmpty()) {
                             checkNotInterrupted()
-                            flushOneEncodedPage(pendingFutures.removeFirst().get())
+                            flushOneEncodedPage(awaitEncodedPage(pendingFutures.removeFirst()))
                         }
 
                         zipOut.finish()
@@ -379,6 +381,25 @@ internal object PdfFastImageExporter {
             }
             val paint = Paint(Paint.FILTER_BITMAP_FLAG)
             canvas.drawBitmap(source, matrix, paint)
+        }
+    }
+
+    private fun awaitEncodedPage(future: Future<EncodedPageData>): EncodedPageData {
+        return try {
+            future.get()
+        } catch (e: InterruptedException) {
+            future.cancel(true)
+            Thread.currentThread().interrupt()
+            throw CancellationException("PDF image export interrupted", e)
+        } catch (e: java.util.concurrent.ExecutionException) {
+            future.cancel(true)
+            val cause = e.cause
+            if (cause is CancellationException) throw cause
+            if (cause is InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw CancellationException("PDF image export interrupted", cause)
+            }
+            throw e
         }
     }
 

@@ -40,6 +40,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
@@ -47,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.AppLogger
+import com.example.FileUtils
 import com.example.ScratchArtifact
 import com.example.ScratchArtifactState
 import com.example.ui.theme.FlippBorders
@@ -264,137 +267,162 @@ fun StitchInlineProgressCard(
     label: String,
     progress: Float,
     modifier: Modifier = Modifier,
-    detail: String? = null
+    detail: String? = null,
+    operationKey: Any? = Unit,
+    cancelLabel: String? = null,
+    cancelTestTag: String = "tool_cancel_button",
+    onCancel: (() -> Unit)? = null
 ) {
     val colors = FlippTheme.colors
     val reducedMotion = rememberPrefersReducedMotion()
     val clamped = progress.coerceIn(0f, 1f)
 
-    var monotonicTarget by remember { mutableFloatStateOf(clamped) }
-    monotonicTarget = if (monotonicTarget >= 0.995f && clamped <= 0.05f) {
-        clamped
-    } else {
-        maxOf(monotonicTarget, clamped)
-    }
+    key(operationKey) {
+        var monotonicTarget by remember { mutableFloatStateOf(clamped) }
+        monotonicTarget = if (monotonicTarget >= 0.995f && clamped <= 0.05f) {
+            clamped
+        } else {
+            maxOf(monotonicTarget, clamped)
+        }
 
-    val animatedProgress by animateFloatAsState(
-        targetValue = monotonicTarget,
-        animationSpec = FlippMotion.progressFloatSpec(reducedMotion),
-        label = "stitchProgress"
-    )
+        val animatedProgress by animateFloatAsState(
+            targetValue = monotonicTarget,
+            animationSpec = FlippMotion.progressFloatSpec(reducedMotion),
+            label = "stitchProgress"
+        )
 
-    val displayPct = kotlin.math.round(animatedProgress * 100f).toInt().coerceIn(0, 100)
-    val isComplete = monotonicTarget >= 0.995f && displayPct == 100
-    val barFillColor by animateColorAsState(
-        targetValue = if (isComplete) colors.candyMint else colors.candyYellow,
-        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
-        label = "stitchProgressColor"
-    )
+        val displayPct = kotlin.math.round(animatedProgress * 100f).toInt().coerceIn(0, 100)
+        val isComplete = monotonicTarget >= 0.995f && displayPct == 100
+        val barFillColor by animateColorAsState(
+            targetValue = if (isComplete) colors.candyMint else colors.candyYellow,
+            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
+            label = "stitchProgressColor"
+        )
 
-    val shimmerOffset = if (!reducedMotion && !isComplete && animatedProgress > 0f) {
-        val infiniteTransition = rememberInfiniteTransition(label = "progressShimmer")
-        infiniteTransition.animateFloat(
-            initialValue = -0.35f,
-            targetValue = 1.35f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1050, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "shimmerOffset"
-        ).value
-    } else {
-        -1f
-    }
+        val shimmerOffset = if (!reducedMotion && !isComplete && animatedProgress > 0f) {
+            val infiniteTransition = rememberInfiniteTransition(label = "progressShimmer")
+            infiniteTransition.animateFloat(
+                initialValue = -0.35f,
+                targetValue = 1.35f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1050, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "shimmerOffset"
+            ).value
+        } else {
+            -1f
+        }
 
-    CandyShadowSurface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("tool_progress_card")
-            .semantics {
-                contentDescription = "$label $displayPct percent"
-                progressBarRangeInfo = ProgressBarRangeInfo(monotonicTarget, 0f..1f)
-            },
-        containerColor = colors.surfaceContainerLowest,
-        shadowOffset = FlippShadow.Sm,
-        shape = RoundedCornerShape(FlippRadius.Xl)
-    ) {
-        Column(
-            modifier = Modifier
+        CandyShadowSurface(
+            modifier = modifier
                 .fillMaxWidth()
-                .padding(FlippSpacing.GutterLg),
-            verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                .testTag("tool_progress_card")
+                .semantics {
+                    contentDescription = "$label $displayPct percent"
+                    progressBarRangeInfo = ProgressBarRangeInfo(monotonicTarget, 0f..1f)
+                },
+            containerColor = colors.surfaceContainerLowest,
+            shadowOffset = FlippShadow.Sm,
+            shape = RoundedCornerShape(FlippRadius.Xl)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = label,
-                    style = FlippTheme.typography.labelLg,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f)
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (isComplete) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = "Complete",
-                            tint = colors.success,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .testTag("tool_progress_complete_icon")
-                        )
-                    }
-                    Text(
-                        text = "$displayPct%",
-                        style = FlippTheme.typography.monoSm,
-                        color = if (isComplete) colors.success else MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(14.dp)
-                    .clip(CircleShape)
-                    .background(colors.surfaceContainerLow, CircleShape)
-                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
+                    .padding(FlippSpacing.GutterLg),
+                verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
             ) {
-                val fillFraction = animatedProgress.coerceAtLeast(0.03f)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(fillFraction)
-                        .fillMaxHeight()
-                        .background(barFillColor, CircleShape)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (shimmerOffset >= -0.35f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colorStops = arrayOf(
-                                            (shimmerOffset - 0.25f).coerceIn(0f, 1f) to Color.Transparent,
-                                            shimmerOffset.coerceIn(0f, 1f) to Color.White.copy(alpha = 0.42f),
-                                            (shimmerOffset + 0.25f).coerceIn(0f, 1f) to Color.Transparent
-                                        )
-                                    ),
-                                    CircleShape
-                                )
+                    Text(
+                        text = label,
+                        style = FlippTheme.typography.labelLg,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (isComplete) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "Complete",
+                                tint = colors.success,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .testTag("tool_progress_complete_icon")
+                            )
+                        }
+                        Text(
+                            text = "$displayPct%",
+                            style = FlippTheme.typography.monoSm,
+                            color = if (isComplete) colors.success else MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
-            }
-            if (!detail.isNullOrBlank()) {
-                Text(
-                    text = detail,
-                    style = FlippTheme.typography.bodyMd,
-                    color = colors.onSurfaceVariant
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(14.dp)
+                        .clip(CircleShape)
+                        .background(colors.surfaceContainerLow, CircleShape)
+                        .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, CircleShape)
+                ) {
+                    val fillFraction = animatedProgress.coerceAtLeast(0.03f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fillFraction)
+                            .fillMaxHeight()
+                            .background(barFillColor, CircleShape)
+                    ) {
+                        if (shimmerOffset >= -0.35f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colorStops = arrayOf(
+                                                (shimmerOffset - 0.25f).coerceIn(0f, 1f) to Color.Transparent,
+                                                shimmerOffset.coerceIn(0f, 1f) to Color.White.copy(alpha = 0.42f),
+                                                (shimmerOffset + 0.25f).coerceIn(0f, 1f) to Color.Transparent
+                                            )
+                                        ),
+                                        CircleShape
+                                    )
+                            )
+                        }
+                    }
+                }
+                if (!detail.isNullOrBlank()) {
+                    Text(
+                        text = detail,
+                        style = FlippTheme.typography.bodyMd,
+                        color = colors.onSurfaceVariant
+                    )
+                }
+                if (onCancel != null && !isComplete) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        CandyPillButton(
+                            text = cancelLabel ?: "Cancel",
+                            leadingIcon = Icons.Rounded.Close,
+                            onClick = onCancel,
+                            containerColor = colors.surfaceContainerLow,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            shadowOffset = FlippShadow.Sm,
+                            visualHeight = 40.dp,
+                            testTag = cancelTestTag
+                        )
+                    }
+                }
             }
         }
     }
@@ -471,7 +499,7 @@ fun StitchCompletionCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(colors.surfaceContainerLowest, RoundedCornerShape(14.dp))
-                        .border(FlippBorders.Ui, InkColor, RoundedCornerShape(14.dp))
+                        .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Text(
@@ -678,6 +706,7 @@ fun saveScratchArtifactToUri(
     successToast: String = "Saved successfully!",
     failureToastPrefix: String = "Failed to save",
     onSuccess: () -> Unit = {},
+    onSavedUri: ((Uri) -> Unit)? = null,
     onMissingArtifact: () -> Unit = {},
     onFailure: (String) -> Unit = {}
 ) {
@@ -692,8 +721,10 @@ fun saveScratchArtifactToUri(
         try {
             withContext(Dispatchers.IO) {
                 artifact.copyTo(context, destinationUri)
+                FileUtils.tryTakePersistableReadWritePermission(context, destinationUri)
             }
             Toast.makeText(context, successToast, Toast.LENGTH_SHORT).show()
+            onSavedUri?.invoke(destinationUri)
             onSuccess()
         } catch (e: Exception) {
             AppLogger.e("ToolChrome", "Unable to export scratch artifact", e)

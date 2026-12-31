@@ -3,10 +3,12 @@ package com.example.ocr
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 /**
@@ -28,7 +30,7 @@ object OcrRepository {
         onProgress: (OcrProgress) -> Unit = {}
     ): OcrPageExtractionResult {
         val jobContext = currentCoroutineContext()
-        return withContext(Dispatchers.IO) {
+        return runInterruptible(Dispatchers.IO) {
             jobContext.ensureActive()
             OcrProcessor.recognizeImageUri(
                 context = context,
@@ -47,10 +49,11 @@ object OcrRepository {
         config: OcrConfig = OcrConfig(),
         pageNumber: Int = 1,
         ocrEngine: OfflineOcrEngine = OfflineOcrRegistry.getOrInitialize(context),
-        onProgress: (OcrProgress) -> Unit = {}
+        onProgress: (OcrProgress) -> Unit = {},
+        computeDispatcher: CoroutineDispatcher = Dispatchers.Default
     ): OcrPageExtractionResult {
         val jobContext = currentCoroutineContext()
-        return withContext(Dispatchers.Default) {
+        return runInterruptible(computeDispatcher) {
             jobContext.ensureActive()
             OcrProcessor.recognizeImageBitmap(
                 bitmap = bitmap,
@@ -71,7 +74,7 @@ object OcrRepository {
         onProgress: (OcrProgress) -> Unit = {}
     ): OcrDocumentResult {
         val jobContext = currentCoroutineContext()
-        return withContext(Dispatchers.IO) {
+        return runInterruptible(Dispatchers.IO) {
             jobContext.ensureActive()
             OcrProcessor.extractPdfText(
                 context = context,
@@ -95,14 +98,16 @@ object OcrRepository {
         pageWidthPt: Float,
         pageHeightPt: Float,
         config: OcrConfig = OcrConfig(),
-        ocrEngine: OfflineOcrEngine = OfflineOcrRegistry.getOrInitialize(context)
+        ocrEngine: OfflineOcrEngine = OfflineOcrRegistry.getOrInitialize(context),
+        computeDispatcher: CoroutineDispatcher = Dispatchers.Default
     ): SearchablePdfPageLayer? {
         val extraction = recognizeBitmap(
             context = context,
             bitmap = bitmap,
             config = config,
             pageNumber = pageNumber,
-            ocrEngine = ocrEngine
+            ocrEngine = ocrEngine,
+            computeDispatcher = computeDispatcher
         )
         val ocrResult = extraction.ocrResult ?: return null
         return PdfBoxSearchableTextOverlay.buildPageLayer(ocrResult, pageWidthPt, pageHeightPt)

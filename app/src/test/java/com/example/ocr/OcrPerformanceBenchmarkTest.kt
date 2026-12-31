@@ -221,15 +221,19 @@ class OcrPerformanceBenchmarkTest {
     )
 
     private inline fun measureOcrRun(label: String, block: () -> Unit): RunMetrics {
-        System.gc()
-        Thread.sleep(30)
+        repeat(2) {
+            System.gc()
+            Thread.sleep(30)
+        }
         val rt = Runtime.getRuntime()
         val before = (rt.totalMemory() - rt.freeMemory()).toDouble() / (1024.0 * 1024.0)
         val t0 = System.nanoTime()
         block()
         val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
-        System.gc()
-        Thread.sleep(30)
+        repeat(2) {
+            System.gc()
+            Thread.sleep(40)
+        }
         val after = (rt.totalMemory() - rt.freeMemory()).toDouble() / (1024.0 * 1024.0)
         return RunMetrics(
             label = label,

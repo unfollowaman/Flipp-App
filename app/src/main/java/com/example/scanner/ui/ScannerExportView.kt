@@ -26,6 +26,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -33,10 +35,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.FileUtils
+import com.example.R
 import com.example.scanner.PreparedExportResult
 import com.example.scanner.ScannedPage
 import com.example.scanner.ScannerExportFormat
@@ -65,11 +69,13 @@ fun ScannerExportView(
     pages: List<ScannedPage>,
     documentName: String,
     exportFormat: ScannerExportFormat,
+    makeSearchablePdf: Boolean = false,
     preparedExport: PreparedExportResult?,
     statusMessage: String?,
     onBack: () -> Unit,
     onDocumentNameChange: (String) -> Unit,
     onExportFormatChange: (ScannerExportFormat) -> Unit,
+    onMakeSearchablePdfChange: (Boolean) -> Unit = {},
     onSaveToDevice: () -> Unit,
     onShareDocument: () -> Unit,
     onShareIndividualPage: (String) -> Unit,
@@ -175,6 +181,9 @@ fun ScannerExportView(
                                 append("${pages.size} ${if (pages.size == 1) "page" else "pages"}")
                                 if (exportFormat == ScannerExportFormat.PDF) {
                                     append(" • Fixed A4 • Aspect Preserved")
+                                    if (makeSearchablePdf) {
+                                        append(" • Searchable OCR")
+                                    }
                                 } else if (pages.size > 1) {
                                     append(" • Individual ${exportFormat.extension.uppercase()} files")
                                 }
@@ -282,6 +291,50 @@ fun ScannerExportView(
                             style = FlippTheme.typography.bodyMd,
                             color = colors.onSurfaceVariant
                         )
+
+                        if (exportFormat == ScannerExportFormat.PDF) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(FlippRadius.Default))
+                                    .background(colors.surfaceContainerLow)
+                                    .border(FlippBorders.Ui, MaterialTheme.colorScheme.outline, RoundedCornerShape(FlippRadius.Default))
+                                    .padding(horizontal = FlippSpacing.GutterMd, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.scanner_searchable_ocr_title),
+                                        style = FlippTheme.typography.titleMd,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.scanner_searchable_ocr_subtitle),
+                                        style = FlippTheme.typography.bodyMd,
+                                        color = colors.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = makeSearchablePdf,
+                                    onCheckedChange = onMakeSearchablePdfChange,
+                                    modifier = Modifier
+                                        .testTag("scanner_searchable_pdf_toggle")
+                                        .semantics { contentDescription = "Make PDF searchable with offline OCR" },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = InkColor,
+                                        checkedTrackColor = colors.candyMint,
+                                        checkedBorderColor = InkColor,
+                                        uncheckedThumbColor = MaterialTheme.colorScheme.onSurface,
+                                        uncheckedTrackColor = colors.surfaceContainer,
+                                        uncheckedBorderColor = MaterialTheme.colorScheme.outline
+                                    )
+                                )
+                            }
+                        }
                     }
                 }
 

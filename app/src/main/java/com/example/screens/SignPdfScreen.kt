@@ -54,6 +54,7 @@ fun SignPdfScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val recordSessionFile = LocalRecordSessionFile.current
 
     val workflow = rememberToolWorkflowHost(
         toolKey = "sign_pdf",
@@ -90,6 +91,8 @@ fun SignPdfScreen(
     val drawPaths = remember { mutableStateListOf<List<Offset>>().apply { addAll(persistedDrawPaths) } }
     val currentPath = remember { mutableStateListOf<Offset>() }
     var drawPadSize by remember { mutableStateOf(IntSize(400, 160)) }
+    var strokeSourceWidth by rememberToolSessionValueState("sign_pdf", "stroke_src_w", 0f)
+    var strokeSourceHeight by rememberToolSessionValueState("sign_pdf", "stroke_src_h", 0f)
 
     // Upload mode (owned by ToolSessionViewModel across configuration changes)
     var uploadedSignatureBitmap by rememberToolBitmapState("sign_pdf", "uploaded_sig")
@@ -115,19 +118,29 @@ fun SignPdfScreen(
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && fileSizeStr == null) {
-            val (resolvedName, resolvedSize, count) = withContext(Dispatchers.IO) {
-                val name = FileUtils.getFileName(context, initialUri)
-                val size = FileUtils.getFileSizeString(context, initialUri)
-                val pages = try {
-                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
-                } catch (_: Exception) {
-                    1
+            try {
+                val (resolvedName, resolvedSize, count) = withContext(Dispatchers.IO) {
+                    FileUtils.tryTakePersistableReadPermission(context, initialUri)
+                    val name = FileUtils.getFileName(context, initialUri)
+                    val size = FileUtils.getFileSizeString(context, initialUri)
+                    val pages = PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
+                    Triple(name, size, pages)
                 }
-                Triple(name, size, pages)
+                pdfFileName = resolvedName
+                fileSizeStr = resolvedSize
+                totalPages = count
+                recordSessionFile(initialUri, count)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.e("SignPdfScreen", "Error opening initial PDF", e)
+                val pdfError = PdfErrorMapper.fromThrowable(e)
+                errorMessage = pdfError.toUserMessage(
+                    passwordLockedMessage = "This PDF is password-protected. Unlock it first before signing.",
+                    fallbackMessage = "Could not open this PDF file."
+                )
+                stage = 5
             }
-            pdfFileName = resolvedName
-            fileSizeStr = resolvedSize
-            totalPages = count
         }
     }
 
@@ -186,11 +199,9 @@ fun SignPdfScreen(
         drawPaths.clear()
         currentPath.clear()
         persistedDrawPaths = emptyList()
-        val oldUploaded = uploadedSignatureBitmap
+        strokeSourceWidth = 0f
+        strokeSourceHeight = 0f
         uploadedSignatureBitmap = null
-        if (oldUploaded != null && !oldUploaded.isRecycled) {
-            oldUploaded.recycle()
-        }
         selectedPresetId = null
         tempSignedFileState.clear()
     }
@@ -204,15 +215,20 @@ fun SignPdfScreen(
                 selectedPdfUriString = uri.toString()
                 workflow.launchWork { pickToken ->
                     try {
-                        val resolvedName = FileUtils.getFileName(context, uri)
-                        val resolvedSize = FileUtils.getFileSizeString(context, uri)
-                        val pages = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
+                        val (resolvedName, resolvedSize, pages) = workflow.runInterruptibleIo {
+                            FileUtils.tryTakePersistableReadPermission(context, uri)
+                            val name = FileUtils.getFileName(context, uri)
+                            val size = FileUtils.getFileSizeString(context, uri)
+                            val count = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
+                            Triple(name, size, count)
+                        }
                         withContext(Dispatchers.Main) {
                             if (!workflow.isCurrentRun(pickToken)) return@withContext
                             pdfFileName = resolvedName
                             fileSizeStr = resolvedSize
                             totalPages = pages
                             currentPageIndex = 1
+                            recordSessionFile(uri, pages)
                             stage = 2
                         }
                     } catch (e: CancellationException) {
@@ -242,11 +258,7 @@ fun SignPdfScreen(
                     val bmp = ImageUtils.decodeNormalizedBitmap(context, uri, 800)
                     withContext(Dispatchers.Main) {
                         if (bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
-                            val previous = uploadedSignatureBitmap
                             uploadedSignatureBitmap = bmp
-                            if (previous != null && previous !== bmp && !previous.isRecycled) {
-                                previous.recycle()
-                            }
                             selectedPresetId = null
                         } else {
                             Toast.makeText(context, "Could not decode signature image.", Toast.LENGTH_SHORT).show()
@@ -267,6 +279,7 @@ fun SignPdfScreen(
                 destinationUri = uri,
                 successToast = "Signed PDF saved!",
                 failureToastPrefix = "Error saving PDF",
+                onSavedUri = { savedUri -> recordSessionFile(savedUri, totalPages) },
                 onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share anytime." },
                 onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
             )
@@ -293,18 +306,21 @@ fun SignPdfScreen(
                 strokeCap = Paint.Cap.ROUND
                 strokeJoin = Paint.Join.ROUND
             }
-            val scaleX = width / drawPadSize.width.coerceAtLeast(1).toFloat()
-            val scaleY = height / drawPadSize.height.coerceAtLeast(1).toFloat()
+            val srcW = (if (strokeSourceWidth > 0f) strokeSourceWidth else drawPadSize.width.toFloat()).coerceAtLeast(1f)
+            val srcH = (if (strokeSourceHeight > 0f) strokeSourceHeight else drawPadSize.height.toFloat()).coerceAtLeast(1f)
+            val uniformScale = minOf(width / srcW, height / srcH)
+            val offsetX = (width - srcW * uniformScale) / 2f
+            val offsetY = (height - srcH * uniformScale) / 2f
             drawPaths.forEach { stroke ->
                 if (stroke.size == 1) {
-                    canvas.drawCircle(stroke[0].x * scaleX, stroke[0].y * scaleY, 3.5f, paint)
+                    canvas.drawCircle(stroke[0].x * uniformScale + offsetX, stroke[0].y * uniformScale + offsetY, 3.5f, paint)
                 } else {
                     for (i in 0 until stroke.size - 1) {
                         canvas.drawLine(
-                            stroke[i].x * scaleX,
-                            stroke[i].y * scaleY,
-                            stroke[i + 1].x * scaleX,
-                            stroke[i + 1].y * scaleY,
+                            stroke[i].x * uniformScale + offsetX,
+                            stroke[i].y * uniformScale + offsetY,
+                            stroke[i + 1].x * uniformScale + offsetX,
+                            stroke[i + 1].y * uniformScale + offsetY,
                             paint
                         )
                     }
@@ -393,19 +409,21 @@ fun SignPdfScreen(
                 workflow.isCurrentRun(runToken) && stage == 3
             }
             try {
-                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "signed_", ".pdf") { fos ->
-                    PdfUtils.signPdf(
-                        context = context,
-                        pdfUri = uri,
-                        signatureBitmap = sigBmp,
-                        pageIndex = pageSnapshot,
-                        xRatio = posXSnapshot,
-                        yRatio = posYSnapshot,
-                        widthRatio = 0.34f,
-                        heightRatio = 0.14f,
-                        outputStream = fos,
-                        onProgress = reportProgress
-                    )
+                val artifact = workflow.runInterruptibleIo {
+                    ScratchFileManager.createArtifact(context.cacheDir, "signed_", ".pdf") { fos ->
+                        PdfUtils.signPdf(
+                            context = context,
+                            pdfUri = uri,
+                            signatureBitmap = sigBmp,
+                            pageIndex = pageSnapshot,
+                            xRatio = posXSnapshot,
+                            yRatio = posYSnapshot,
+                            widthRatio = 0.34f,
+                            heightRatio = 0.14f,
+                            outputStream = fos,
+                            onProgress = reportProgress
+                        )
+                    }
                 }
                 if (!workflow.isCurrentRun(runToken)) {
                     artifact.close()
@@ -528,10 +546,38 @@ fun SignPdfScreen(
                     drawPaths = drawPaths,
                     currentPath = currentPath,
                     uploadedSignatureBitmap = uploadedSignatureBitmap,
-                    onDrawPadSizeChanged = { drawPadSize = it },
+                    onDrawPadSizeChanged = { newSize ->
+                        if (newSize.width > 0 && newSize.height > 0) {
+                            if (drawPaths.isNotEmpty() && strokeSourceWidth > 0f && strokeSourceHeight > 0f &&
+                                (kotlin.math.abs(strokeSourceWidth - newSize.width.toFloat()) > 1f ||
+                                    kotlin.math.abs(strokeSourceHeight - newSize.height.toFloat()) > 1f)
+                            ) {
+                                val normalized = normalizeSignatureStrokes(
+                                    strokes = drawPaths.toList(),
+                                    sourceWidth = strokeSourceWidth,
+                                    sourceHeight = strokeSourceHeight,
+                                    targetWidth = newSize.width.toFloat(),
+                                    targetHeight = newSize.height.toFloat()
+                                )
+                                drawPaths.clear()
+                                drawPaths.addAll(normalized)
+                                persistedDrawPaths = drawPaths.map { it.toList() }
+                                strokeSourceWidth = newSize.width.toFloat()
+                                strokeSourceHeight = newSize.height.toFloat()
+                            } else if (strokeSourceWidth <= 0f || strokeSourceHeight <= 0f) {
+                                strokeSourceWidth = newSize.width.toFloat()
+                                strokeSourceHeight = newSize.height.toFloat()
+                            }
+                            drawPadSize = newSize
+                        }
+                    },
                     onStrokeStart = { offset ->
                         currentPath.clear()
                         currentPath.add(offset)
+                        if (drawPadSize.width > 0 && drawPadSize.height > 0) {
+                            strokeSourceWidth = drawPadSize.width.toFloat()
+                            strokeSourceHeight = drawPadSize.height.toFloat()
+                        }
                         selectedPresetId = null
                     },
                     onStrokeDrag = { pt -> currentPath.add(pt) },
@@ -547,6 +593,8 @@ fun SignPdfScreen(
                         drawPaths.clear()
                         currentPath.clear()
                         persistedDrawPaths = emptyList()
+                        strokeSourceWidth = 0f
+                        strokeSourceHeight = 0f
                         selectedPresetId = null
                     },
                     onSaveToSession = ::saveCurrentSignatureToSession,
@@ -563,8 +611,19 @@ fun SignPdfScreen(
                         if (preset.mode == "DRAW") {
                             signMode = "DRAW"
                             drawPaths.clear()
-                            drawPaths.addAll(preset.strokes)
+                            val targetW = drawPadSize.width.coerceAtLeast(1).toFloat()
+                            val targetH = drawPadSize.height.coerceAtLeast(1).toFloat()
+                            val normalized = normalizeSignatureStrokes(
+                                strokes = preset.strokes,
+                                sourceWidth = preset.padWidth,
+                                sourceHeight = preset.padHeight,
+                                targetWidth = targetW,
+                                targetHeight = targetH
+                            )
+                            drawPaths.addAll(normalized)
                             persistedDrawPaths = drawPaths.map { it.toList() }
+                            strokeSourceWidth = targetW
+                            strokeSourceHeight = targetH
                         } else {
                             signMode = "TYPE"
                             typedName = preset.typedText
@@ -604,7 +663,9 @@ fun SignPdfScreen(
                 StitchInlineProgressCard(
                     label = progressController.statusLabel.ifEmpty { "Stamping signature..." },
                     progress = progressController.progress,
-                    detail = progressController.detail.ifEmpty { "Embedding signature onto page $currentPageIndex locally on your device" }
+                    detail = progressController.detail.ifEmpty { "Embedding signature onto page $currentPageIndex locally on your device" },
+                    operationKey = workflow.currentRunToken,
+                    onCancel = { workflow.cancelProcessing(hasSelectedInput = selectedPdfUri != null) }
                 )
             }
 

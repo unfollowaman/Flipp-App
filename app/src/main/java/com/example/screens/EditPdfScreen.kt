@@ -83,6 +83,7 @@ fun EditPdfScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val recordSessionFile = LocalRecordSessionFile.current
 
     val workflow = rememberToolWorkflowHost(
         toolKey = "edit_pdf",
@@ -168,17 +169,27 @@ fun EditPdfScreen(
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && pdfFileName.isEmpty()) {
-            val (resolvedName, count) = withContext(Dispatchers.IO) {
-                val name = FileUtils.getFileName(context, initialUri)
-                val pages = try {
-                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
-                } catch (_: Exception) {
-                    1
+            try {
+                val (resolvedName, count) = withContext(Dispatchers.IO) {
+                    FileUtils.tryTakePersistableReadPermission(context, initialUri)
+                    val name = FileUtils.getFileName(context, initialUri)
+                    val pages = PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
+                    name to pages
                 }
-                name to pages
+                pdfFileName = resolvedName
+                totalPages = count
+                recordSessionFile(initialUri, count)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.e("EditPdfScreen", "Error opening initial PDF", e)
+                val pdfError = PdfErrorMapper.fromThrowable(e)
+                errorMessage = pdfError.toUserMessage(
+                    passwordLockedMessage = "This PDF is password-protected. Unlock it first before editing.",
+                    fallbackMessage = "Could not open this PDF file. Check that it is a valid PDF document."
+                )
+                stage = 5
             }
-            pdfFileName = resolvedName
-            totalPages = count
         }
     }
 
@@ -299,8 +310,12 @@ fun EditPdfScreen(
             if (uri != null) {
                 workflow.launchWork { pickToken ->
                     try {
-                        val selectedName = FileUtils.getFileName(context, uri)
-                        val count = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
+                        val (selectedName, count) = workflow.runInterruptibleIo {
+                            FileUtils.tryTakePersistableReadPermission(context, uri)
+                            val name = FileUtils.getFileName(context, uri)
+                            val pages = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
+                            name to pages
+                        }
                         withContext(Dispatchers.Main) {
                             if (!workflow.isCurrentRun(pickToken)) return@withContext
                             currentPageBitmap = null
@@ -314,6 +329,7 @@ fun EditPdfScreen(
                             totalPages = count
                             currentPageIndex = 1
                             stage = 2
+                            recordSessionFile(uri, count)
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -344,6 +360,7 @@ fun EditPdfScreen(
                 destinationUri = uri,
                 successToast = "Edited PDF saved!",
                 failureToastPrefix = "Error saving",
+                onSavedUri = { savedUri -> recordSessionFile(savedUri, totalPages) },
                 onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share anytime." },
                 onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
             )
@@ -373,16 +390,18 @@ fun EditPdfScreen(
             )
             try {
                 lateinit var exportResult: PdfEditExportResult
-                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "edited_document_", ".pdf") { fos ->
-                    exportResult = PdfUtils.exportEditedPdf(
-                        context = context,
-                        pdfUri = uri,
-                        contentOperations = contentOps,
-                        redactions = redactions,
-                        annotationsByPage = annotations,
-                        outputStream = fos,
-                        onProgress = reportProgress
-                    )
+                val artifact = workflow.runInterruptibleIo {
+                    ScratchFileManager.createArtifact(context.cacheDir, "edited_document_", ".pdf") { fos ->
+                        exportResult = PdfUtils.exportEditedPdf(
+                            context = context,
+                            pdfUri = uri,
+                            contentOperations = contentOps,
+                            redactions = redactions,
+                            annotationsByPage = annotations,
+                            outputStream = fos,
+                            onProgress = reportProgress
+                        )
+                    }
                 }
                 if (!workflow.isCurrentRun(runToken)) {
                     artifact.close()
@@ -799,7 +818,9 @@ fun EditPdfScreen(
                     progress = progressController.progress,
                     detail = progressController.detail.ifBlank {
                         "Rewriting content streams, redactions, and vector annotations locally"
-                    }
+                    },
+                    operationKey = "edit_${workflow.currentRunToken}",
+                    onCancel = { workflow.cancelProcessing(hasSelectedInput = selectedPdfUri != null) }
                 )
             }
 

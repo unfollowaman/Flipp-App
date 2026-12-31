@@ -1,7 +1,9 @@
 package com.example
 
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
@@ -33,6 +35,7 @@ object PdfBitmapCache {
     )
 
     private val pageRenderLocks = ConcurrentHashMap<CacheKey, Any>()
+    private val thumbnailRenderLocks = ConcurrentHashMap<CacheKey, Any>()
 
     private fun computeBudgetKb(fraction: Float, minKb: Int, maxKb: Int): Int {
         val maxHeapKb = (Runtime.getRuntime().maxMemory() / 1024L)
@@ -75,6 +78,79 @@ object PdfBitmapCache {
     fun getCachedThumbnailBitmap(pdfUri: Uri, pageIndex: Int, maxThumbEdge: Int): Bitmap? {
         val key = CacheKey(pdfUri.toString(), pageIndex, maxThumbEdge)
         return thumbnailCache.get(key)?.takeUnless { it.isRecycled }
+    }
+
+    fun putThumbnailBitmap(uri: Uri, pageIndex: Int, maxThumbEdge: Int, bitmap: Bitmap) {
+        if (bitmap.isRecycled) return
+        val key = CacheKey(uri.toString(), pageIndex, maxThumbEdge)
+        thumbnailCache.put(key, bitmap)
+    }
+
+    fun getOrRenderThumbnailBitmap(
+        context: Context,
+        pdfUri: Uri,
+        pageIndex: Int = 0,
+        maxThumbEdge: Int = COMPACT_HUB_THUMB_EDGE
+    ): Bitmap? {
+        if (pageIndex < 0) return null
+        val boundedEdge = maxThumbEdge.coerceIn(64, 720)
+        val key = CacheKey(pdfUri.toString(), pageIndex, boundedEdge)
+        thumbnailCache.get(key)?.takeUnless { it.isRecycled }?.let { return it }
+
+        val keyLock = thumbnailRenderLocks.computeIfAbsent(key) { Any() }
+        return synchronized(keyLock) {
+            try {
+                thumbnailCache.get(key)?.takeUnless { it.isRecycled }?.let { return@synchronized it }
+                val rendered = renderSinglePageDirect(context, pdfUri, pageIndex, boundedEdge)
+                if (rendered != null && !rendered.isRecycled) {
+                    thumbnailCache.put(key, rendered)
+                }
+                rendered
+            } finally {
+                thumbnailRenderLocks.remove(key, keyLock)
+            }
+        }
+    }
+
+    fun getOrRenderImageThumbnailBitmap(
+        context: Context,
+        imageUri: Uri,
+        maxThumbEdge: Int = COMPACT_HUB_THUMB_EDGE
+    ): Bitmap? {
+        val boundedEdge = maxThumbEdge.coerceIn(64, 720)
+        val key = CacheKey(imageUri.toString(), 0, boundedEdge)
+        thumbnailCache.get(key)?.takeUnless { it.isRecycled }?.let { return it }
+
+        val keyLock = thumbnailRenderLocks.computeIfAbsent(key) { Any() }
+        return synchronized(keyLock) {
+            try {
+                thumbnailCache.get(key)?.takeUnless { it.isRecycled }?.let { return@synchronized it }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(imageUri)?.use { input ->
+                    BitmapFactory.decodeStream(input, null, bounds)
+                }
+                val origW = bounds.outWidth
+                val origH = bounds.outHeight
+                if (origW <= 0 || origH <= 0) return@synchronized null
+
+                var sample = 1
+                while ((origW / sample) > boundedEdge * 2 || (origH / sample) > boundedEdge * 2) {
+                    sample *= 2
+                }
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                val decoded = context.contentResolver.openInputStream(imageUri)?.use { input ->
+                    BitmapFactory.decodeStream(input, null, opts)
+                }
+                if (decoded != null && !decoded.isRecycled) {
+                    thumbnailCache.put(key, decoded)
+                }
+                decoded
+            } catch (_: Throwable) {
+                null
+            } finally {
+                thumbnailRenderLocks.remove(key, keyLock)
+            }
+        }
     }
 
     fun getOrRenderPageBitmap(
@@ -219,6 +295,25 @@ object PdfBitmapCache {
         } catch (t: Throwable) {
             if (!bitmap.isRecycled) bitmap.recycle()
             throw t
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun onTrimMemory(level: Int) {
+        when {
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                clearAll()
+            }
+            level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
+                pageCache.trimToSize((pageCache.maxSize() / 4).coerceAtLeast(0))
+                thumbnailCache.trimToSize((thumbnailCache.maxSize() / 2).coerceAtLeast(0))
+            }
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> {
+                pageCache.trimToSize((pageCache.maxSize() / 2).coerceAtLeast(0))
+                thumbnailCache.trimToSize((thumbnailCache.maxSize() / 2).coerceAtLeast(0))
+            }
         }
     }
 

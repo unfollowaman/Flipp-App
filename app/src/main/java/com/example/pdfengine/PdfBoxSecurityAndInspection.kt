@@ -47,6 +47,18 @@ internal object PdfBoxSecurityAndInspection {
         }
     }
 
+    fun validateUnencryptedPdfAndCountPages(context: Context, pdfUri: Uri): Int {
+        return PdfBoxEngineRuntime.withLoadedDocument(context, pdfUri, password = null) { doc, _ ->
+            PdfBoxEngineRuntime.checkNotInterrupted()
+            if (doc.isEncrypted) {
+                throw PdfPasswordException("This PDF is password-protected.")
+            }
+            val count = doc.numberOfPages
+            require(count > 0) { "The selected PDF contains no pages." }
+            count
+        }
+    }
+
     fun getPdfPageGeometry(context: Context, pdfUri: Uri, pageIndex: Int): PdfPageGeometry {
         return PdfBoxEngineRuntime.withLoadedDocument(context, pdfUri) { doc, _ ->
             require(pageIndex in 0 until doc.numberOfPages) { "PDF page index is out of range" }

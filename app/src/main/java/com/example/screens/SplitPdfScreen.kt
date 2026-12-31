@@ -92,6 +92,7 @@ fun SplitPdfScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
+    val recordSessionFile = LocalRecordSessionFile.current
 
     val workflow = rememberToolWorkflowHost(
         toolKey = "split_pdf",
@@ -119,22 +120,32 @@ fun SplitPdfScreen(
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && fileName.isEmpty()) {
-            val (resolvedName, resolvedSize, count) = withContext(Dispatchers.IO) {
-                val name = FileUtils.getFileName(context, initialUri)
-                val size = FileUtils.getFileSizeString(context, initialUri)
-                val pages = try {
-                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
-                } catch (_: Exception) {
-                    1
+            try {
+                val (resolvedName, resolvedSize, count) = withContext(Dispatchers.IO) {
+                    FileUtils.tryTakePersistableReadPermission(context, initialUri)
+                    val name = FileUtils.getFileName(context, initialUri)
+                    val size = FileUtils.getFileSizeString(context, initialUri)
+                    val pages = PdfUtils.validateUnencryptedPdfAndCountPages(context, initialUri)
+                    Triple(name, size, pages)
                 }
-                Triple(name, size, pages)
-            }
-            fileName = resolvedName
-            fileSizeStr = resolvedSize
-            totalPages = count
-            endPageStr = count.toString()
-            if (selectedPagesList.isEmpty() && count >= 1) {
-                selectedPagesList = listOf(1)
+                fileName = resolvedName
+                fileSizeStr = resolvedSize
+                totalPages = count
+                endPageStr = count.toString()
+                if (selectedPagesList.isEmpty() && count >= 1) {
+                    selectedPagesList = listOf(1)
+                }
+                recordSessionFile(initialUri, count)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.e("SplitPdfScreen", "Failed to load initial PDF", e)
+                val pdfError = PdfErrorMapper.fromThrowable(e)
+                errorMessage = pdfError.toUserMessage(
+                    passwordLockedMessage = "This PDF is password-protected. Unlock it first before splitting.",
+                    fallbackMessage = "Failed to load PDF. Is it a valid, unencrypted document?"
+                )
+                stage = 5
             }
         }
     }
@@ -170,9 +181,13 @@ fun SplitPdfScreen(
 
                 workflow.launchWork { pickToken ->
                     try {
-                        val resolvedName = FileUtils.getFileName(context, uri)
-                        val resolvedSize = FileUtils.getFileSizeString(context, uri)
-                        val pages = PdfUtils.getPdfPageCount(context, uri)
+                        val (resolvedName, resolvedSize, pages) = workflow.runInterruptibleIo {
+                            FileUtils.tryTakePersistableReadPermission(context, uri)
+                            val name = FileUtils.getFileName(context, uri)
+                            val size = FileUtils.getFileSizeString(context, uri)
+                            val count = PdfUtils.validateUnencryptedPdfAndCountPages(context, uri)
+                            Triple(name, size, count)
+                        }
                         withContext(Dispatchers.Main) {
                             if (!workflow.isCurrentRun(pickToken)) return@withContext
                             fileName = resolvedName
@@ -181,15 +196,20 @@ fun SplitPdfScreen(
                             startPageStr = "1"
                             endPageStr = pages.toString()
                             selectedPagesList = if (pages >= 1) listOf(1) else emptyList()
+                            recordSessionFile(uri, pages)
                             stage = 2
                         }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         AppLogger.e("SplitPdfScreen", "Failed to load PDF", e)
+                        val pdfError = PdfErrorMapper.fromThrowable(e)
                         withContext(Dispatchers.Main) {
                             if (!workflow.isCurrentRun(pickToken)) return@withContext
-                            errorMessage = "Failed to load PDF. Is it a valid, unencrypted document?"
+                            errorMessage = pdfError.toUserMessage(
+                                passwordLockedMessage = "This PDF is password-protected. Unlock it first before splitting.",
+                                fallbackMessage = "Failed to load PDF. Is it a valid, unencrypted document?"
+                            )
                             stage = 5
                         }
                     }
@@ -208,6 +228,7 @@ fun SplitPdfScreen(
                 destinationUri = uri,
                 successToast = "Split PDF saved!",
                 failureToastPrefix = "Error saving PDF",
+                onSavedUri = { savedUri -> recordSessionFile(savedUri, null) },
                 onSuccess = { savedNotice = "Saved via Android Files. You can save again or share." },
                 onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
             )
@@ -237,15 +258,17 @@ fun SplitPdfScreen(
                     workflow.isCurrentRun(runToken) && stage == 3
                 }
                 try {
-                    val artifact = ScratchFileManager.createArtifact(context.cacheDir, "split_", ".pdf") { fos ->
-                        PdfUtils.splitPdf(
-                            context = context,
-                            pdfUri = uri,
-                            startPage = start,
-                            endPage = end,
-                            outputStream = fos,
-                            onProgress = reportProgress
-                        )
+                    val artifact = workflow.runInterruptibleIo {
+                        ScratchFileManager.createArtifact(context.cacheDir, "split_", ".pdf") { fos ->
+                            PdfUtils.splitPdf(
+                                context = context,
+                                pdfUri = uri,
+                                startPage = start,
+                                endPage = end,
+                                outputStream = fos,
+                                onProgress = reportProgress
+                            )
+                        }
                     }
                     if (!workflow.isCurrentRun(runToken)) {
                         artifact.close()
@@ -296,14 +319,16 @@ fun SplitPdfScreen(
                     workflow.isCurrentRun(runToken) && stage == 3
                 }
                 try {
-                    val artifact = ScratchFileManager.createArtifact(context.cacheDir, "split_pages_", ".pdf") { fos ->
-                        PdfUtils.reorderPdfPages(
-                            context = context,
-                            pdfUri = uri,
-                            newOrder = pages,
-                            outputStream = fos,
-                            onProgress = reportProgress
-                        )
+                    val artifact = workflow.runInterruptibleIo {
+                        ScratchFileManager.createArtifact(context.cacheDir, "split_pages_", ".pdf") { fos ->
+                            PdfUtils.reorderPdfPages(
+                                context = context,
+                                pdfUri = uri,
+                                newOrder = pages,
+                                outputStream = fos,
+                                onProgress = reportProgress
+                            )
+                        }
                     }
                     if (!workflow.isCurrentRun(runToken)) {
                         artifact.close()
@@ -583,7 +608,9 @@ fun SplitPdfScreen(
                 StitchInlineProgressCard(
                     label = progressController.statusLabel.ifEmpty { "Splitting pages on device..." },
                     progress = progressController.progress,
-                    detail = progressController.detail.ifEmpty { "Extracting selected pages locally with zero uploads" }
+                    detail = progressController.detail.ifEmpty { "Extracting selected pages locally with zero uploads" },
+                    operationKey = workflow.currentRunToken,
+                    onCancel = { workflow.cancelProcessing(selectedPdfUri != null) }
                 )
             }
 

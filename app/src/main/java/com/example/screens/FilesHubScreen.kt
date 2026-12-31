@@ -54,9 +54,11 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
 import com.example.FileUtils
 import com.example.PdfBitmapCache
 import com.example.PdfUtils
+import com.example.R
 import com.example.ScratchFileManager
 import com.example.loadImageThumbnail
 import com.example.ui.components.CandyIconButton
@@ -100,6 +102,7 @@ fun FilesHubScreen(
     sessionFiles: List<SessionInspectedFile>,
     onFileInspected: (SessionInspectedFile) -> Unit,
     onRemoveFile: (Uri) -> Unit = {},
+    onClearSessionFiles: () -> Unit = {},
     onToolClick: (String) -> Unit = {},
     onToolWithFileClick: (String, Uri) -> Unit = { key, _ -> onToolClick(key) },
     onThumbnailLoaded: (Uri, Bitmap) -> Unit = { _, _ -> },
@@ -139,35 +142,24 @@ fun FilesHubScreen(
         isInspecting = true
         scope.launch {
             val inspected = withContext(Dispatchers.IO) {
-                val name = FileUtils.getFileName(context, uri)
-                val size = FileUtils.getFileSize(context, uri)
-                val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
-                val isPdf = mime == "application/pdf" || name.endsWith(".pdf", ignoreCase = true)
-                val pageCount = if (isPdf) {
-                    runCatching { PdfUtils.getPdfPageCount(context, uri) }.getOrNull()
-                } else {
-                    null
-                }
-                val thumb = if (isPdf) {
-                    PdfBitmapCache.renderSinglePageDirect(
+                FileUtils.tryTakePersistableReadPermission(context, uri)
+                val entry = FileUtils.inspectSessionFile(context, uri)
+                val isPdf = entry.mimeType == "application/pdf" || entry.name.endsWith(".pdf", ignoreCase = true)
+                if (isPdf) {
+                    PdfBitmapCache.getOrRenderThumbnailBitmap(
                         context = context,
                         pdfUri = uri,
                         pageIndex = 0,
-                        targetMaxEdge = PdfBitmapCache.COMPACT_HUB_THUMB_EDGE
+                        maxThumbEdge = PdfBitmapCache.COMPACT_HUB_THUMB_EDGE
                     )
-                } else if (mime.startsWith("image/")) {
-                    loadImageThumbnail(context, uri)
-                } else {
-                    null
+                } else if (entry.mimeType.startsWith("image/")) {
+                    PdfBitmapCache.getOrRenderImageThumbnailBitmap(
+                        context = context,
+                        imageUri = uri,
+                        maxThumbEdge = PdfBitmapCache.COMPACT_HUB_THUMB_EDGE
+                    )
                 }
-                SessionInspectedFile(
-                    uri = uri,
-                    name = name,
-                    sizeBytes = size,
-                    mimeType = mime,
-                    pageCount = pageCount,
-                    thumbnail = thumb
-                )
+                entry
             }
             onFileInspected(inspected)
             isInspecting = false
@@ -250,22 +242,39 @@ fun FilesHubScreen(
                         )
                     }
 
-                    CandyPillButton(
-                        text = sortOrder.label,
-                        leadingIcon = CandyIcons.SwapVert,
-                        onClick = {
-                            sortOrder = if (sortOrder == FilesSortOrder.NEWEST) {
-                                FilesSortOrder.NAME
-                            } else {
-                                FilesSortOrder.NEWEST
-                            }
-                        },
-                        containerColor = colors.surfaceContainerLowest,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        shadowOffset = FlippShadow.None,
-                        visualHeight = 36.dp,
-                        testTag = "files_sort_button"
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (sessionFiles.isNotEmpty()) {
+                            CandyPillButton(
+                                text = stringResource(R.string.files_clear_history),
+                                leadingIcon = Icons.Rounded.Delete,
+                                onClick = onClearSessionFiles,
+                                containerColor = colors.candyCoral,
+                                contentColor = InkColor,
+                                shadowOffset = FlippShadow.None,
+                                visualHeight = 36.dp,
+                                testTag = "files_clear_history_button"
+                            )
+                        }
+                        CandyPillButton(
+                            text = sortOrder.label,
+                            leadingIcon = CandyIcons.SwapVert,
+                            onClick = {
+                                sortOrder = if (sortOrder == FilesSortOrder.NEWEST) {
+                                    FilesSortOrder.NAME
+                                } else {
+                                    FilesSortOrder.NEWEST
+                                }
+                            },
+                            containerColor = colors.surfaceContainerLowest,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            shadowOffset = FlippShadow.None,
+                            visualHeight = 36.dp,
+                            testTag = "files_sort_button"
+                        )
+                    }
                 }
             }
 
@@ -433,25 +442,33 @@ private fun SessionFileCard(
     val context = LocalContext.current
     val colors = FlippTheme.colors
     val isPdf = file.mimeType == "application/pdf" || file.name.endsWith(".pdf", ignoreCase = true)
-    val validExistingThumb = file.thumbnail?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
-    var hydratedThumb by remember(file.uri) { mutableStateOf(validExistingThumb) }
+    val cachedThumb = remember(file.uri) {
+        PdfBitmapCache.getCachedThumbnailBitmap(file.uri, 0, PdfBitmapCache.COMPACT_HUB_THUMB_EDGE)
+            ?: file.thumbnail?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+    }
+    var hydratedThumb by remember(file.uri) { mutableStateOf(cachedThumb) }
 
-    LaunchedEffect(file.uri, validExistingThumb) {
-        if (validExistingThumb != null) {
-            hydratedThumb = validExistingThumb
+    LaunchedEffect(file.uri) {
+        val current = PdfBitmapCache.getCachedThumbnailBitmap(file.uri, 0, PdfBitmapCache.COMPACT_HUB_THUMB_EDGE)
+        if (current != null && !current.isRecycled) {
+            hydratedThumb = current
             return@LaunchedEffect
         }
         val rendered = withContext(Dispatchers.IO) {
             runCatching {
                 if (isPdf) {
-                    PdfBitmapCache.renderSinglePageDirect(
+                    PdfBitmapCache.getOrRenderThumbnailBitmap(
                         context = context,
                         pdfUri = file.uri,
                         pageIndex = 0,
-                        targetMaxEdge = PdfBitmapCache.COMPACT_HUB_THUMB_EDGE
+                        maxThumbEdge = PdfBitmapCache.COMPACT_HUB_THUMB_EDGE
                     )
                 } else if (file.mimeType.startsWith("image/")) {
-                    loadImageThumbnail(context, file.uri)
+                    PdfBitmapCache.getOrRenderImageThumbnailBitmap(
+                        context = context,
+                        imageUri = file.uri,
+                        maxThumbEdge = PdfBitmapCache.COMPACT_HUB_THUMB_EDGE
+                    ) ?: loadImageThumbnail(context, file.uri)
                 } else {
                     null
                 }

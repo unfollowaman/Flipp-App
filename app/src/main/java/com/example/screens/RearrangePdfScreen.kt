@@ -86,6 +86,7 @@ fun RearrangePdfScreen(
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
     val haptic = LocalHapticFeedback.current
+    val recordSessionFile = LocalRecordSessionFile.current
 
     val workflow = rememberToolWorkflowHost(
         toolKey = "rearrange_pdf",
@@ -123,21 +124,30 @@ fun RearrangePdfScreen(
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && pageOrderList.isEmpty()) {
-            val (resolvedName, resolvedSize, count) = withContext(Dispatchers.IO) {
-                val name = FileUtils.getFileName(context, initialUri)
-                val size = FileUtils.getFileSizeString(context, initialUri) ?: ""
-                val pages = try {
-                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
-                } catch (_: Exception) {
-                    1
+            try {
+                val (resolvedName, resolvedSize, count) = withContext(Dispatchers.IO) {
+                    FileUtils.tryTakePersistableReadPermission(context, initialUri)
+                    val name = FileUtils.getFileName(context, initialUri)
+                    val size = FileUtils.getFileSizeString(context, initialUri) ?: ""
+                    val pages = PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
+                    Triple(name, size, pages)
                 }
-                Triple(name, size, pages)
+                pdfFileName = resolvedName
+                pdfFileSize = resolvedSize
+                totalPages = count
+                pageOrderList = (1..count).toList()
+                previewRevealToken += 1
+                recordSessionFile(initialUri, count)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.e("RearrangePdfScreen", "Error opening initial PDF for rearrange", e)
+                errorMessage = PdfErrorMapper.fromThrowable(e).toUserMessage(
+                    passwordLockedMessage = "This PDF is password protected. Unlock it first before rearranging pages.",
+                    fallbackMessage = "Could not open this PDF. It may be invalid, damaged, or unreadable."
+                )
+                stage = 5
             }
-            pdfFileName = resolvedName
-            pdfFileSize = resolvedSize
-            totalPages = count
-            pageOrderList = (1..count).toList()
-            previewRevealToken += 1
         }
     }
 
@@ -281,9 +291,13 @@ fun RearrangePdfScreen(
 
                 workflow.launchWork { pickToken ->
                     try {
-                        val resolvedName = FileUtils.getFileName(context, uri)
-                        val resolvedSize = FileUtils.getFileSizeString(context, uri) ?: ""
-                        val count = PdfUtils.getPdfPageCount(context, uri)
+                        val (resolvedName, resolvedSize, count) = workflow.runInterruptibleIo {
+                            FileUtils.tryTakePersistableReadPermission(context, uri)
+                            val name = FileUtils.getFileName(context, uri)
+                            val size = FileUtils.getFileSizeString(context, uri) ?: ""
+                            val pages = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
+                            Triple(name, size, pages)
+                        }
                         withContext(Dispatchers.Main) {
                             if (!workflow.isCurrentRun(pickToken)) return@withContext
                             pdfFileName = resolvedName
@@ -292,6 +306,7 @@ fun RearrangePdfScreen(
                             pageOrderList = (1..count).toList()
                             liftedPositionIndex = null
                             previewRevealToken += 1
+                            recordSessionFile(uri, count)
                             stage = 2
                         }
                     } catch (e: CancellationException) {
@@ -323,6 +338,7 @@ fun RearrangePdfScreen(
                 destinationUri = uri,
                 successToast = "Reordered PDF saved!",
                 failureToastPrefix = "Error saving",
+                onSavedUri = { savedUri -> recordSessionFile(savedUri, totalPages) },
                 onSuccess = { savedNotice = "Saved via Android Files. You can save again or share." },
                 onMissingArtifact = { stage = if (selectedPdfUri != null && pageOrderList.isNotEmpty()) 2 else 1 }
             )
@@ -347,14 +363,16 @@ fun RearrangePdfScreen(
                 workflow.isCurrentRun(runToken) && stage == 3
             }
             try {
-                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "reordered_document_", ".pdf") { fos ->
-                    PdfUtils.reorderPdfPages(
-                        context = context,
-                        pdfUri = uri,
-                        newOrder = orderSnapshot,
-                        outputStream = fos,
-                        onProgress = reportProgress
-                    )
+                val artifact = workflow.runInterruptibleIo {
+                    ScratchFileManager.createArtifact(context.cacheDir, "reordered_document_", ".pdf") { fos ->
+                        PdfUtils.reorderPdfPages(
+                            context = context,
+                            pdfUri = uri,
+                            newOrder = orderSnapshot,
+                            outputStream = fos,
+                            onProgress = reportProgress
+                        )
+                    }
                 }
                 if (!workflow.isCurrentRun(runToken)) {
                     artifact.close()
@@ -642,7 +660,9 @@ fun RearrangePdfScreen(
                 StitchInlineProgressCard(
                     label = progressController.statusLabel.ifEmpty { "Rebuilding PDF page sequence..." },
                     progress = progressController.progress,
-                    detail = progressController.detail.ifEmpty { "Writing your custom page order locally on device" }
+                    detail = progressController.detail.ifEmpty { "Writing your custom page order locally on device" },
+                    operationKey = workflow.currentRunToken,
+                    onCancel = { workflow.cancelProcessing(hasSelectedInput = selectedPdfUri != null && pageOrderList.isNotEmpty()) }
                 )
             }
 

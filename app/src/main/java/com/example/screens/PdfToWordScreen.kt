@@ -57,6 +57,7 @@ fun PdfToWordScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
+    val recordSessionFile = LocalRecordSessionFile.current
     var ocrAvailable by remember { mutableStateOf(OfflineOcrRegistry.get().isAvailable) }
     LaunchedEffect(context) {
         if (!ocrAvailable) {
@@ -86,19 +87,28 @@ fun PdfToWordScreen(
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && pdfFileName.isEmpty()) {
-            val (resolvedName, resolvedSize, pages) = withContext(Dispatchers.IO) {
-                val name = FileUtils.getFileName(context, initialUri)
-                val size = FileUtils.getFileSizeString(context, initialUri) ?: ""
-                val count = try {
-                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
-                } catch (_: Exception) {
-                    1
+            try {
+                val (resolvedName, resolvedSize, pages) = withContext(Dispatchers.IO) {
+                    FileUtils.tryTakePersistableReadPermission(context, initialUri)
+                    val name = FileUtils.getFileName(context, initialUri)
+                    val size = FileUtils.getFileSizeString(context, initialUri) ?: ""
+                    val count = PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
+                    Triple(name, size, count)
                 }
-                Triple(name, size, count)
+                pdfFileName = resolvedName
+                pdfFileSize = resolvedSize
+                totalPages = pages
+                recordSessionFile(initialUri, pages)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.e("PdfToWordScreen", "Error opening initial PDF", e)
+                errorMessage = PdfErrorMapper.fromThrowable(e).toUserMessage(
+                    passwordLockedMessage = "This PDF is password protected. Unlock it first, then try converting again.",
+                    fallbackMessage = "Could not open this PDF. It may be invalid, damaged, or unreadable."
+                )
+                stage = 5
             }
-            pdfFileName = resolvedName
-            pdfFileSize = resolvedSize
-            totalPages = pages
         }
     }
 
@@ -130,14 +140,19 @@ fun PdfToWordScreen(
 
                 workflow.launchWork { pickToken ->
                     try {
-                        val resolvedName = FileUtils.getFileName(context, uri)
-                        val resolvedSize = FileUtils.getFileSizeString(context, uri) ?: ""
-                        val count = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
+                        val (resolvedName, resolvedSize, count) = workflow.runInterruptibleIo {
+                            FileUtils.tryTakePersistableReadPermission(context, uri)
+                            val name = FileUtils.getFileName(context, uri)
+                            val size = FileUtils.getFileSizeString(context, uri) ?: ""
+                            val pages = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
+                            Triple(name, size, pages)
+                        }
                         withContext(Dispatchers.Main) {
                             if (!workflow.isCurrentRun(pickToken)) return@withContext
                             pdfFileName = resolvedName
                             pdfFileSize = resolvedSize
                             totalPages = count
+                            recordSessionFile(uri, count)
                             stage = 2
                         }
                     } catch (e: CancellationException) {
@@ -171,6 +186,7 @@ fun PdfToWordScreen(
                 destinationUri = uri,
                 successToast = "Word document saved!",
                 failureToastPrefix = "Error saving",
+                onSavedUri = { savedUri -> recordSessionFile(savedUri, null) },
                 onSuccess = { savedNotice = "DOCX saved via Android Files. You can save again or share." },
                 onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
             )
@@ -189,19 +205,23 @@ fun PdfToWordScreen(
         )
         savedNotice = null
 
-        workflow.launchWork { runToken ->
+        workflow.launchWork(
+            onCancel = { OcrRepository.cancelActive() }
+        ) { runToken ->
             val reportProgress = progressController.createThrottledDispatcher(workflow.scope) {
                 workflow.isCurrentRun(runToken) && stage == 3
             }
             try {
                 lateinit var report: PdfToWordConversionReport
-                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "converted_document_", ".docx") { fos ->
-                    report = PdfUtils.convertPdfToWordWithReport(
-                        context = context,
-                        pdfUri = uri,
-                        outputStream = fos,
-                        onProgress = reportProgress
-                    )
+                val artifact = workflow.runInterruptibleIo {
+                    ScratchFileManager.createArtifact(context.cacheDir, "converted_document_", ".docx") { fos ->
+                        report = PdfUtils.convertPdfToWordWithReport(
+                            context = context,
+                            pdfUri = uri,
+                            outputStream = fos,
+                            onProgress = reportProgress
+                        )
+                    }
                 }
                 if (!workflow.isCurrentRun(runToken)) {
                     artifact.close()
@@ -344,7 +364,9 @@ fun PdfToWordScreen(
                 StitchInlineProgressCard(
                     label = progressController.statusLabel.ifEmpty { "Analyzing layout & building Word (.docx)..." },
                     progress = progressController.progress,
-                    detail = progressController.detail.ifEmpty { "Reconstructing tables, headings, styling, and embedded images locally" }
+                    detail = progressController.detail.ifEmpty { "Reconstructing tables, headings, styling, and embedded images locally" },
+                    operationKey = workflow.currentRunToken,
+                    onCancel = { workflow.cancelProcessing(selectedPdfUri != null) }
                 )
             }
 

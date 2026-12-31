@@ -68,19 +68,16 @@ import com.example.ui.theme.CandyYellow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
-import com.example.ui.theme.LightSurfaceContainer
-import com.example.ui.theme.LightSurfaceContainerLow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal enum class PasswordStrengthLevel(
     val label: String,
-    val badgeColor: Color
+    val badgeColor: Color?
 ) {
-    EMPTY("Enter password", LightSurfaceContainer),
+    EMPTY("Enter password", null),
     WEAK("Weak", CandyCoral),
     FAIR("Fair", CandyYellow),
     STRONG("Strong (AES-256)", CandyMint)
@@ -116,6 +113,7 @@ fun ProtectPdfScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
+    val recordSessionFile = LocalRecordSessionFile.current
 
     val workflow = rememberToolWorkflowHost(
         toolKey = "protect_pdf",
@@ -143,19 +141,29 @@ fun ProtectPdfScreen(
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && fileName.isEmpty()) {
-            val (name, sizeStr, pages) = withContext(Dispatchers.IO) {
-                val resolvedName = FileUtils.getFileName(context, initialUri)
-                val resolvedSize = FileUtils.getFileSizeString(context, initialUri)
-                val resolvedPages = try {
-                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
-                } catch (_: Exception) {
-                    1
+            try {
+                val (resolvedName, resolvedSize, resolvedPages) = withContext(Dispatchers.IO) {
+                    FileUtils.tryTakePersistableReadPermission(context, initialUri)
+                    val name = FileUtils.getFileName(context, initialUri)
+                    val size = FileUtils.getFileSizeString(context, initialUri)
+                    val pages = PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
+                    Triple(name, size, pages)
                 }
-                Triple(resolvedName, resolvedSize, resolvedPages)
+                fileName = resolvedName
+                fileSizeStr = resolvedSize
+                totalPages = resolvedPages
+                recordSessionFile(initialUri, resolvedPages)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.e("ProtectPdfScreen", "Error reading initial PDF", e)
+                val pdfError = PdfErrorMapper.fromThrowable(e)
+                errorMessage = pdfError.toUserMessage(
+                    passwordLockedMessage = "This PDF is already encrypted. Unlock it first before setting a new password.",
+                    fallbackMessage = "Could not open this PDF. Check that it is valid and unlocked."
+                )
+                stage = 5
             }
-            fileName = name
-            fileSizeStr = sizeStr
-            totalPages = pages
         }
     }
 
@@ -191,19 +199,19 @@ fun ProtectPdfScreen(
 
                 workflow.launchWork { pickToken ->
                     try {
-                        val resolvedName = FileUtils.getFileName(context, uri)
-                        val resolvedSize = FileUtils.getFileSizeString(context, uri)
-                        val pages = try {
-                            PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
-                        } catch (e: Exception) {
-                            AppLogger.w("ProtectPdfScreen", "Could not read preview metadata for PDF", e)
-                            1
+                        val (resolvedName, resolvedSize, pages) = workflow.runInterruptibleIo {
+                            FileUtils.tryTakePersistableReadPermission(context, uri)
+                            val name = FileUtils.getFileName(context, uri)
+                            val size = FileUtils.getFileSizeString(context, uri)
+                            val count = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
+                            Triple(name, size, count)
                         }
                         withContext(Dispatchers.Main) {
                             if (workflow.isCurrentRun(pickToken)) {
                                 fileName = resolvedName
                                 fileSizeStr = resolvedSize
                                 totalPages = pages
+                                recordSessionFile(uri, pages)
                                 stage = 2
                             }
                         }
@@ -211,6 +219,15 @@ fun ProtectPdfScreen(
                         throw e
                     } catch (e: Exception) {
                         AppLogger.w("ProtectPdfScreen", "Error reading selected PDF", e)
+                        val pdfError = PdfErrorMapper.fromThrowable(e)
+                        withContext(Dispatchers.Main) {
+                            if (!workflow.isCurrentRun(pickToken)) return@withContext
+                            errorMessage = pdfError.toUserMessage(
+                                passwordLockedMessage = "This PDF is already encrypted. Unlock it first before setting a new password.",
+                                fallbackMessage = "Failed to open PDF. Make sure it is a valid, unlocked PDF."
+                            )
+                            stage = 5
+                        }
                     }
                 }
             }
@@ -227,6 +244,7 @@ fun ProtectPdfScreen(
                 destinationUri = uri,
                 successToast = "Protected PDF saved!",
                 failureToastPrefix = "Error saving",
+                onSavedUri = { savedUri -> recordSessionFile(savedUri, totalPages) },
                 onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share anytime." },
                 onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
             )
@@ -256,14 +274,16 @@ fun ProtectPdfScreen(
                 workflow.isCurrentRun(runToken) && stage == 3
             }
             try {
-                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "protected_pdf_", ".pdf") { fos ->
-                    PdfUtils.protectPdf(
-                        context = context,
-                        pdfUri = uri,
-                        password = currentPassword,
-                        outputStream = fos,
-                        onProgress = reportProgress
-                    )
+                val artifact = workflow.runInterruptibleIo {
+                    ScratchFileManager.createArtifact(context.cacheDir, "protected_pdf_", ".pdf") { fos ->
+                        PdfUtils.protectPdf(
+                            context = context,
+                            pdfUri = uri,
+                            password = currentPassword,
+                            outputStream = fos,
+                            onProgress = reportProgress
+                        )
+                    }
                 }
                 if (!workflow.isCurrentRun(runToken)) {
                     artifact.close()
@@ -488,7 +508,7 @@ fun ProtectPdfScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             val isStrengthEmpty = strength == PasswordStrengthLevel.EMPTY
-                            val badgeBg = if (isStrengthEmpty) colors.surfaceContainerLow else strength.badgeColor
+                            val badgeBg = strength.badgeColor ?: colors.surfaceContainerLow
                             val badgeBorder = if (isStrengthEmpty) colors.border else InkColor
                             val badgeText = if (isStrengthEmpty) MaterialTheme.colorScheme.onSurface else InkColor
                             Box(
@@ -519,7 +539,9 @@ fun ProtectPdfScreen(
                 StitchInlineProgressCard(
                     label = progressController.statusLabel.ifEmpty { "Encrypting PDF..." },
                     progress = progressController.progress,
-                    detail = progressController.detail.ifEmpty { "Applying 256-bit AES encryption locally on your device" }
+                    detail = progressController.detail.ifEmpty { "Applying 256-bit AES encryption locally on your device" },
+                    operationKey = workflow.currentRunToken,
+                    onCancel = { workflow.cancelProcessing(selectedPdfUri != null) }
                 )
             }
 

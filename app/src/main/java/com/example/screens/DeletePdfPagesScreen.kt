@@ -97,6 +97,7 @@ fun DeletePdfPagesScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
+    val recordSessionFile = LocalRecordSessionFile.current
 
     val workflow = rememberToolWorkflowHost(
         toolKey = "delete_pdf",
@@ -120,17 +121,26 @@ fun DeletePdfPagesScreen(
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && pdfFileName.isEmpty()) {
-            val (resolvedName, count) = withContext(Dispatchers.IO) {
-                val name = FileUtils.getFileName(context, initialUri)
-                val pages = try {
-                    PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
-                } catch (_: Exception) {
-                    1
+            try {
+                val (resolvedName, count) = withContext(Dispatchers.IO) {
+                    FileUtils.tryTakePersistableReadPermission(context, initialUri)
+                    val name = FileUtils.getFileName(context, initialUri)
+                    val pages = PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
+                    name to pages
                 }
-                name to pages
+                pdfFileName = resolvedName
+                totalPages = count
+                recordSessionFile(initialUri, count)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.e("DeletePdfPagesScreen", "Error opening initial PDF", e)
+                errorMessage = PdfErrorMapper.fromThrowable(e).toUserMessage(
+                    passwordLockedMessage = "This PDF is password protected. Unlock it first before removing pages.",
+                    fallbackMessage = "Could not open this PDF. It may be invalid, damaged, or unreadable."
+                )
+                stage = 5
             }
-            pdfFileName = resolvedName
-            totalPages = count
         }
     }
 
@@ -208,13 +218,18 @@ fun DeletePdfPagesScreen(
 
                 workflow.launchWork { pickToken ->
                     try {
-                        val resolvedName = FileUtils.getFileName(context, uri)
-                        val count = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
+                        val (resolvedName, count) = workflow.runInterruptibleIo {
+                            FileUtils.tryTakePersistableReadPermission(context, uri)
+                            val name = FileUtils.getFileName(context, uri)
+                            val pages = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
+                            name to pages
+                        }
                         withContext(Dispatchers.Main) {
                             if (!workflow.isCurrentRun(pickToken)) return@withContext
                             pdfFileName = resolvedName
                             totalPages = count
                             markedPagesList = emptyList()
+                            recordSessionFile(uri, count)
                             stage = 2
                         }
                     } catch (e: CancellationException) {
@@ -246,6 +261,7 @@ fun DeletePdfPagesScreen(
                 destinationUri = uri,
                 successToast = "Updated PDF saved!",
                 failureToastPrefix = "Error saving",
+                onSavedUri = { savedUri -> recordSessionFile(savedUri, (totalPages - markedPagesList.size).coerceAtLeast(1)) },
                 onSuccess = { savedNotice = "Saved via Android Files. You can save again or share." },
                 onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
             )
@@ -277,14 +293,16 @@ fun DeletePdfPagesScreen(
                 workflow.isCurrentRun(runToken) && stage == 3
             }
             try {
-                val artifact = ScratchFileManager.createArtifact(context.cacheDir, "pruned_document_", ".pdf") { fos ->
-                    PdfUtils.deletePdfPages(
-                        context = context,
-                        pdfUri = uri,
-                        pagesToDelete = pagesSnapshot,
-                        outputStream = fos,
-                        onProgress = reportProgress
-                    )
+                val artifact = workflow.runInterruptibleIo {
+                    ScratchFileManager.createArtifact(context.cacheDir, "pruned_document_", ".pdf") { fos ->
+                        PdfUtils.deletePdfPages(
+                            context = context,
+                            pdfUri = uri,
+                            pagesToDelete = pagesSnapshot,
+                            outputStream = fos,
+                            onProgress = reportProgress
+                        )
+                    }
                 }
                 if (!workflow.isCurrentRun(runToken)) {
                     artifact.close()
@@ -510,7 +528,11 @@ fun DeletePdfPagesScreen(
                                                     if (isDeleted) colors.surfaceContainerLowest else colors.candyMint,
                                                     CircleShape
                                                 )
-                                                .border(FlippBorders.Ui, InkColor, CircleShape),
+                                                .border(
+                                                    FlippBorders.Ui,
+                                                    if (isDeleted) MaterialTheme.colorScheme.outline else InkColor,
+                                                    CircleShape
+                                                ),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
@@ -569,7 +591,9 @@ fun DeletePdfPagesScreen(
                 StitchInlineProgressCard(
                     label = progressController.statusLabel.ifEmpty { "Removing selected pages..." },
                     progress = progressController.progress,
-                    detail = progressController.detail.ifEmpty { "Building trimmed PDF locally on device" }
+                    detail = progressController.detail.ifEmpty { "Building trimmed PDF locally on device" },
+                    operationKey = workflow.currentRunToken,
+                    onCancel = { workflow.cancelProcessing(hasSelectedInput = selectedPdfUri != null) }
                 )
             }
 

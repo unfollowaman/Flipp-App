@@ -143,12 +143,12 @@ fun SettingsScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Appearance",
+                            text = stringResource(R.string.settings_appearance_title),
                             style = FlippTheme.typography.titleMd,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Choose how Flipp's Candy Brutalism palette adapts to your device.",
+                            text = stringResource(R.string.settings_appearance_subtitle),
                             style = FlippTheme.typography.bodyMd,
                             color = colors.onSurfaceVariant
                         )
@@ -158,21 +158,21 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
                     ) {
                         CandyFilterChip(
-                            label = "System",
+                            label = stringResource(R.string.settings_theme_system),
                             selected = themeMode == AppThemeMode.SYSTEM,
                             onClick = { ThemePreferenceStore.setThemeMode(context, AppThemeMode.SYSTEM) },
                             modifier = Modifier.weight(1f),
                             testTag = "settings_theme_system"
                         )
                         CandyFilterChip(
-                            label = "Light",
+                            label = stringResource(R.string.settings_theme_light),
                             selected = themeMode == AppThemeMode.LIGHT,
                             onClick = { ThemePreferenceStore.setThemeMode(context, AppThemeMode.LIGHT) },
                             modifier = Modifier.weight(1f),
                             testTag = "settings_theme_light"
                         )
                         CandyFilterChip(
-                            label = "Dark",
+                            label = stringResource(R.string.settings_theme_dark),
                             selected = themeMode == AppThemeMode.DARK,
                             onClick = { ThemePreferenceStore.setThemeMode(context, AppThemeMode.DARK) },
                             modifier = Modifier.weight(1f),

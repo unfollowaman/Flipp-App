@@ -71,62 +71,117 @@ internal object PdfBoxScannerPdfSupport {
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ) {
         require(pages.isNotEmpty()) { "Add at least one page before exporting a PDF." }
+        PdfBoxEngineRuntime.checkNotInterrupted("Scanner PDF export interrupted")
 
         val a4Rect = PDRectangle(ScannerPdfEngine.A4_WIDTH_PT, ScannerPdfEngine.A4_HEIGHT_PT)
         val importedDocs = mutableMapOf<String, PDDocument>()
+        val stagedFile = File.createTempFile("flipp_scan_pdf_", ".pdf")
 
-        PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { dstDoc ->
-            val layerUtility = LayerUtility(dstDoc)
-            try {
-                val total = pages.size
-                pages.forEachIndexed { index, scannedPage ->
-                    val pdPage = PDPage(a4Rect)
-                    dstDoc.addPage(pdPage)
+        try {
+            PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { dstDoc ->
+                val layerUtility = LayerUtility(dstDoc)
+                try {
+                    val total = pages.size
+                    pages.forEachIndexed { index, scannedPage ->
+                        PdfBoxEngineRuntime.checkNotInterrupted("Scanner PDF export interrupted")
+                        val pdPage = PDPage(a4Rect)
+                        dstDoc.addPage(pdPage)
 
-                    PDPageContentStream(dstDoc, pdPage).use { cs ->
-                        val fittedRect = if (
-                            scannedPage.source is ScannedPageSource.ImportedPdfPage &&
-                            !scannedPage.requiresImageRasterization
-                        ) {
-                            drawVectorImportedPdfPage(
-                                layerUtility = layerUtility,
-                                cs = cs,
-                                source = scannedPage.source,
-                                rotationDegrees = scannedPage.normalizedRotation,
-                                docCache = importedDocs
-                            )
-                        } else {
-                            drawRasterizedPageOnA4(
-                                dstDoc = dstDoc,
-                                cs = cs,
-                                page = scannedPage,
-                                maxImageDimension = maxImageDimension
-                            )
+                        PDPageContentStream(dstDoc, pdPage).use { cs ->
+                            val fittedRect = if (
+                                scannedPage.source is ScannedPageSource.ImportedPdfPage &&
+                                !scannedPage.requiresImageRasterization
+                            ) {
+                                drawVectorImportedPdfPage(
+                                    layerUtility = layerUtility,
+                                    cs = cs,
+                                    source = scannedPage.source,
+                                    rotationDegrees = scannedPage.normalizedRotation,
+                                    docCache = importedDocs
+                                )
+                            } else {
+                                drawRasterizedPageOnA4(
+                                    dstDoc = dstDoc,
+                                    cs = cs,
+                                    page = scannedPage,
+                                    maxImageDimension = maxImageDimension
+                                )
+                            }
+
+                            if (scannedPage.annotations.hasAnnotations) {
+                                drawVectorAnnotations(
+                                    cs = cs,
+                                    rect = fittedRect,
+                                    strokes = scannedPage.annotations.strokes
+                                )
+                            }
                         }
+                        onProgress(index + 1, total)
+                    }
 
-                        if (scannedPage.annotations.hasAnnotations) {
-                            drawVectorAnnotations(
-                                cs = cs,
-                                rect = fittedRect,
-                                strokes = scannedPage.annotations.strokes
-                            )
+                    PdfBoxEngineRuntime.checkNotInterrupted("Scanner PDF export interrupted")
+                    PdfBoxEngineRuntime.runWithJpxCodecGuard {
+                        dstDoc.save(stagedFile)
+                    }
+                } finally {
+                    importedDocs.values.forEach { srcDoc ->
+                        try {
+                            srcDoc.close()
+                        } catch (_: Exception) {
                         }
                     }
-                    onProgress(index + 1, total)
                 }
+            }
 
+            PdfBoxEngineRuntime.checkNotInterrupted("Scanner PDF export interrupted")
+            stagedFile.inputStream().use { input ->
                 val bufferedOut = outputStream.buffered()
-                PdfBoxEngineRuntime.runWithJpxCodecGuard {
-                    dstDoc.save(bufferedOut)
-                }
+                PdfBoxEngineRuntime.copyStreamInterruptibly(input, bufferedOut)
                 bufferedOut.flush()
-            } finally {
-                importedDocs.values.forEach { srcDoc ->
-                    try {
-                        srcDoc.close()
-                    } catch (_: Exception) {
+            }
+        } finally {
+            if (stagedFile.exists()) {
+                stagedFile.delete()
+            }
+        }
+    }
+
+    fun applySearchableTextLayersToPdf(
+        sourcePdf: File,
+        destinationPdf: File,
+        layers: List<com.example.ocr.SearchablePdfPageLayer>
+    ) {
+        PdfBoxEngineRuntime.checkNotInterrupted("Searchable PDF overlay interrupted")
+        if (layers.isEmpty()) {
+            sourcePdf.copyTo(destinationPdf, overwrite = true)
+            return
+        }
+        val stagedFile = File.createTempFile("flipp_scan_ocr_", ".pdf", destinationPdf.parentFile)
+        try {
+            PdfBoxEngineRuntime.runWithJpxCodecGuard {
+                PDDocument.load(sourcePdf, MemoryUsageSetting.setupTempFileOnly()).use { doc ->
+                    layers.forEach { layer ->
+                        PdfBoxEngineRuntime.checkNotInterrupted("Searchable PDF overlay interrupted")
+                        val pageIdx = layer.pageNumber - 1
+                        if (pageIdx in 0 until doc.numberOfPages && layer.lines.isNotEmpty()) {
+                            com.example.ocr.PdfBoxSearchableTextOverlay.appendInvisibleTextLayer(
+                                document = doc,
+                                page = doc.getPage(pageIdx),
+                                layer = layer
+                            )
+                        }
                     }
+                    PdfBoxEngineRuntime.checkNotInterrupted("Searchable PDF overlay interrupted")
+                    doc.save(stagedFile)
                 }
+            }
+            if (!stagedFile.renameTo(destinationPdf)) {
+                stagedFile.copyTo(destinationPdf, overwrite = true)
+                stagedFile.delete()
+            }
+        } finally {
+            if (stagedFile.exists()) {
+                stagedFile.delete()
             }
         }
     }

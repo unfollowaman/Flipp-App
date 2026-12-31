@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.runtime.Composable
@@ -12,6 +13,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
 import androidx.core.net.toUri
 import androidx.lifecycle.SavedStateHandle
@@ -28,6 +30,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 
 /**
@@ -40,6 +44,7 @@ import kotlin.coroutines.CoroutineContext
  * - Lightweight identifiers (recent session SAF file URIs/metadata and active tool stage metadata) are
  *   mirrored into [SavedStateHandle] so OS process death restores gracefully without fake infinite spinners.
  */
+val LocalRecordSessionFile = staticCompositionLocalOf<(Uri, Int?) -> Unit> { { _, _ -> } }
 class ToolSessionViewModel @JvmOverloads constructor(
     private val savedStateHandle: SavedStateHandle = SavedStateHandle()
 ) : ViewModel() {
@@ -89,11 +94,12 @@ class ToolSessionViewModel @JvmOverloads constructor(
     }
 
     fun addSessionFile(inspected: SessionInspectedFile) {
+        val normalized = inspected.copy(thumbnail = null)
         synchronized(lock) {
             val next = buildList {
-                add(inspected)
+                add(normalized)
                 _sessionFiles.value.forEach { existing ->
-                    if (existing.uri != inspected.uri) add(existing)
+                    if (existing.uri != normalized.uri) add(existing)
                 }
             }
             _sessionFiles.value = next
@@ -109,20 +115,57 @@ class ToolSessionViewModel @JvmOverloads constructor(
         }
     }
 
-    fun updateSessionFileThumbnail(uri: Uri, thumbnail: Bitmap) {
+    fun clearSessionFiles() {
         synchronized(lock) {
-            var changed = false
-            val next = _sessionFiles.value.map { file ->
-                if (file.uri == uri && file.thumbnail !== thumbnail) {
-                    changed = true
-                    file.copy(thumbnail = thumbnail)
-                } else {
-                    file
+            _sessionFiles.value = emptyList()
+            persistSessionFiles(emptyList())
+        }
+    }
+
+    fun recordSessionUri(
+        context: Context,
+        uri: Uri,
+        precomputedPageCount: Int? = null
+    ) {
+        val appContext = context.applicationContext
+        viewModelScope.launch(Dispatchers.IO) {
+            FileUtils.tryTakePersistableReadPermission(appContext, uri)
+            val entry = FileUtils.inspectSessionFile(
+                context = appContext,
+                uri = uri,
+                precomputedPageCount = precomputedPageCount
+            )
+            addSessionFile(entry)
+        }
+    }
+
+    fun pruneInaccessibleSessionFiles(context: Context) {
+        val appContext = context.applicationContext
+        val snapshot = synchronized(lock) { _sessionFiles.value }
+        if (snapshot.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val accessible = snapshot.filter { entry ->
+                FileUtils.isUriStillAccessible(appContext, entry.uri)
+            }
+            if (accessible.size != snapshot.size) {
+                val accessibleUris = accessible.mapTo(HashSet()) { it.uri }
+                synchronized(lock) {
+                    val filtered = _sessionFiles.value.filter { it.uri in accessibleUris }
+                    _sessionFiles.value = filtered
+                    persistSessionFiles(filtered)
                 }
             }
-            if (changed) {
-                _sessionFiles.value = next
-            }
+        }
+    }
+
+    fun updateSessionFileThumbnail(uri: Uri, thumbnail: Bitmap) {
+        if (!thumbnail.isRecycled) {
+            PdfBitmapCache.putThumbnailBitmap(
+                uri = uri,
+                pageIndex = 0,
+                maxThumbEdge = PdfBitmapCache.COMPACT_HUB_THUMB_EDGE,
+                bitmap = thumbnail
+            )
         }
     }
 
@@ -180,11 +223,7 @@ class ToolSessionViewModel @JvmOverloads constructor(
             val matchingBitmapKeys = bitmapStates.keys.filter { it.startsWith(prefix) }
             matchingBitmapKeys.forEach { key ->
                 bitmapStates.remove(key)?.let { holder ->
-                    val old = holder.value
                     holder.value = null
-                    if (old != null && !old.isRecycled) {
-                        old.recycle()
-                    }
                 }
             }
 
@@ -199,6 +238,12 @@ class ToolSessionViewModel @JvmOverloads constructor(
             }
         }
         cleanup?.invoke()
+    }
+
+    fun hasActiveProcessingWork(): Boolean = synchronized(lock) {
+        workflowHosts.values.any { host ->
+            host.stage == 3 && host.hasActiveJob
+        }
     }
 
     override fun onCleared() {
@@ -217,11 +262,7 @@ class ToolSessionViewModel @JvmOverloads constructor(
             textStates.clear()
 
             bitmapStates.values.forEach { holder ->
-                val bmp = holder.value
                 holder.value = null
-                if (bmp != null && !bmp.isRecycled) {
-                    bmp.recycle()
-                }
             }
             bitmapStates.clear()
 
@@ -330,6 +371,7 @@ class ToolWorkflowHost(
     private val lock = Any()
     private var runToken: Int = 0
     private var activeJob: Job? = null
+    private var activeCancelHook: (() -> Unit)? = null
 
     val currentRunToken: Int
         get() = synchronized(lock) { runToken }
@@ -353,25 +395,47 @@ class ToolWorkflowHost(
 
     fun isCurrentRun(token: Int): Boolean = synchronized(lock) { token == runToken }
 
-    fun cancelWorkOnly(): Int = synchronized(lock) {
-        runToken += 1
-        activeJob?.cancel()
-        activeJob = null
-        runToken
+    fun cancelWorkOnly(): Int {
+        val cancelHook: (() -> Unit)?
+        val nextToken: Int
+        synchronized(lock) {
+            runToken += 1
+            nextToken = runToken
+            cancelHook = activeCancelHook
+            activeCancelHook = null
+            activeJob?.cancel()
+            activeJob = null
+        }
+        runCatching { cancelHook?.invoke() }
+        return nextToken
     }
+
+    fun cancelProcessing(hasSelectedInput: Boolean) {
+        cancelWorkOnly()
+        progressController.reset()
+        errorMessage = ""
+        stage = if (hasSelectedInput) 2 else 1
+    }
+
+    suspend fun <T> runInterruptibleIo(block: () -> T): T = runInterruptible(Dispatchers.IO, block)
 
     fun launchWork(
         context: CoroutineContext = Dispatchers.IO,
+        onCancel: (() -> Unit)? = null,
         block: suspend CoroutineScope.(runToken: Int) -> Unit
     ): Int {
+        val previousHook: (() -> Unit)?
         val token: Int
         synchronized(lock) {
             token = ++runToken
+            previousHook = activeCancelHook
+            activeCancelHook = onCancel
             activeJob?.cancel()
             activeJob = scope.launch(context) {
                 block(token)
             }
         }
+        runCatching { previousHook?.invoke() }
         return token
     }
 

@@ -95,6 +95,7 @@ fun AddWatermarkScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val recordSessionFile = LocalRecordSessionFile.current
 
     val workflow = rememberToolWorkflowHost(
         toolKey = "add_watermark",
@@ -135,27 +136,34 @@ fun AddWatermarkScreen(
 
     LaunchedEffect(initialUri) {
         if (initialUri != null && fileName.isEmpty()) {
-            val (detectedPdf, resolvedName, resolvedSize, pages) = withContext(Dispatchers.IO) {
-                val name = FileUtils.getFileName(context, initialUri)
-                val mimeType = context.contentResolver.getType(initialUri)
-                val pdf = mimeType?.contains("pdf", ignoreCase = true) == true ||
-                    name.endsWith(".pdf", ignoreCase = true)
-                val size = FileUtils.getFileSizeString(context, initialUri)
-                val count = if (pdf) {
-                    try {
-                        PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1)
-                    } catch (_: Exception) {
-                        1
-                    }
-                } else {
-                    1
+            try {
+                val (detectedPdf, resolvedName, resolvedSize, pages) = withContext(Dispatchers.IO) {
+                    FileUtils.tryTakePersistableReadPermission(context, initialUri)
+                    val name = FileUtils.getFileName(context, initialUri)
+                    val mimeType = context.contentResolver.getType(initialUri)
+                    val pdf = mimeType?.contains("pdf", ignoreCase = true) == true ||
+                        name.endsWith(".pdf", ignoreCase = true)
+                    val size = FileUtils.getFileSizeString(context, initialUri)
+                    val count = if (pdf) PdfUtils.getPdfPageCount(context, initialUri).coerceAtLeast(1) else 1
+                    listOf(pdf, name, size, count)
                 }
-                listOf(pdf, name, size, count)
+                val isPdf = detectedPdf as Boolean
+                val pageCount = pages as Int
+                isPdfTarget = isPdf
+                fileName = resolvedName as String
+                fileSizeStr = resolvedSize as String?
+                totalPages = pageCount
+                recordSessionFile(initialUri, if (isPdf) pageCount else null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.e("AddWatermarkScreen", "Failed reading initial file", e)
+                errorMessage = PdfErrorMapper.fromThrowable(e).toUserMessage(
+                    passwordLockedMessage = "This PDF is password-protected. Unlock it first before adding a watermark.",
+                    fallbackMessage = "Could not open this file. Check that it is valid and unlocked."
+                )
+                stage = 5
             }
-            isPdfTarget = detectedPdf as Boolean
-            fileName = resolvedName as String
-            fileSizeStr = resolvedSize as String?
-            totalPages = pages as Int
         }
     }
 
@@ -187,27 +195,42 @@ fun AddWatermarkScreen(
                 selectedFileUriString = uri.toString()
 
                 workflow.launchWork { pickToken ->
-                    val resolvedName = FileUtils.getFileName(context, uri)
-                    val mimeType = context.contentResolver.getType(uri)
-                    val detectedPdf = mimeType?.contains("pdf", ignoreCase = true) == true ||
-                        resolvedName.endsWith(".pdf", ignoreCase = true)
-                    val resolvedSize = FileUtils.getFileSizeString(context, uri)
-                    val pages = try {
-                        if (detectedPdf) PdfUtils.getPdfPageCount(context, uri) else 1
+                    try {
+                        val (resolvedName, detectedPdf, resolvedSize, pages) = workflow.runInterruptibleIo {
+                            FileUtils.tryTakePersistableReadPermission(context, uri)
+                            val name = FileUtils.getFileName(context, uri)
+                            val mimeType = context.contentResolver.getType(uri)
+                            val pdf = mimeType?.contains("pdf", ignoreCase = true) == true ||
+                                name.endsWith(".pdf", ignoreCase = true)
+                            val size = FileUtils.getFileSizeString(context, uri)
+                            val count = if (pdf) PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1) else 1
+                            listOf(name, pdf, size, count)
+                        }
+                        val isPdf = detectedPdf as Boolean
+                        val pageCount = pages as Int
+                        withContext(Dispatchers.Main) {
+                            if (!workflow.isCurrentRun(pickToken)) return@withContext
+                            isPdfTarget = isPdf
+                            fileName = resolvedName as String
+                            fileSizeStr = resolvedSize as String?
+                            totalPages = pageCount
+                            previewPageIndex = 0
+                            recordSessionFile(uri, if (isPdf) pageCount else null)
+                            stage = 2
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         AppLogger.w("AddWatermarkScreen", "Failed reading file metadata", e)
-                        1
-                    }
-                    withContext(Dispatchers.Main) {
-                        if (!workflow.isCurrentRun(pickToken)) return@withContext
-                        isPdfTarget = detectedPdf
-                        fileName = resolvedName
-                        fileSizeStr = resolvedSize
-                        totalPages = pages
-                        previewPageIndex = 0
-                        stage = 2
+                        val mapped = PdfErrorMapper.fromThrowable(e).toUserMessage(
+                            passwordLockedMessage = "This PDF is password-protected. Unlock it first before adding a watermark.",
+                            fallbackMessage = "Could not open this file. Check that it is valid and unlocked."
+                        )
+                        withContext(Dispatchers.Main) {
+                            if (!workflow.isCurrentRun(pickToken)) return@withContext
+                            errorMessage = mapped
+                            stage = 5
+                        }
                     }
                 }
             }
@@ -234,6 +257,7 @@ fun AddWatermarkScreen(
                 destinationUri = uri,
                 successToast = "Watermarked PDF saved!",
                 failureToastPrefix = "Error saving",
+                onSavedUri = { savedUri -> recordSessionFile(savedUri, totalPages) },
                 onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share anytime." },
                 onMissingArtifact = { stage = if (selectedFileUri != null) 2 else 1 }
             )
@@ -250,6 +274,7 @@ fun AddWatermarkScreen(
                 destinationUri = uri,
                 successToast = "Watermarked image saved!",
                 failureToastPrefix = "Error saving",
+                onSavedUri = { savedUri -> recordSessionFile(savedUri, null) },
                 onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share anytime." },
                 onMissingArtifact = { stage = if (selectedFileUri != null) 2 else 1 }
             )
@@ -299,40 +324,42 @@ fun AddWatermarkScreen(
                 workflow.isCurrentRun(runToken) && stage == 3
             }
             try {
-                val artifact = if (isPdfSnapshot) {
-                    ScratchFileManager.createArtifact(context.cacheDir, "watermarked_pdf_", ".pdf") { fos ->
-                        PdfUtils.addWatermarkToPdf(
-                            context = context,
-                            pdfUri = uri,
-                            watermarkText = textSnapshot,
-                            opacity = opacitySnapshot,
-                            rotation = placementSnapshot.rotation,
-                            fontSize = fontSizeSnapshot,
-                            outputStream = fos,
-                            tiled = placementSnapshot.tiled,
-                            onProgress = reportProgress
-                        )
-                    }
-                } else {
-                    reportProgress(0.25f, "Decoding image...")
-                    val normalizedSize = (fontSizeSnapshot / 48f).coerceIn(0.35f, 2.5f)
-                    ScratchFileManager.createArtifact(context.cacheDir, "watermarked_img_", ".jpg") { fos ->
-                        reportProgress(0.55f, "Rendering watermark onto image...")
-                        ImageUtils.addWatermark(
-                            context = context,
-                            baseImageUri = uri,
-                            watermarkType = imageTypeSnapshot,
-                            watermarkText = textSnapshot,
-                            watermarkImageUri = logoUriSnapshot,
-                            position = imagePosSnapshot,
-                            opacity = opacitySnapshot,
-                            rotation = imageRotSnapshot,
-                            size = normalizedSize,
-                            colorStr = colorHexSnapshot,
-                            outputStream = fos,
-                            outputFormat = Bitmap.CompressFormat.JPEG
-                        )
-                        reportProgress(0.92f, "Finalizing watermarked image...")
+                val artifact = workflow.runInterruptibleIo {
+                    if (isPdfSnapshot) {
+                        ScratchFileManager.createArtifact(context.cacheDir, "watermarked_pdf_", ".pdf") { fos ->
+                            PdfUtils.addWatermarkToPdf(
+                                context = context,
+                                pdfUri = uri,
+                                watermarkText = textSnapshot,
+                                opacity = opacitySnapshot,
+                                rotation = placementSnapshot.rotation,
+                                fontSize = fontSizeSnapshot,
+                                outputStream = fos,
+                                tiled = placementSnapshot.tiled,
+                                onProgress = reportProgress
+                            )
+                        }
+                    } else {
+                        reportProgress(0.25f, "Decoding image...")
+                        val normalizedSize = (fontSizeSnapshot / 48f).coerceIn(0.35f, 2.5f)
+                        ScratchFileManager.createArtifact(context.cacheDir, "watermarked_img_", ".jpg") { fos ->
+                            reportProgress(0.55f, "Rendering watermark onto image...")
+                            ImageUtils.addWatermark(
+                                context = context,
+                                baseImageUri = uri,
+                                watermarkType = imageTypeSnapshot,
+                                watermarkText = textSnapshot,
+                                watermarkImageUri = logoUriSnapshot,
+                                position = imagePosSnapshot,
+                                opacity = opacitySnapshot,
+                                rotation = imageRotSnapshot,
+                                size = normalizedSize,
+                                colorStr = colorHexSnapshot,
+                                outputStream = fos,
+                                outputFormat = Bitmap.CompressFormat.JPEG
+                            )
+                            reportProgress(0.92f, "Finalizing watermarked image...")
+                        }
                     }
                 }
                 if (!workflow.isCurrentRun(runToken)) {
@@ -766,7 +793,9 @@ fun AddWatermarkScreen(
                         } else {
                             "Rendering watermark onto image locally"
                         }
-                    }
+                    },
+                    operationKey = workflow.currentRunToken,
+                    onCancel = { workflow.cancelProcessing(hasSelectedInput = selectedFileUri != null) }
                 )
             }
 
