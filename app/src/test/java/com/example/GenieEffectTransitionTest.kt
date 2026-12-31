@@ -13,6 +13,7 @@ import com.example.navigation.GenieAnchorRegistry
 import com.example.navigation.GenieMeshSolver
 import com.example.navigation.GenieRect
 import com.example.screens.RootTab
+import com.example.ui.theme.CandyYellow
 import com.example.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -134,10 +135,15 @@ class GenieEffectTransitionTest {
             verts.forEach { value ->
                 assertFalse("Vertex coordinate must be finite at p=$p", value.isNaN() || value.isInfinite())
             }
-            for (r in 0 until rows) {
-                val yCurr = verts[r * stride + 1]
-                val yNext = verts[(r + 1) * stride + 1]
-                assertTrue("Mesh Y must remain monotonic non-decreasing at p=$p, row=$r", yNext + 0.01f >= yCurr)
+            for (c in 0..cols) {
+                for (r in 0 until rows) {
+                    val yCurr = verts[r * stride + c * 2 + 1]
+                    val yNext = verts[(r + 1) * stride + c * 2 + 1]
+                    assertTrue(
+                        "Mesh Y must remain monotonic non-decreasing at p=$p, row=$r, col=$c ($yNext < $yCurr)",
+                        yNext + 0.01f >= yCurr
+                    )
+                }
             }
         }
 
@@ -151,6 +157,26 @@ class GenieEffectTransitionTest {
             )
             assertEquals("Final y must settle at nozzle centerY", centeredTabletNozzle.centerY, y, 0.5f)
         }
+    }
+
+    @Test
+    fun suctionMesh_crossRowBowing_pullsNozzleSideColumnsAheadOfFarEdge() {
+        val w = 1080f
+        val h = 2400f
+        val topLeftNozzle = GenieRect(left = 44f, top = 110f, right = 160f, bottom = 226f)
+        val cols = GenieMeshSolver.DEFAULT_COLS
+        val rows = GenieMeshSolver.DEFAULT_ROWS
+        val stride = (cols + 1) * 2
+
+        val midVerts = GenieMeshSolver.computeSuctionMesh(w, h, topLeftNozzle, rawProgress = 0.55f)
+        val sampleRow = (rows * 0.72f).toInt()
+        val nozzleSideY = midVerts[sampleRow * stride + 1]
+        val farSideY = midVerts[sampleRow * stride + cols * 2 + 1]
+
+        assertTrue(
+            "Nozzle-side column must lead upward ahead of far edge (nozzleY=$nozzleSideY, farY=$farSideY)",
+            nozzleSideY < farSideY - 8f
+        )
     }
 
     @Test
@@ -171,14 +197,21 @@ class GenieEffectTransitionTest {
             assertEquals(cardOrigin.centerY, startVerts[i + 1], 0.5f)
         }
 
-        // Mid-emergence: vertical shoot outpaces width uncurl while maintaining monotonic rows
+        // Mid-emergence: vertical shoot outpaces width uncurl while maintaining monotonic rows in every column
         assertTrue(
             GenieMeshSolver.enterVerticalExpandFraction(0.35f) >
                 GenieMeshSolver.enterWidthUncurlFraction(0.35f)
         )
-        val midVerts = GenieMeshSolver.computeReverseEmergenceMesh(w, h, cardOrigin, rawProgress = 0.35f)
-        for (r in 0 until rows) {
-            assertTrue(midVerts[(r + 1) * stride + 1] + 0.01f >= midVerts[r * stride + 1])
+        listOf(0.18f, 0.35f, 0.62f, 0.88f).forEach { p ->
+            val midVerts = GenieMeshSolver.computeReverseEmergenceMesh(w, h, cardOrigin, rawProgress = p)
+            for (c in 0..cols) {
+                for (r in 0 until rows) {
+                    assertTrue(
+                        "Reverse Y must stay monotonic at p=$p row=$r col=$c",
+                        midVerts[(r + 1) * stride + c * 2 + 1] + 0.01f >= midVerts[r * stride + c * 2 + 1]
+                    )
+                }
+            }
         }
 
         // Completion: settles cleanly into flat full viewport rectangle
@@ -193,6 +226,97 @@ class GenieEffectTransitionTest {
         assertEquals(h, endVerts[rows * stride + cols * 2 + 1], 0.01f)
     }
 
+    @Test
+    fun foldShadingColors_transparentWhenFlat_andSoftlyDarkensPinchedEdgesMidWarp() {
+        val w = 1080f
+        val h = 2400f
+        val nozzle = GenieRect(left = 44f, top = 110f, right = 160f, bottom = 226f)
+        val cols = GenieMeshSolver.DEFAULT_COLS
+        val rows = GenieMeshSolver.DEFAULT_ROWS
+        val indices = GenieMeshSolver.computeTriangleIndices(cols, rows)
+        assertEquals(cols * rows * 6, indices.size)
+        val maxVertIndex = GenieMeshSolver.vertexCount(cols, rows) - 1
+        assertTrue(indices.all { it.toInt() in 0..maxVertIndex })
+
+        // Flat initial state -> shading colors stay completely transparent
+        val flatVerts = GenieMeshSolver.computeSuctionMesh(w, h, nozzle, rawProgress = 0f)
+        val flatColors = GenieMeshSolver.computeFoldShadingColors(
+            verts = flatVerts,
+            viewportWidth = w,
+            rawProgress = 0f,
+            direction = com.example.navigation.GenieDirection.SUCTION_TO_BACK_BUTTON,
+            isDarkTheme = false
+        )
+        assertTrue(flatColors.all { android.graphics.Color.alpha(it) == 0 })
+
+        // Mid-warp pinched funnel -> outer rim edge alpha > spine alpha, and capped softly
+        val midVerts = GenieMeshSolver.computeSuctionMesh(w, h, nozzle, rawProgress = 0.42f)
+        val midColorsLight = GenieMeshSolver.computeFoldShadingColors(
+            verts = midVerts,
+            viewportWidth = w,
+            rawProgress = 0.42f,
+            direction = com.example.navigation.GenieDirection.SUCTION_TO_BACK_BUTTON,
+            isDarkTheme = false
+        )
+        val midRow = rows / 2
+        val rowColorOffset = midRow * (cols + 1)
+        val leftRimAlpha = android.graphics.Color.alpha(midColorsLight[rowColorOffset])
+        val centerSpineColor = midColorsLight[rowColorOffset + cols / 2]
+        val rightRimAlpha = android.graphics.Color.alpha(midColorsLight[rowColorOffset + cols])
+
+        assertTrue("Left rim fold shading should be subtly darker than flat zero", leftRimAlpha in 8..90)
+        assertEquals(leftRimAlpha, rightRimAlpha)
+        assertTrue("Soft fold shading must stay subtle (< 100 alpha)", leftRimAlpha < 100)
+        assertTrue(
+            "Spine highlight should stay brighter or lighter than curved edge rim",
+            android.graphics.Color.red(centerSpineColor) >= android.graphics.Color.red(midColorsLight[rowColorOffset])
+        )
+    }
+
+    @Test
+    fun matchedCornerAndThroatBlend_progressSmoothlyBetweenCardScreenAndCircularNozzle() {
+        val cardRadiusPx = 48f
+        val backNozzle = GenieRect(left = 44f, top = 110f, right = 176f, bottom = 242f) // radius = 66px
+
+        // Reverse Genie starts at card's rounded-rect radius and settles at sharp full-bleed corners
+        val enterStartCorner = GenieMeshSolver.computeEnvelopeCornerRadiusPx(
+            direction = com.example.navigation.GenieDirection.EMERGE_FROM_CARD,
+            rawProgress = 0f,
+            anchorRect = backNozzle,
+            cardCornerRadiusPx = cardRadiusPx
+        )
+        val enterEndCorner = GenieMeshSolver.computeEnvelopeCornerRadiusPx(
+            direction = com.example.navigation.GenieDirection.EMERGE_FROM_CARD,
+            rawProgress = 1f,
+            anchorRect = backNozzle,
+            cardCornerRadiusPx = cardRadiusPx
+        )
+        assertEquals(cardRadiusPx, enterStartCorner, 0.01f)
+        assertEquals(0f, enterEndCorner, 0.01f)
+
+        // Forward Genie starts flat (0) and converges smoothly to circular nozzle radius (width / 2 = 66)
+        val exitStartCorner = GenieMeshSolver.computeEnvelopeCornerRadiusPx(
+            direction = com.example.navigation.GenieDirection.SUCTION_TO_BACK_BUTTON,
+            rawProgress = 0f,
+            anchorRect = backNozzle,
+            cardCornerRadiusPx = cardRadiusPx
+        )
+        val exitEndCorner = GenieMeshSolver.computeEnvelopeCornerRadiusPx(
+            direction = com.example.navigation.GenieDirection.SUCTION_TO_BACK_BUTTON,
+            rawProgress = 1f,
+            anchorRect = backNozzle,
+            cardCornerRadiusPx = cardRadiusPx
+        )
+        assertEquals(0f, exitStartCorner, 0.01f)
+        assertEquals(66f, exitEndCorner, 0.01f)
+
+        // Circular throat clip stays unobstructed early on (p <= 0.14) and locks firmly by Stage 2 (p >= 0.50)
+        assertEquals(0f, GenieMeshSolver.computeNozzleThroatBlend(0.10f), 0.001f)
+        assertTrue(GenieMeshSolver.computeNozzleThroatBlend(0.32f) in 0.25f..0.75f)
+        assertEquals(1f, GenieMeshSolver.computeNozzleThroatBlend(0.55f), 0.001f)
+    }
+
+
     // -------------------------------------------------------------------------
     // 2. Anchor Registry Lifecycle Tests
     // -------------------------------------------------------------------------
@@ -203,13 +327,20 @@ class GenieEffectTransitionTest {
         val compressRect = GenieRect(40f, 500f, 500f, 700f)
         registry.updateCardBounds("compress_pdf", compressRect)
         registry.armCardLaunch("compress_pdf")
+        assertEquals("compress_pdf", registry.popEvent?.first)
+        val firstPopToken = registry.popEvent?.second ?: 0
+        assertTrue(firstPopToken > 0)
 
         // Mismatched tool key returns null and clears the one-shot launch
         assertNull(registry.consumeArmedCardOrigin("merge_pdf"))
         assertNull(registry.consumeArmedCardOrigin("compress_pdf"))
 
-        registry.armCardLaunch("compress_pdf")
-        assertEquals(compressRect, registry.consumeArmedCardOrigin("compress_pdf"))
+        registry.armCardLaunch("compress_pdf", CandyYellow)
+        assertTrue((registry.popEvent?.second ?: 0) > firstPopToken)
+        val consumed = registry.consumeArmedCardLaunch("compress_pdf")
+        assertNotNull(consumed)
+        assertEquals(compressRect, consumed?.rect)
+        assertEquals(CandyYellow, consumed?.seedSurfaceColor)
         assertNull(registry.consumeArmedCardOrigin("compress_pdf"))
 
         // Token-scoped back button tracking: disposing older owner must not clear newer owner's bounds
@@ -276,9 +407,17 @@ class GenieEffectTransitionTest {
         composeTestRule.onNodeWithTag("genie_suction_overlay").assertExists()
         composeTestRule.onNodeWithText("One App.").assertExists()
 
+        // Complete the 380ms Forward Genie animation and verify Candy Lavender nozzle gulp ripple fires
+        composeTestRule.mainClock.advanceTimeBy(260L)
+        composeTestRule.mainClock.advanceTimeByFrame()
+        composeTestRule.onNodeWithTag("genie_suction_overlay").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("genie_nozzle_gulp_overlay").assertExists()
+
+        // Let the 230ms nozzle gulp ripple finish and self-clear
         composeTestRule.mainClock.autoAdvance = true
         composeTestRule.waitForIdle()
 
+        composeTestRule.onNodeWithTag("genie_nozzle_gulp_overlay").assertDoesNotExist()
         composeTestRule.onNodeWithTag("genie_suction_overlay").assertDoesNotExist()
         composeTestRule.onNodeWithText("One App.").assertExists()
         assertNull(navVm.uiState.value.currentDetail)
@@ -470,5 +609,74 @@ class GenieEffectTransitionTest {
         composeTestRule.onNodeWithTag("genie_suction_overlay").assertDoesNotExist()
         assertNull(navVm.uiState.value.currentDetail)
         assertEquals(RootTab.TOOLS, navVm.uiState.value.selectedTab)
+    }
+
+    @Test
+    fun midFlightInterruption_reversesReverseGenieSmoothlyOnBack_andDrainsExitOnRapidCardTap() {
+        val navVm = FlippNavigationViewModel(SavedStateHandle())
+        val sessionVm = ToolSessionViewModel(SavedStateHandle())
+
+        composeTestRule.setContent {
+            MyApplicationTheme(darkTheme = false) {
+                MainApp(
+                    navViewModel = navVm,
+                    toolSessionViewModel = sessionVm
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // 1. Interrupt Reverse Genie mid-flight via Back -> smoothly reverses into tapped card
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.onNodeWithTag("tool_card_compress_pdf").performClick()
+        composeTestRule.mainClock.advanceTimeByFrame()
+        composeTestRule.mainClock.advanceTimeByFrame()
+        composeTestRule.mainClock.advanceTimeBy(150L)
+
+        composeTestRule.onNodeWithTag("genie_reverse_overlay").assertExists()
+
+        composeTestRule.runOnUiThread {
+            composeTestRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeTestRule.mainClock.advanceTimeByFrame()
+        composeTestRule.mainClock.advanceTimeBy(40L)
+
+        // Overlay seamlessly switched into smooth reversal while restoring Home shell immediately
+        composeTestRule.onNodeWithTag("genie_reverse_overlay").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("genie_suction_overlay").assertExists()
+        composeTestRule.onNodeWithText("One App.").assertExists()
+        assertNull(navVm.uiState.value.currentDetail)
+
+        composeTestRule.mainClock.autoAdvance = true
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("genie_suction_overlay").assertDoesNotExist()
+
+        // 2. Open Compress PDF cleanly, exit via Back, and tap Merge PDFs mid-exit
+        composeTestRule.onNodeWithTag("tool_card_compress_pdf").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("tool_back_button").assertExists()
+
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.onNodeWithTag("tool_back_button").performClick()
+        composeTestRule.mainClock.advanceTimeByFrame()
+        composeTestRule.mainClock.advanceTimeByFrame()
+        composeTestRule.mainClock.advanceTimeBy(110L)
+        composeTestRule.onNodeWithTag("genie_suction_overlay").assertExists()
+
+        // Rapidly tap another tool card while Forward Genie is still draining into top-left nozzle
+        composeTestRule.onNodeWithTag("tool_card_merge_pdf").performClick()
+        composeTestRule.mainClock.advanceTimeByFrame()
+        composeTestRule.mainClock.advanceTimeByFrame()
+        composeTestRule.mainClock.advanceTimeBy(40L)
+
+        // Both the fast-draining suction tail and the newly emerging card coexist without cutting off
+        composeTestRule.onNodeWithTag("genie_draining_overlay").assertExists()
+        composeTestRule.onNodeWithTag("genie_reverse_overlay").assertExists()
+
+        composeTestRule.mainClock.autoAdvance = true
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("genie_draining_overlay").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("genie_reverse_overlay").assertDoesNotExist()
+        assertEquals("merge_pdf", navVm.uiState.value.currentToolKey)
     }
 }

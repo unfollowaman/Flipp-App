@@ -61,11 +61,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.intent.IncomingFileRequest
 import com.example.intent.IntentIntakeParser
 import com.example.navigation.ActiveGenieTransition
+import com.example.navigation.ActiveNozzleGulp
 import com.example.navigation.FlippDestination
 import com.example.navigation.FlippNavigationViewModel
 import com.example.navigation.GenieAnchorRegistry
 import com.example.navigation.GenieDirection
 import com.example.navigation.GenieMeshCanvasOverlay
+import com.example.navigation.GenieNozzleGulpOverlay
+import com.example.navigation.GeniePlaybackTracker
 import com.example.navigation.GenieRect
 import com.example.navigation.LocalGenieAnchorRegistry
 import com.example.navigation.LocalHostedInFlippNav
@@ -88,11 +91,13 @@ import com.example.screens.RootTab
 import com.example.screens.SettingsScreen
 import com.example.screens.ToolsDirectoryScreen
 import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.FlippMotion
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.ThemePreferenceStore
 import com.example.ui.theme.rememberPrefersReducedMotion
 import com.example.ui.theme.resolveIsDarkTheme
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -220,8 +225,13 @@ fun MainApp(
     var lastProcessedIntentToken by rememberSaveable { mutableIntStateOf(0) }
 
     var activeGenieTransition by remember { mutableStateOf<ActiveGenieTransition?>(null) }
+    var drainingExitTransition by remember { mutableStateOf<ActiveGenieTransition?>(null) }
     var reverseGeniePending by remember { mutableStateOf<ReverseGeniePending?>(null) }
+    var activeNozzleGulp by remember { mutableStateOf<ActiveNozzleGulp?>(null) }
+    val geniePlaybackTracker = remember { GeniePlaybackTracker() }
+    val drainingPlaybackTracker = remember { GeniePlaybackTracker() }
     var nextGenieToken by remember { mutableIntStateOf(1) }
+    var nextGulpToken by remember { mutableIntStateOf(1) }
     var suppressRootNavTransition by remember { mutableStateOf(false) }
     var isExitCaptureInFlight by remember { mutableStateOf(false) }
 
@@ -231,6 +241,10 @@ fun MainApp(
                 if (!bmp.isRecycled) bmp.recycle()
             }
             activeGenieTransition = null
+            drainingExitTransition?.bitmap?.let { bmp ->
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+            drainingExitTransition = null
         }
     }
 
@@ -267,7 +281,12 @@ fun MainApp(
             anchorRect = pending.anchorRect,
             bitmap = captured,
             fallbackSurfaceColor = detailSurfaceColor,
-            fallbackBorderColor = detailBorderColor
+            fallbackBorderColor = detailBorderColor,
+            seedSurfaceColor = pending.seedSurfaceColor,
+            screenKey = pending.screenKey,
+            initialProgress = 0f,
+            targetProgress = 1f,
+            durationMs = FlippMotion.GenieDurationMs
         )
         reverseGeniePending = null
     }
@@ -320,37 +339,105 @@ fun MainApp(
     }
 
     val attemptCloseTopDetail: () -> Unit = {
-        val fromBackButton = genieRegistry.consumeBackButtonExit()
-        val nozzleRect = if (fromBackButton) {
-            genieRegistry.backButtonBounds ?: defaultTopLeftBackFallbackRect(
-                density = density.density,
-                topInsetPx = topStatusInsetPx
-            )
-        } else {
-            null
+        val inFlightReverse = activeGenieTransition?.takeIf {
+            it.direction == GenieDirection.EMERGE_FROM_CARD &&
+                it.targetProgress > it.initialProgress
         }
-        if (toolSessionViewModel.hasActiveProcessingWork()) {
-            pendingCancelWorkGenieNozzle = nozzleRect
-            showCancelActiveWorkDialog = true
+        val pendingReverse = reverseGeniePending
+        if (!reducedMotion && inFlightReverse != null && !toolSessionViewModel.hasActiveProcessingWork()) {
+            genieRegistry.clearBackButtonExit()
+            val liveProgress = (geniePlaybackTracker.progressFor(inFlightReverse.token)
+                ?: inFlightReverse.initialProgress).coerceIn(0.06f, 0.98f)
+            val reverseMs = (FlippMotion.GenieDurationMs * liveProgress)
+                .roundToInt()
+                .coerceIn(95, FlippMotion.GenieDurationMs)
+            reverseGeniePending = null
+            suppressRootNavTransition = true
+            // Keep existing bitmap alive and reverse smoothly back into the origin card
+            activeGenieTransition = inFlightReverse.copy(
+                token = nextGenieToken++,
+                initialProgress = liveProgress,
+                targetProgress = 0f,
+                durationMs = reverseMs
+            )
+            closeTopDetail()
+        } else if (pendingReverse != null && !toolSessionViewModel.hasActiveProcessingWork()) {
+            genieRegistry.clearBackButtonExit()
+            reverseGeniePending = null
+            suppressRootNavTransition = true
+            closeTopDetail()
         } else {
-            commitDetailExit(nozzleRect)
+            val fromBackButton = genieRegistry.consumeBackButtonExit()
+            val nozzleRect = if (fromBackButton) {
+                genieRegistry.backButtonBounds ?: defaultTopLeftBackFallbackRect(
+                    density = density.density,
+                    topInsetPx = topStatusInsetPx
+                )
+            } else {
+                null
+            }
+            if (toolSessionViewModel.hasActiveProcessingWork()) {
+                pendingCancelWorkGenieNozzle = nozzleRect
+                showCancelActiveWorkDialog = true
+            } else {
+                commitDetailExit(nozzleRect)
+            }
         }
     }
 
     val openTool: (String) -> Unit = { key ->
-        val cardOrigin = genieRegistry.consumeArmedCardOrigin(key)
+        val armedLaunch = genieRegistry.consumeArmedCardLaunch(key)
+        val cardOrigin = armedLaunch?.rect
         genieRegistry.clearBackButtonExit()
+        activeNozzleGulp = null
         if (!reducedMotion && cardOrigin != null) {
-            activeGenieTransition?.bitmap?.let { old ->
-                if (!old.isRecycled) old.recycle()
+            val active = activeGenieTransition
+            if (active != null &&
+                active.direction == GenieDirection.EMERGE_FROM_CARD &&
+                active.targetProgress < active.initialProgress &&
+                active.screenKey == key
+            ) {
+                // Smoothly resume forward emergence from live reversal progress for the same card
+                val currentP = (geniePlaybackTracker.progressFor(active.token)
+                    ?: active.initialProgress).coerceIn(0.04f, 0.95f)
+                val resumeMs = (FlippMotion.GenieDurationMs * (1f - currentP))
+                    .roundToInt()
+                    .coerceIn(85, FlippMotion.GenieDurationMs)
+                reverseGeniePending = null
+                suppressRootNavTransition = true
+                activeGenieTransition = active.copy(
+                    token = nextGenieToken++,
+                    initialProgress = currentP,
+                    targetProgress = 1f,
+                    durationMs = resumeMs
+                )
+            } else {
+                if (active != null) {
+                    // Drain any in-flight plume cleanly to its destination instead of cutting off mid-air
+                    val liveP = (geniePlaybackTracker.progressFor(active.token)
+                        ?: active.initialProgress).coerceIn(0f, 1f)
+                    val targetP = active.targetProgress
+                    val remainingFrac = kotlin.math.abs(targetP - liveP).coerceIn(0.08f, 1f)
+                    val drainMs = (140f * remainingFrac).roundToInt().coerceIn(60, 140)
+                    drainingExitTransition?.bitmap?.let { oldDrain ->
+                        if (!oldDrain.isRecycled && oldDrain !== active.bitmap) oldDrain.recycle()
+                    }
+                    drainingExitTransition = active.copy(
+                        token = nextGenieToken++,
+                        initialProgress = liveP,
+                        targetProgress = targetP,
+                        durationMs = drainMs
+                    )
+                    activeGenieTransition = null
+                }
+                suppressRootNavTransition = true
+                reverseGeniePending = ReverseGeniePending(
+                    token = nextGenieToken++,
+                    screenKey = key,
+                    anchorRect = cardOrigin,
+                    seedSurfaceColor = armedLaunch.seedSurfaceColor
+                )
             }
-            activeGenieTransition = null
-            suppressRootNavTransition = true
-            reverseGeniePending = ReverseGeniePending(
-                token = nextGenieToken++,
-                screenKey = key,
-                anchorRect = cardOrigin
-            )
         } else {
             suppressRootNavTransition = false
         }
@@ -446,12 +533,14 @@ fun MainApp(
         val isRootToOrFromDetailRunning =
             detailTransition.currentState == null || detailTransition.targetState == null
         val isReverseGenieCoveringDetail = reverseGeniePending != null ||
-            activeGenieTransition?.direction == GenieDirection.EMERGE_FROM_CARD
+            (activeGenieTransition?.direction == GenieDirection.EMERGE_FROM_CARD &&
+                activeGenieTransition?.let { it.targetProgress > it.initialProgress } == true)
         val showLiveShellBackdrop = navState.currentDetail == null ||
             isRootToOrFromDetailRunning ||
             predictiveBackProgress > 0.001f ||
             reverseGeniePending != null ||
-            activeGenieTransition != null
+            activeGenieTransition != null ||
+            drainingExitTransition != null
 
         Box(
             modifier = Modifier
@@ -565,16 +654,64 @@ fun MainApp(
                 }
             }
 
+            val currentDraining = drainingExitTransition
+            if (currentDraining != null) {
+                GenieMeshCanvasOverlay(
+                    transition = currentDraining,
+                    playbackTracker = drainingPlaybackTracker,
+                    testTagOverride = "genie_draining_overlay",
+                    onCompleted = { completedToken ->
+                        val draining = drainingExitTransition
+                        if (draining?.token == completedToken) {
+                            if (draining.direction == GenieDirection.SUCTION_TO_BACK_BUTTON && !reducedMotion) {
+                                activeNozzleGulp = ActiveNozzleGulp(
+                                    token = nextGulpToken++,
+                                    anchorRect = draining.anchorRect
+                                )
+                            }
+                            draining.bitmap?.let { bmp ->
+                                if (!bmp.isRecycled && bmp !== activeGenieTransition?.bitmap) {
+                                    bmp.recycle()
+                                }
+                            }
+                            drainingExitTransition = null
+                        }
+                    }
+                )
+            }
+
             val currentGenie = activeGenieTransition
             if (currentGenie != null) {
                 GenieMeshCanvasOverlay(
                     transition = currentGenie,
+                    playbackTracker = geniePlaybackTracker,
                     onCompleted = { completedToken ->
-                        if (activeGenieTransition?.token == completedToken) {
-                            activeGenieTransition?.bitmap?.let { bmp ->
-                                if (!bmp.isRecycled) bmp.recycle()
+                        val active = activeGenieTransition
+                        if (active?.token == completedToken) {
+                            if (active.direction == GenieDirection.SUCTION_TO_BACK_BUTTON && !reducedMotion) {
+                                activeNozzleGulp = ActiveNozzleGulp(
+                                    token = nextGulpToken++,
+                                    anchorRect = active.anchorRect
+                                )
+                            }
+                            active.bitmap?.let { bmp ->
+                                if (!bmp.isRecycled && bmp !== drainingExitTransition?.bitmap) {
+                                    bmp.recycle()
+                                }
                             }
                             activeGenieTransition = null
+                        }
+                    }
+                )
+            }
+
+            val currentGulp = activeNozzleGulp
+            if (currentGulp != null) {
+                GenieNozzleGulpOverlay(
+                    gulp = currentGulp,
+                    onCompleted = { completedToken ->
+                        if (activeNozzleGulp?.token == completedToken) {
+                            activeNozzleGulp = null
                         }
                     }
                 )

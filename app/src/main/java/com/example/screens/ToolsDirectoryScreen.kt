@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -313,6 +314,8 @@ private fun DirectoryToolCard(
     val isPressed by interactionSource.collectIsPressedAsState()
     val isFocused by interactionSource.collectIsFocusedAsState()
 
+    val cardSeedColor = lerp(colors.surfaceContainerLowest, colors.resolveCandyColor(tool.candyColor), 0.36f)
+
     CandyShadowSurface(
         modifier = modifier.trackGenieCardBounds(tool.screenKey),
         containerColor = colors.surfaceContainerLowest,
@@ -322,7 +325,7 @@ private fun DirectoryToolCard(
         shape = RoundedCornerShape(FlippRadius.Sm),
         interactionSource = interactionSource,
         onClick = {
-            genieRegistry?.armCardLaunch(tool.screenKey)
+            genieRegistry?.armCardLaunch(tool.screenKey, cardSeedColor)
             onClick()
         },
         onClickLabel = "Open ${tool.title} tool",

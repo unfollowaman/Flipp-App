@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -803,7 +804,7 @@ private fun QuickAccessToolCard(
         shape = RoundedCornerShape(FlippRadius.Sm),
         interactionSource = interactionSource,
         onClick = {
-            genieRegistry?.armCardLaunch(tool.screenKey)
+            genieRegistry?.armCardLaunch(tool.screenKey, cardColor)
             onClick()
         },
         onClickLabel = "Open ${tool.title} tool",
@@ -853,6 +854,8 @@ private fun PreviewToolTile(
     val isPressed by interactionSource.collectIsPressedAsState()
     val isFocused by interactionSource.collectIsFocusedAsState()
 
+    val tileSeedColor = lerp(colors.surfaceContainerLowest, colors.resolveCandyColor(tool.candyColor), 0.36f)
+
     CandyShadowSurface(
         modifier = modifier.trackGenieCardBounds(tool.screenKey),
         containerColor = colors.surfaceContainerLowest,
@@ -863,7 +866,7 @@ private fun PreviewToolTile(
         shape = RoundedCornerShape(FlippRadius.Sm),
         interactionSource = interactionSource,
         onClick = {
-            genieRegistry?.armCardLaunch(tool.screenKey)
+            genieRegistry?.armCardLaunch(tool.screenKey, tileSeedColor)
             onClick()
         },
         onClickLabel = "Open ${tool.title} tool",
