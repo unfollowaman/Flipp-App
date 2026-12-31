@@ -75,6 +75,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.AppLogger
+import com.example.navigation.LocalGenieAnchorRegistry
+import com.example.navigation.trackGenieBackButtonBounds
 import com.example.scanner.AutoCaptureStabilityTracker
 import com.example.scanner.DocumentEdgeDetector
 import com.example.scanner.DocumentQuad
@@ -204,6 +206,7 @@ private fun CameraPermissionGate(
     onOpenReview: () -> Unit
 ) {
     val colors = FlippTheme.colors
+    val genieRegistry = LocalGenieAnchorRegistry.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -221,7 +224,11 @@ private fun CameraPermissionGate(
             CandyIconButton(
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
                 contentDescription = "Back",
-                onClick = onBack,
+                onClick = {
+                    genieRegistry?.armBackButtonExit()
+                    onBack()
+                },
+                modifier = Modifier.trackGenieBackButtonBounds(),
                 testTag = "scanner_back_button"
             )
             if (pageCount > 0) {
@@ -349,6 +356,7 @@ private fun ScannerCameraActiveViewport(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val colors = FlippTheme.colors
+    val genieRegistry = LocalGenieAnchorRegistry.current
 
     var cameraUnavailableMessage by remember { mutableStateOf<String?>(null) }
     val imageCaptureRef = remember { mutableStateOf<ImageCapture?>(null) }
@@ -605,7 +613,11 @@ private fun ScannerCameraActiveViewport(
             CandyIconButton(
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
                 contentDescription = "Exit scanner",
-                onClick = onBack,
+                onClick = {
+                    genieRegistry?.armBackButtonExit()
+                    onBack()
+                },
+                modifier = Modifier.trackGenieBackButtonBounds(),
                 containerColor = colors.surfaceContainerLowest,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 testTag = "scanner_back_button"

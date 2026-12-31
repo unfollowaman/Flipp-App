@@ -80,6 +80,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.navigation.LocalGenieAnchorRegistry
+import com.example.navigation.trackGenieCardBounds
 import com.example.ui.components.CandyComicSpark
 import com.example.ui.components.CandyIconButton
 import com.example.ui.components.CandyIcons
@@ -783,6 +785,7 @@ private fun QuickAccessToolCard(
     modifier: Modifier = Modifier
 ) {
     val colors = FlippTheme.colors
+    val genieRegistry = LocalGenieAnchorRegistry.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val isFocused by interactionSource.collectIsFocusedAsState()
@@ -791,7 +794,7 @@ private fun QuickAccessToolCard(
     val cardInk = colors.onCandyColor(cardColor)
 
     CandyShadowSurface(
-        modifier = modifier,
+        modifier = modifier.trackGenieCardBounds(tool.screenKey),
         containerColor = cardColor,
         borderColor = MaterialTheme.colorScheme.outline,
         shadowColor = colors.shadow,
@@ -799,7 +802,10 @@ private fun QuickAccessToolCard(
         shadowOffsetY = 4.dp,
         shape = RoundedCornerShape(FlippRadius.Sm),
         interactionSource = interactionSource,
-        onClick = onClick,
+        onClick = {
+            genieRegistry?.armCardLaunch(tool.screenKey)
+            onClick()
+        },
         onClickLabel = "Open ${tool.title} tool",
         testTag = "tool_card_${tool.screenKey}"
     ) {
@@ -842,12 +848,13 @@ private fun PreviewToolTile(
     modifier: Modifier = Modifier
 ) {
     val colors = FlippTheme.colors
+    val genieRegistry = LocalGenieAnchorRegistry.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val isFocused by interactionSource.collectIsFocusedAsState()
 
     CandyShadowSurface(
-        modifier = modifier,
+        modifier = modifier.trackGenieCardBounds(tool.screenKey),
         containerColor = colors.surfaceContainerLowest,
         borderColor = MaterialTheme.colorScheme.outline,
         shadowColor = colors.shadowPink,
@@ -855,7 +862,10 @@ private fun PreviewToolTile(
         shadowOffsetY = FlippShadow.PinkLgY,
         shape = RoundedCornerShape(FlippRadius.Sm),
         interactionSource = interactionSource,
-        onClick = onClick,
+        onClick = {
+            genieRegistry?.armCardLaunch(tool.screenKey)
+            onClick()
+        },
         onClickLabel = "Open ${tool.title} tool",
         testTag = "tool_card_${tool.screenKey}"
     ) {

@@ -46,6 +46,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.FileUtils
 import com.example.LocalRecordSessionFile
 import com.example.R
+import com.example.navigation.LocalGenieAnchorRegistry
 import com.example.navigation.predictiveBackPreviewTransform
 import com.example.scanner.PdfScannerViewModel
 import com.example.scanner.PreparedExportResult
@@ -79,6 +80,7 @@ fun PdfScannerScreen(
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val recordSessionFile = LocalRecordSessionFile.current
+    val genieRegistry = LocalGenieAnchorRegistry.current
     val colors = FlippTheme.colors
 
     LaunchedEffect(context) {
@@ -135,13 +137,21 @@ fun PdfScannerScreen(
 
     fun handleBackPress() {
         if (uiState.isBusy) {
+            genieRegistry?.clearBackButtonExit()
             viewModel.cancelActiveWork()
             return
         }
         when (uiState.step) {
-            ScannerStep.PAGE_ANNOTATE -> viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW)
-            ScannerStep.EXPORT -> viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW)
+            ScannerStep.PAGE_ANNOTATE -> {
+                genieRegistry?.clearBackButtonExit()
+                viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW)
+            }
+            ScannerStep.EXPORT -> {
+                genieRegistry?.clearBackButtonExit()
+                viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW)
+            }
             ScannerStep.PAGE_EDIT -> {
+                genieRegistry?.clearBackButtonExit()
                 if (uiState.pages.isNotEmpty()) {
                     viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW)
                 } else {
@@ -158,9 +168,11 @@ fun PdfScannerScreen(
             }
             ScannerStep.CAMERA -> {
                 if (uiState.replacingPageId != null) {
+                    genieRegistry?.clearBackButtonExit()
                     viewModel.setPendingReplacePageForImport(null)
                     viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW)
                 } else if (uiState.hasUnsavedPages) {
+                    genieRegistry?.clearBackButtonExit()
                     viewModel.navigateToStep(ScannerStep.DOCUMENT_REVIEW)
                 } else {
                     viewModel.resetSession()
@@ -180,6 +192,7 @@ fun PdfScannerScreen(
     ) { progressFlow ->
         try {
             progressFlow.collect { backEvent ->
+                genieRegistry?.clearBackButtonExit()
                 predictiveSwipeEdgeLeft = backEvent.swipeEdge == BackEventCompat.EDGE_LEFT
                 predictiveBackProgress = backEvent.progress
             }
@@ -526,7 +539,10 @@ fun PdfScannerScreen(
     // Confirm Discard Session Dialog
     if (uiState.showDiscardDialog) {
         AlertDialog(
-            onDismissRequest = viewModel::dismissDiscardConfirmation,
+            onDismissRequest = {
+                genieRegistry?.clearBackButtonExit()
+                viewModel.dismissDiscardConfirmation()
+            },
             containerColor = colors.surfaceContainerLowest,
             titleContentColor = MaterialTheme.colorScheme.onSurface,
             textContentColor = colors.onSurfaceVariant,
@@ -558,7 +574,10 @@ fun PdfScannerScreen(
             dismissButton = {
                 CandyPillButton(
                     text = "Keep Editing",
-                    onClick = viewModel::dismissDiscardConfirmation,
+                    onClick = {
+                        genieRegistry?.clearBackButtonExit()
+                        viewModel.dismissDiscardConfirmation()
+                    },
                     containerColor = colors.surfaceContainerLow,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     visualHeight = 40.dp,

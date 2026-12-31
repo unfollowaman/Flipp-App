@@ -69,8 +69,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.navigation.LocalGenieAnchorRegistry
 import com.example.navigation.LocalHostedInFlippNav
 import com.example.navigation.predictiveBackPreviewTransform
+import com.example.navigation.trackGenieBackButtonBounds
 import com.example.ui.theme.DarkOnSurface
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippMotion
@@ -116,6 +118,7 @@ fun StitchToolScaffold(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = FlippTheme.colors
+    val genieRegistry = LocalGenieAnchorRegistry.current
     val reducedMotion = rememberPrefersReducedMotion()
     val hostedInNav = LocalHostedInFlippNav.current
     val currentOnBack by rememberUpdatedState(onBack)
@@ -126,6 +129,7 @@ fun StitchToolScaffold(
     PredictiveBackHandler(enabled = !hostedInNav) { progressFlow ->
         try {
             progressFlow.collect { backEvent ->
+                genieRegistry?.clearBackButtonExit()
                 standaloneSwipeLeft = backEvent.swipeEdge == BackEventCompat.EDGE_LEFT
                 standalonePredictiveProgress = backEvent.progress
             }
@@ -155,8 +159,8 @@ fun StitchToolScaffold(
             ) {
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
                         .widthIn(max = 600.dp)
+                        .fillMaxWidth()
                         .padding(
                             horizontal = FlippSpacing.PageMargin,
                             vertical = FlippSpacing.GutterMd
@@ -172,7 +176,11 @@ fun StitchToolScaffold(
                         CandyIconButton(
                             icon = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Go back",
-                            onClick = onBack,
+                            onClick = {
+                                genieRegistry?.armBackButtonExit()
+                                onBack()
+                            },
+                            modifier = Modifier.trackGenieBackButtonBounds(),
                             containerColor = colors.candyLavender,
                             contentColor = colors.onCandyLavender,
                             shadowOffset = FlippShadow.Sm,
@@ -265,8 +273,8 @@ fun StitchToolScaffold(
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
                             .widthIn(max = 600.dp)
+                            .fillMaxWidth()
                             .padding(
                                 start = FlippSpacing.PageMargin,
                                 end = FlippSpacing.PageMargin,
@@ -289,8 +297,8 @@ fun StitchToolScaffold(
             contentAlignment = Alignment.TopCenter
         ) {
             val columnModifier = Modifier
-                .fillMaxWidth()
                 .widthIn(max = 600.dp)
+                .fillMaxWidth()
                 .then(
                     if (scrollable) {
                         Modifier

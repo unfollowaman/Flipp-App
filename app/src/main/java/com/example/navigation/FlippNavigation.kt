@@ -2,6 +2,8 @@ package com.example.navigation
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -337,8 +339,12 @@ val LocalHostedInFlippNav = staticCompositionLocalOf { false }
  */
 fun flippDestinationTransform(
     direction: NavigationDirection,
-    reducedMotion: Boolean
+    reducedMotion: Boolean,
+    instantSnap: Boolean = false
 ): ContentTransform {
+    if (instantSnap) {
+        return EnterTransition.None togetherWith ExitTransition.None
+    }
     if (reducedMotion) {
         return fadeIn(animationSpec = tween(durationMillis = 0)) togetherWith
             fadeOut(animationSpec = tween(durationMillis = 0))

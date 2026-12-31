@@ -48,6 +48,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.navigation.LocalGenieAnchorRegistry
+import com.example.navigation.trackGenieBackButtonBounds
 import com.example.scanner.ScannedPage
 import com.example.scanner.ScannedPageSource
 import com.example.ui.components.CandyComicSpark
@@ -87,6 +89,7 @@ fun DocumentReviewView(
     onProceedToExport: () -> Unit
 ) {
     val colors = FlippTheme.colors
+    val genieRegistry = LocalGenieAnchorRegistry.current
 
     Column(
         modifier = Modifier
@@ -107,7 +110,11 @@ fun DocumentReviewView(
             CandyIconButton(
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
                 contentDescription = "Back",
-                onClick = onBack,
+                onClick = {
+                    genieRegistry?.armBackButtonExit()
+                    onBack()
+                },
+                modifier = Modifier.trackGenieBackButtonBounds(),
                 testTag = "review_back_button"
             )
             Row(

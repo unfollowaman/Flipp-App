@@ -89,6 +89,7 @@ object FlippMotion {
     const val ProgressDurationMs: Int = 250
     const val SheetEnterDurationMs: Int = 240
     const val SheetExitDurationMs: Int = 160
+    const val GenieDurationMs: Int = 380
 
     val PressSnapEasing: Easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
     val SheetEnterEasing: Easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)

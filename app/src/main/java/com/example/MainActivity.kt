@@ -14,11 +14,14 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -26,17 +29,28 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -46,11 +60,19 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.intent.IncomingFileRequest
 import com.example.intent.IntentIntakeParser
+import com.example.navigation.ActiveGenieTransition
 import com.example.navigation.FlippDestination
 import com.example.navigation.FlippNavigationViewModel
+import com.example.navigation.GenieAnchorRegistry
+import com.example.navigation.GenieDirection
+import com.example.navigation.GenieMeshCanvasOverlay
+import com.example.navigation.GenieRect
+import com.example.navigation.LocalGenieAnchorRegistry
 import com.example.navigation.LocalHostedInFlippNav
 import com.example.navigation.NavigationDirection
 import com.example.navigation.PredictiveBackBackdropScrim
+import com.example.navigation.ReverseGeniePending
+import com.example.navigation.defaultTopLeftBackFallbackRect
 import com.example.navigation.flippDestinationTransform
 import com.example.navigation.predictiveBackPreviewTransform
 import com.example.scanner.ui.PdfScannerScreen
@@ -74,6 +96,7 @@ import com.example.ui.theme.resolveIsDarkTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 val PAGE_NUM_POSITIONS_LIST = listOf(
     Pair("top-left", "Top Left"),
@@ -178,13 +201,38 @@ fun MainApp(
     val reducedMotion = rememberPrefersReducedMotion()
     val tabStateHolder = rememberSaveableStateHolder()
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val hostView = LocalView.current
+    val isHardwareAccelerated = hostView.isHardwareAccelerated
+    val topStatusInsetPx = WindowInsets.statusBars.getTop(density).toFloat()
     val appContext = remember(context) { context.applicationContext }
+    val coroutineScope = rememberCoroutineScope()
+    val genieRegistry = remember { GenieAnchorRegistry() }
+    val detailCaptureLayer = rememberGraphicsLayer()
+    val detailSurfaceColor = MaterialTheme.colorScheme.background
+    val detailBorderColor = MaterialTheme.colorScheme.outline
 
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
     var predictiveSwipeEdgeLeft by remember { mutableStateOf(true) }
     var showCancelActiveWorkDialog by remember { mutableStateOf(false) }
+    var pendingCancelWorkGenieNozzle by remember { mutableStateOf<GenieRect?>(null) }
     var activeIncomingRequest by remember { mutableStateOf<IncomingFileRequest?>(null) }
     var lastProcessedIntentToken by rememberSaveable { mutableIntStateOf(0) }
+
+    var activeGenieTransition by remember { mutableStateOf<ActiveGenieTransition?>(null) }
+    var reverseGeniePending by remember { mutableStateOf<ReverseGeniePending?>(null) }
+    var nextGenieToken by remember { mutableIntStateOf(1) }
+    var suppressRootNavTransition by remember { mutableStateOf(false) }
+    var isExitCaptureInFlight by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            activeGenieTransition?.bitmap?.let { bmp ->
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+            activeGenieTransition = null
+        }
+    }
 
     LaunchedEffect(incomingIntentToken, incomingIntent) {
         if (incomingIntentToken > lastProcessedIntentToken && incomingIntent != null) {
@@ -206,6 +254,24 @@ fun MainApp(
         toolSessionViewModel.pruneInaccessibleSessionFiles(appContext)
     }
 
+    LaunchedEffect(reverseGeniePending?.token) {
+        val pending = reverseGeniePending ?: return@LaunchedEffect
+        withFrameNanos { }
+        val captured = captureLayerBitmapSafe(detailCaptureLayer, isHardwareAccelerated)
+        activeGenieTransition?.bitmap?.let { old ->
+            if (!old.isRecycled) old.recycle()
+        }
+        activeGenieTransition = ActiveGenieTransition(
+            token = pending.token,
+            direction = GenieDirection.EMERGE_FROM_CARD,
+            anchorRect = pending.anchorRect,
+            bitmap = captured,
+            fallbackSurfaceColor = detailSurfaceColor,
+            fallbackBorderColor = detailBorderColor
+        )
+        reverseGeniePending = null
+    }
+
     val recordSessionFile: (Uri, Int?) -> Unit = remember(toolSessionViewModel, appContext) {
         { uri, pageCount ->
             toolSessionViewModel.recordSessionUri(appContext, uri, pageCount)
@@ -220,42 +286,103 @@ fun MainApp(
         }
     }
 
-    val attemptCloseTopDetail: () -> Unit = remember(toolSessionViewModel, closeTopDetail) {
-        {
-            if (toolSessionViewModel.hasActiveProcessingWork()) {
-                showCancelActiveWorkDialog = true
-            } else {
-                closeTopDetail()
+    val commitDetailExit: (GenieRect?) -> Unit = { nozzleRect ->
+        if (!reducedMotion && nozzleRect != null) {
+            if (!isExitCaptureInFlight) {
+                isExitCaptureInFlight = true
+                val transitionToken = nextGenieToken++
+                coroutineScope.launch {
+                    try {
+                        val captured = captureLayerBitmapSafe(detailCaptureLayer, isHardwareAccelerated)
+                        activeGenieTransition?.bitmap?.let { old ->
+                            if (!old.isRecycled) old.recycle()
+                        }
+                        suppressRootNavTransition = true
+                        reverseGeniePending = null
+                        activeGenieTransition = ActiveGenieTransition(
+                            token = transitionToken,
+                            direction = GenieDirection.SUCTION_TO_BACK_BUTTON,
+                            anchorRect = nozzleRect,
+                            bitmap = captured,
+                            fallbackSurfaceColor = detailSurfaceColor,
+                            fallbackBorderColor = detailBorderColor
+                        )
+                        closeTopDetail()
+                    } finally {
+                        isExitCaptureInFlight = false
+                    }
+                }
             }
+        } else {
+            suppressRootNavTransition = false
+            closeTopDetail()
         }
     }
 
-    val openTool: (String) -> Unit = remember(navViewModel, toolSessionViewModel) {
-        { key ->
-            navViewModel.openTool(key) { clearedKeys ->
-                clearedKeys.forEach(toolSessionViewModel::clearTool)
-            }
+    val attemptCloseTopDetail: () -> Unit = {
+        val fromBackButton = genieRegistry.consumeBackButtonExit()
+        val nozzleRect = if (fromBackButton) {
+            genieRegistry.backButtonBounds ?: defaultTopLeftBackFallbackRect(
+                density = density.density,
+                topInsetPx = topStatusInsetPx
+            )
+        } else {
+            null
+        }
+        if (toolSessionViewModel.hasActiveProcessingWork()) {
+            pendingCancelWorkGenieNozzle = nozzleRect
+            showCancelActiveWorkDialog = true
+        } else {
+            commitDetailExit(nozzleRect)
         }
     }
 
-    val openToolForFile: (String, Uri) -> Unit = remember(navViewModel, toolSessionViewModel) {
+    val openTool: (String) -> Unit = { key ->
+        val cardOrigin = genieRegistry.consumeArmedCardOrigin(key)
+        genieRegistry.clearBackButtonExit()
+        if (!reducedMotion && cardOrigin != null) {
+            activeGenieTransition?.bitmap?.let { old ->
+                if (!old.isRecycled) old.recycle()
+            }
+            activeGenieTransition = null
+            suppressRootNavTransition = true
+            reverseGeniePending = ReverseGeniePending(
+                token = nextGenieToken++,
+                screenKey = key,
+                anchorRect = cardOrigin
+            )
+        } else {
+            suppressRootNavTransition = false
+        }
+        navViewModel.openTool(key) { clearedKeys ->
+            clearedKeys.forEach(toolSessionViewModel::clearTool)
+        }
+    }
+
+    val openToolForFile: (String, Uri) -> Unit = remember(navViewModel, toolSessionViewModel, genieRegistry) {
         { key, uri ->
+            genieRegistry.clearAllArmed()
+            suppressRootNavTransition = false
             navViewModel.openTool(key, uri.toString()) { clearedKeys ->
                 clearedKeys.forEach(toolSessionViewModel::clearTool)
             }
         }
     }
 
-    val openToolForUris: (String, List<Uri>) -> Unit = remember(navViewModel, toolSessionViewModel) {
+    val openToolForUris: (String, List<Uri>) -> Unit = remember(navViewModel, toolSessionViewModel, genieRegistry) {
         { key, uris ->
+            genieRegistry.clearAllArmed()
+            suppressRootNavTransition = false
             navViewModel.openToolWithUris(key, uris.map(Uri::toString)) { clearedKeys ->
                 clearedKeys.forEach(toolSessionViewModel::clearTool)
             }
         }
     }
 
-    val selectTab: (RootTab) -> Unit = remember(navViewModel, toolSessionViewModel) {
+    val selectTab: (RootTab) -> Unit = remember(navViewModel, toolSessionViewModel, genieRegistry) {
         { tab ->
+            genieRegistry.clearAllArmed()
+            suppressRootNavTransition = false
             navViewModel.selectTab(tab) { clearedKeys ->
                 clearedKeys.forEach(toolSessionViewModel::clearTool)
             }
@@ -271,6 +398,7 @@ fun MainApp(
     ) { progressFlow ->
         try {
             progressFlow.collect { backEvent ->
+                genieRegistry.clearBackButtonExit()
                 predictiveSwipeEdgeLeft = backEvent.swipeEdge == BackEventCompat.EDGE_LEFT
                 predictiveBackProgress = backEvent.progress
             }
@@ -290,6 +418,7 @@ fun MainApp(
     ) { progressFlow ->
         try {
             progressFlow.collect { backEvent ->
+                genieRegistry.clearBackButtonExit()
                 predictiveSwipeEdgeLeft = backEvent.swipeEdge == BackEventCompat.EDGE_LEFT
                 predictiveBackProgress = backEvent.progress
             }
@@ -300,66 +429,48 @@ fun MainApp(
         }
     }
 
-    CompositionLocalProvider(LocalRecordSessionFile provides recordSessionFile) {
-        AnimatedContent(
+    CompositionLocalProvider(
+        LocalRecordSessionFile provides recordSessionFile,
+        LocalGenieAnchorRegistry provides genieRegistry
+    ) {
+        val detailTransition = updateTransition(
             targetState = navState.currentDetail,
-            transitionSpec = {
-                flippDestinationTransform(navState.lastDirection, reducedMotion)
-            },
             label = "flippRootNavigator"
-        ) { activeDetail ->
-            if (activeDetail != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surface)
-                ) {
-                    // Only render the underlying shell surface while the user is actively dragging Predictive Back
-                    // so resting screens keep a clean single-screen semantics tree.
-                    if (predictiveBackProgress > 0.001f) {
-                        FlippShellContent(
-                            selectedTab = navState.selectedTab,
-                            tabStateHolder = tabStateHolder,
-                            reducedMotion = reducedMotion,
-                            sessionFiles = sessionFiles,
-                            onMenuClick = {},
-                            onTabSelected = {},
-                            onOpenTool = {},
-                            onOpenToolForFile = { _, _ -> },
-                            onFileInspected = {},
-                            onRemoveFile = {},
-                            onClearFiles = {},
-                            onThumbnailLoaded = { _, _ -> },
-                            onOpenLicenses = {}
-                        )
-                        PredictiveBackBackdropScrim(progress = predictiveBackProgress)
-                    }
+        )
+        LaunchedEffect(detailTransition.currentState, detailTransition.targetState) {
+            if (detailTransition.currentState == detailTransition.targetState) {
+                suppressRootNavTransition = false
+            }
+        }
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.surface)
-                            .predictiveBackPreviewTransform(
-                                progress = predictiveBackProgress,
-                                swipeEdgeLeft = predictiveSwipeEdgeLeft,
-                                reducedMotion = reducedMotion
-                            )
-                    ) {
-                        CompositionLocalProvider(LocalHostedInFlippNav provides true) {
-                            DetailDestinationContent(
-                                destination = activeDetail,
-                                onBack = attemptCloseTopDetail
-                            )
-                        }
-                    }
-                }
-            } else {
+        val isRootToOrFromDetailRunning =
+            detailTransition.currentState == null || detailTransition.targetState == null
+        val isReverseGenieCoveringDetail = reverseGeniePending != null ||
+            activeGenieTransition?.direction == GenieDirection.EMERGE_FROM_CARD
+        val showLiveShellBackdrop = navState.currentDetail == null ||
+            isRootToOrFromDetailRunning ||
+            predictiveBackProgress > 0.001f ||
+            reverseGeniePending != null ||
+            activeGenieTransition != null
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface)
+        ) {
+            if (showLiveShellBackdrop) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.surface)
                         .predictiveBackPreviewTransform(
-                            progress = if (navState.selectedTab != RootTab.HOME) predictiveBackProgress else 0f,
+                            progress = if (
+                                navState.currentDetail == null && navState.selectedTab != RootTab.HOME
+                            ) {
+                                predictiveBackProgress
+                            } else {
+                                0f
+                            },
                             swipeEdgeLeft = predictiveSwipeEdgeLeft,
                             reducedMotion = reducedMotion
                         )
@@ -383,13 +494,90 @@ fun MainApp(
                         onOpenLicenses = { openTool(FlippDestination.KEY_OPEN_SOURCE_LICENSES) }
                     )
 
-                    FlippQuickMenuSheet(
-                        visible = navState.isQuickMenuVisible,
-                        onNavigateTab = selectTab,
-                        onOpenTool = openTool,
-                        onDismiss = navViewModel::dismissQuickMenu
+                    if (navState.currentDetail == null) {
+                        FlippQuickMenuSheet(
+                            visible = navState.isQuickMenuVisible,
+                            onNavigateTab = selectTab,
+                            onOpenTool = openTool,
+                            onDismiss = navViewModel::dismissQuickMenu
+                        )
+                    }
+                }
+            }
+
+            if (navState.currentDetail != null && predictiveBackProgress > 0.001f) {
+                PredictiveBackBackdropScrim(progress = predictiveBackProgress)
+            }
+
+            detailTransition.AnimatedContent(
+                transitionSpec = {
+                    flippDestinationTransform(
+                        direction = navState.lastDirection,
+                        reducedMotion = reducedMotion,
+                        instantSnap = suppressRootNavTransition
                     )
                 }
+            ) { activeDetail ->
+                if (activeDetail != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .predictiveBackPreviewTransform(
+                                progress = predictiveBackProgress,
+                                swipeEdgeLeft = predictiveSwipeEdgeLeft,
+                                reducedMotion = reducedMotion
+                            )
+                            .drawWithContent {
+                                detailCaptureLayer.record {
+                                    this@drawWithContent.drawContent()
+                                }
+                                if (!isReverseGenieCoveringDetail) {
+                                    drawLayer(detailCaptureLayer)
+                                }
+                            }
+                            .then(
+                                if (isReverseGenieCoveringDetail) {
+                                    Modifier.pointerInput(activeDetail.routeId) {
+                                        awaitPointerEventScope {
+                                            while (true) {
+                                                awaitPointerEvent()
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(detailSurfaceColor)
+                        ) {
+                            CompositionLocalProvider(LocalHostedInFlippNav provides true) {
+                                DetailDestinationContent(
+                                    destination = activeDetail,
+                                    onBack = attemptCloseTopDetail
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val currentGenie = activeGenieTransition
+            if (currentGenie != null) {
+                GenieMeshCanvasOverlay(
+                    transition = currentGenie,
+                    onCompleted = { completedToken ->
+                        if (activeGenieTransition?.token == completedToken) {
+                            activeGenieTransition?.bitmap?.let { bmp ->
+                                if (!bmp.isRecycled) bmp.recycle()
+                            }
+                            activeGenieTransition = null
+                        }
+                    }
+                )
             }
         }
 
@@ -408,7 +596,10 @@ fun MainApp(
 
         if (showCancelActiveWorkDialog) {
             AlertDialog(
-                onDismissRequest = { showCancelActiveWorkDialog = false },
+                onDismissRequest = {
+                    pendingCancelWorkGenieNozzle = null
+                    showCancelActiveWorkDialog = false
+                },
                 modifier = Modifier.testTag("cancel_active_work_dialog"),
                 containerColor = FlippTheme.colors.surfaceContainerLowest,
                 titleContentColor = MaterialTheme.colorScheme.onSurface,
@@ -428,8 +619,10 @@ fun MainApp(
                 confirmButton = {
                     TextButton(
                         onClick = {
+                            val nozzle = pendingCancelWorkGenieNozzle
+                            pendingCancelWorkGenieNozzle = null
                             showCancelActiveWorkDialog = false
-                            closeTopDetail()
+                            commitDetailExit(nozzle)
                         },
                         modifier = Modifier.testTag("confirm_cancel_work_button")
                     ) {
@@ -441,7 +634,10 @@ fun MainApp(
                 },
                 dismissButton = {
                     TextButton(
-                        onClick = { showCancelActiveWorkDialog = false },
+                        onClick = {
+                            pendingCancelWorkGenieNozzle = null
+                            showCancelActiveWorkDialog = false
+                        },
                         modifier = Modifier.testTag("dismiss_cancel_work_button")
                     ) {
                         Text(stringResource(R.string.cancel_active_work_dismiss))
@@ -450,6 +646,24 @@ fun MainApp(
             )
         }
     }
+}
+
+private suspend fun captureLayerBitmapSafe(
+    layer: GraphicsLayer,
+    isHardwareAccelerated: Boolean
+): Bitmap? {
+    if (!isHardwareAccelerated) return null
+    return runCatching {
+        withTimeoutOrNull(64L) {
+            val imageBitmap = layer.toImageBitmap()
+            val androidBitmap = imageBitmap.asAndroidBitmap()
+            if (!androidBitmap.isRecycled && androidBitmap.width > 1 && androidBitmap.height > 1) {
+                androidBitmap
+            } else {
+                null
+            }
+        }
+    }.getOrNull()
 }
 
 @Composable

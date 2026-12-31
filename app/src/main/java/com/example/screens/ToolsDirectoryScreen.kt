@@ -45,6 +45,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.navigation.LocalGenieAnchorRegistry
+import com.example.navigation.trackGenieCardBounds
 import com.example.search.ToolSearchEngine
 import com.example.ui.components.CandyComicSpark
 import com.example.ui.components.CandyFilterChip
@@ -306,19 +308,23 @@ private fun DirectoryToolCard(
     modifier: Modifier = Modifier
 ) {
     val colors = FlippTheme.colors
+    val genieRegistry = LocalGenieAnchorRegistry.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val isFocused by interactionSource.collectIsFocusedAsState()
 
     CandyShadowSurface(
-        modifier = modifier,
+        modifier = modifier.trackGenieCardBounds(tool.screenKey),
         containerColor = colors.surfaceContainerLowest,
         borderColor = MaterialTheme.colorScheme.outline,
         shadowColor = colors.shadowPink,
         shadowOffset = FlippShadow.Pink,
         shape = RoundedCornerShape(FlippRadius.Sm),
         interactionSource = interactionSource,
-        onClick = onClick,
+        onClick = {
+            genieRegistry?.armCardLaunch(tool.screenKey)
+            onClick()
+        },
         onClickLabel = "Open ${tool.title} tool",
         testTag = "directory_tool_${tool.screenKey}"
     ) {
