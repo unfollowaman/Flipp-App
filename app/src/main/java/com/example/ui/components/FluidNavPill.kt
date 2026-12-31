@@ -1,17 +1,44 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -19,12 +46,30 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
-import kotlin.math.PI
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.example.ui.theme.FlippBorders
+import com.example.ui.theme.FlippMotion
+import com.example.ui.theme.FlippShadow
+import com.example.ui.theme.FlippSpacing
+import com.example.ui.theme.FlippTheme
+import com.example.ui.theme.rememberPrefersReducedMotion
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sign
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlin.math.tanh
 
@@ -541,3 +586,393 @@ internal fun DrawScope.drawFluidNavPill(
         )
     )
 }
+
+/**
+ * Descriptor for a single pill inside [CandyFluidChipRow].
+ */
+data class CandyFluidChipItem(
+    val label: String,
+    val selectedColor: Color? = null,
+    val selectedContentColor: Color? = null,
+    val testTag: String? = null
+)
+
+/**
+ * Computes auto-scroll target offset in pixels so [chipLeft..chipRight] plus [edgeMarginPx]
+ * and [shadowPx] stays comfortably inside `[scrollValue..scrollValue + viewportWidth]`,
+ * returning `null` if the chip is already clearly visible.
+ */
+internal fun computeChipAutoScrollTargetPx(
+    chipLeft: Float,
+    chipRight: Float,
+    viewportWidth: Float,
+    scrollValue: Float,
+    maxScrollValue: Int,
+    edgeMarginPx: Float,
+    shadowPx: Float
+): Int? {
+    if (viewportWidth <= 0f || maxScrollValue <= 0) return null
+    val chipWidth = (chipRight - chipLeft).coerceAtLeast(0f)
+    val desiredLeft = (chipLeft - edgeMarginPx).coerceAtLeast(0f)
+    val desiredRight = chipRight + shadowPx + edgeMarginPx
+    val viewLeft = scrollValue
+    val viewRight = scrollValue + viewportWidth
+
+    val rawTarget = when {
+        chipWidth + edgeMarginPx * 2f >= viewportWidth -> {
+            ((chipLeft + chipRight) * 0.5f - viewportWidth * 0.5f)
+        }
+        desiredLeft < viewLeft -> desiredLeft
+        desiredRight > viewRight -> desiredRight - viewportWidth
+        else -> return null
+    }
+    val clamped = rawTarget.roundToInt().coerceIn(0, maxScrollValue)
+    return if (clamped != scrollValue.roundToInt()) clamped else null
+}
+
+/**
+ * Horizontal selector pill row driven by the same asymmetric spring-damper [FluidNavPillSimulator]
+ * and liquid capsule deformation solver as Flipp's bottom navigation bar.
+ *
+ * Layering order:
+ * 1. Outlined white inactive capsules (`surfaceContainerLowest` + 2dp outline)
+ * 2. Sliding Candy fluid capsule (`drawFluidNavPill` + hard-offset Candy shadow)
+ * 3. Foreground >= 48dp accessible RadioButton touch targets & crisp contrast-blended labels
+ */
+@Composable
+fun CandyFluidChipRow(
+    items: List<CandyFluidChipItem>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    scrollable: Boolean = false,
+    equalWidth: Boolean = !scrollable,
+    horizontalSpacing: Dp = FlippSpacing.GutterSm,
+    chipHorizontalPadding: Dp = if (equalWidth) 10.dp else 16.dp,
+    chipVerticalPadding: Dp = 9.dp,
+    shadowOffset: Dp = FlippShadow.Sm,
+    defaultSelectedColor: Color = MaterialTheme.colorScheme.primary,
+    defaultSelectedContentColor: Color = MaterialTheme.colorScheme.onPrimary,
+    scrollState: ScrollState? = null,
+    rowTestTag: String? = null
+) {
+    if (items.isEmpty()) return
+
+    val colors = FlippTheme.colors
+    val outlineColor = MaterialTheme.colorScheme.outline
+    val inactiveFillColor = colors.surfaceContainerLowest
+    val unselectedContentColor = MaterialTheme.colorScheme.onSurface
+    val density = LocalDensity.current
+    val reducedMotion = rememberPrefersReducedMotion()
+
+    val safeSelectedIndex = selectedIndex.coerceIn(0, items.lastIndex)
+    val selectedItem = items[safeSelectedIndex]
+
+    val borderPx = with(density) { FlippBorders.Ui.toPx() }
+    val shadowPx = with(density) { shadowOffset.toPx() }
+    val velocityRefPx = with(density) { 420.dp.toPx() }
+    val edgeMarginPx = with(density) { 20.dp.toPx() }
+
+    val resolvedScrollState = if (scrollable) scrollState ?: rememberScrollState() else null
+    var viewportWidthPx by remember { mutableIntStateOf(0) }
+
+    var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val chipCoordsMap = remember { mutableStateMapOf<Int, LayoutCoordinates>() }
+    val chipBounds = remember { mutableStateMapOf<Int, Rect>() }
+    val chipPressScales = remember { mutableStateMapOf<Int, Float>() }
+
+    fun updateChipBound(index: Int, parent: LayoutCoordinates?, child: LayoutCoordinates?) {
+        if (parent != null && parent.isAttached && child != null && child.isAttached) {
+            val rect = parent.localBoundingBoxOf(child, clipBounds = false)
+            if (rect.width > 1f && rect.height > 1f && chipBounds[index] != rect) {
+                chipBounds[index] = rect
+            }
+        }
+    }
+
+    LaunchedEffect(items.size) {
+        val staleKeys = chipBounds.keys.filter { it >= items.size }
+        staleKeys.forEach {
+            chipBounds.remove(it)
+            chipCoordsMap.remove(it)
+            chipPressScales.remove(it)
+        }
+    }
+
+    val targetRect = chipBounds[safeSelectedIndex]
+    val fluidPillSimulator = rememberFluidNavPillState(
+        selectedIndex = safeSelectedIndex,
+        targetRect = targetRect,
+        reducedMotion = reducedMotion
+    )
+    val reusablePillPath = remember { Path() }
+
+    val targetFillColor = selectedItem.selectedColor ?: defaultSelectedColor
+    val animatedFillColor by animateColorAsState(
+        targetValue = targetFillColor,
+        animationSpec = if (reducedMotion) {
+            androidx.compose.animation.core.snap()
+        } else {
+            tween(durationMillis = FlippMotion.CardHoverDurationMs)
+        },
+        label = "fluidChipFillColor"
+    )
+
+    var selectedPressed by remember { mutableStateOf(false) }
+    LaunchedEffect(safeSelectedIndex) {
+        selectedPressed = false
+    }
+    val selectedPressShift by animateDpAsState(
+        targetValue = if (selectedPressed && shadowOffset > 0.dp) {
+            FlippMotion.PressTranslation.coerceAtMost(shadowOffset)
+        } else {
+            0.dp
+        },
+        animationSpec = FlippMotion.pressSnapDpSpec(reducedMotion),
+        label = "fluidChipSelectedPress"
+    )
+    val selectedPressShiftPx = with(density) { selectedPressShift.toPx() }
+
+    if (scrollable && resolvedScrollState != null) {
+        val hasTargetBounds = targetRect != null
+        val canScroll = resolvedScrollState.maxValue > 0
+        var lastAutoScrolledIndex by remember { mutableIntStateOf(safeSelectedIndex) }
+        LaunchedEffect(safeSelectedIndex, hasTargetBounds, viewportWidthPx, canScroll) {
+            val target = chipBounds[safeSelectedIndex] ?: return@LaunchedEffect
+            if (viewportWidthPx <= 0 || !canScroll) return@LaunchedEffect
+            val selectionChanged = safeSelectedIndex != lastAutoScrolledIndex
+            lastAutoScrolledIndex = safeSelectedIndex
+            if (!selectionChanged && safeSelectedIndex == 0 && resolvedScrollState.value == 0) {
+                return@LaunchedEffect
+            }
+            val scrollTarget = computeChipAutoScrollTargetPx(
+                chipLeft = target.left,
+                chipRight = target.right,
+                viewportWidth = viewportWidthPx.toFloat(),
+                scrollValue = resolvedScrollState.value.toFloat(),
+                maxScrollValue = resolvedScrollState.maxValue,
+                edgeMarginPx = edgeMarginPx,
+                shadowPx = shadowPx
+            )
+            if (scrollTarget != null) {
+                if (reducedMotion) {
+                    resolvedScrollState.scrollTo(scrollTarget)
+                } else {
+                    resolvedScrollState.animateScrollTo(
+                        value = scrollTarget,
+                        animationSpec = tween(
+                            durationMillis = 300,
+                            easing = FastOutSlowInEasing
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    val containerModifier = modifier
+        .fillMaxWidth()
+        .then(
+            if (scrollable && resolvedScrollState != null) {
+                Modifier
+                    .onSizeChanged { if (viewportWidthPx != it.width) viewportWidthPx = it.width }
+                    .elasticHorizontalScroll(resolvedScrollState)
+            } else {
+                Modifier
+            }
+        )
+
+    Box(modifier = containerModifier) {
+        Row(
+            modifier = Modifier
+                .then(if (equalWidth && !scrollable) Modifier.fillMaxWidth() else Modifier)
+                .then(if (!rowTestTag.isNullOrEmpty()) Modifier.testTag(rowTestTag) else Modifier)
+                .padding(end = shadowOffset, bottom = shadowOffset)
+                .onGloballyPositioned { coords ->
+                    rowCoords = coords
+                    chipCoordsMap.forEach { (idx, child) ->
+                        updateChipBound(idx, coords, child)
+                    }
+                }
+                .drawBehind {
+                    val halfBorder = borderPx * 0.5f
+
+                    // 1. Outlined white inactive pill capsules
+                    chipBounds.forEach { (idx, rect) ->
+                        if (idx < items.size) {
+                            val drawWidth = (rect.width - borderPx).coerceAtLeast(1f)
+                            val drawHeight = (rect.height - borderPx).coerceAtLeast(1f)
+                            val cornerRadius = CornerRadius(drawHeight * 0.5f)
+                            val chipScale = if (idx == safeSelectedIndex) 1f else (chipPressScales[idx] ?: 1f)
+                            val pivot = Offset((rect.left + rect.right) * 0.5f, (rect.top + rect.bottom) * 0.5f)
+
+                            scale(scaleX = chipScale, scaleY = chipScale, pivot = pivot) {
+                                drawRoundRect(
+                                    color = inactiveFillColor,
+                                    topLeft = Offset(rect.left + halfBorder, rect.top + halfBorder),
+                                    size = Size(drawWidth, drawHeight),
+                                    cornerRadius = cornerRadius,
+                                    style = Fill
+                                )
+                                drawRoundRect(
+                                    color = outlineColor,
+                                    topLeft = Offset(rect.left + halfBorder, rect.top + halfBorder),
+                                    size = Size(drawWidth, drawHeight),
+                                    cornerRadius = cornerRadius,
+                                    style = Stroke(
+                                        width = borderPx,
+                                        cap = StrokeCap.Round,
+                                        join = StrokeJoin.Round
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    // 2. Sliding Candy fluid capsule + Neo-Brutalist hard shadow
+                    drawFluidNavPill(
+                        simulator = fluidPillSimulator,
+                        fillColor = animatedFillColor,
+                        borderColor = outlineColor,
+                        shadowColor = colors.shadow,
+                        borderWidthPx = borderPx,
+                        shadowOffsetPx = shadowPx,
+                        pressShiftPx = selectedPressShiftPx,
+                        velocityReferencePx = velocityRefPx,
+                        reusablePath = reusablePillPath
+                    )
+                },
+            horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEachIndexed { index, item ->
+                val isSelected = index == safeSelectedIndex
+                val itemBounds = chipBounds[index]
+                val coverage = when {
+                    !fluidPillSimulator.initialized || itemBounds == null -> if (isSelected) 1f else 0f
+                    itemBounds.width <= 1f -> if (isSelected) 1f else 0f
+                    else -> {
+                        val overlap = (
+                            min(fluidPillSimulator.rightPx, itemBounds.right) -
+                                max(fluidPillSimulator.leftPx, itemBounds.left)
+                            ).coerceAtLeast(0f)
+                        (overlap / itemBounds.width).coerceIn(0f, 1f)
+                    }
+                }
+                val activeTextColor = selectedItem.selectedContentColor ?: defaultSelectedContentColor
+                val textColor = lerp(unselectedContentColor, activeTextColor, coverage)
+
+                FluidChipSlot(
+                    label = item.label,
+                    selected = isSelected,
+                    textColor = textColor,
+                    equalWidth = equalWidth && !scrollable,
+                    chipHorizontalPadding = chipHorizontalPadding,
+                    chipVerticalPadding = chipVerticalPadding,
+                    pressShiftDp = if (isSelected) selectedPressShift else 0.dp,
+                    reducedMotion = reducedMotion,
+                    testTag = item.testTag,
+                    onSelectedPressedChange = { pressed ->
+                        if (isSelected) {
+                            selectedPressed = pressed
+                        }
+                    },
+                    onFlatScaleChange = { scale ->
+                        chipPressScales[index] = scale
+                    },
+                    onVisualBoxPositioned = { child ->
+                        chipCoordsMap[index] = child
+                        updateChipBound(index, rowCoords, child)
+                    },
+                    onClick = { onSelect(index) },
+                    modifier = if (equalWidth && !scrollable) Modifier.weight(1f) else Modifier
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FluidChipSlot(
+    label: String,
+    selected: Boolean,
+    textColor: Color,
+    equalWidth: Boolean,
+    chipHorizontalPadding: Dp,
+    chipVerticalPadding: Dp,
+    pressShiftDp: Dp,
+    reducedMotion: Boolean,
+    testTag: String?,
+    onSelectedPressedChange: (Boolean) -> Unit,
+    onFlatScaleChange: (Float) -> Unit,
+    onVisualBoxPositioned: (LayoutCoordinates) -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    LaunchedEffect(isPressed, selected) {
+        if (selected) {
+            onSelectedPressedChange(isPressed)
+        } else {
+            onSelectedPressedChange(false)
+        }
+    }
+
+    var everPressed by remember { mutableStateOf(false) }
+    if (isPressed) everPressed = true
+    val flatScale by if (everPressed && !selected && !reducedMotion) {
+        animateFloatAsState(
+            targetValue = if (isPressed) 0.96f else 1f,
+            animationSpec = FlippMotion.progressFloatSpec(reducedMotion = false),
+            label = "fluidChipFlatScale"
+        )
+    } else {
+        remember { mutableFloatStateOf(1f) }
+    }
+    LaunchedEffect(flatScale, selected) {
+        onFlatScaleChange(if (selected) 1f else flatScale)
+    }
+
+    Box(
+        modifier = modifier
+            .sizeIn(minHeight = FlippSpacing.MinTouchTarget)
+            .then(if (!testTag.isNullOrEmpty()) Modifier.testTag(testTag) else Modifier)
+            .selectable(
+                selected = selected,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.RadioButton,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .then(if (equalWidth) Modifier.fillMaxWidth() else Modifier)
+                .clip(CircleShape)
+                .onGloballyPositioned(onVisualBoxPositioned)
+                .graphicsLayer {
+                    val shiftPx = pressShiftDp.toPx()
+                    translationX = shiftPx
+                    translationY = shiftPx
+                    val scale = if (selected) 1f else flatScale
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .padding(horizontal = chipHorizontalPadding, vertical = chipVerticalPadding),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = FlippTheme.typography.labelMd,
+                color = textColor,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+

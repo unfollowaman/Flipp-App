@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -50,12 +49,12 @@ import com.example.navigation.LocalGenieAnchorRegistry
 import com.example.navigation.trackGenieCardBounds
 import com.example.search.ToolSearchEngine
 import com.example.ui.components.CandyComicSpark
-import com.example.ui.components.CandyFilterChip
+import com.example.ui.components.CandyFluidChipItem
+import com.example.ui.components.CandyFluidChipRow
 import com.example.ui.components.CandyPillButton
 import com.example.ui.components.CandySearchBar
 import com.example.ui.components.CandyShadowSurface
 import com.example.ui.components.ToolIconBadge
-import com.example.ui.components.elasticHorizontalScroll
 import com.example.ui.components.elasticOverscroll
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
@@ -166,23 +165,22 @@ fun ToolsDirectoryScreen(
             }
 
             item(key = "filters") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .elasticHorizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
-                ) {
-                    ToolCategory.entries.forEach { category ->
-                        key(category.name) {
-                            CandyFilterChip(
-                                label = category.label,
-                                selected = selectedCategory == category,
-                                onClick = { selectedCategory = category },
-                                testTag = "tools_filter_${category.name.lowercase()}"
-                            )
-                        }
+                val filterItems = remember {
+                    ToolCategory.entries.map { category ->
+                        CandyFluidChipItem(
+                            label = category.label,
+                            testTag = "tools_filter_${category.name.lowercase()}"
+                        )
                     }
                 }
+                CandyFluidChipRow(
+                    items = filterItems,
+                    selectedIndex = ToolCategory.entries.indexOf(selectedCategory).coerceAtLeast(0),
+                    onSelect = { index -> selectedCategory = ToolCategory.entries[index] },
+                    scrollable = true,
+                    equalWidth = false,
+                    rowTestTag = "tools_filter_fluid_row"
+                )
             }
 
             if (filteredTools.isEmpty()) {

@@ -21,7 +21,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import com.example.ui.components.CandyFilterChip
+import androidx.compose.ui.unit.dp
+import com.example.ui.components.CandyFluidChipItem
+import com.example.ui.components.CandyFluidChipRow
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.StitchCompletionCard
 import com.example.ui.components.StitchConfigCard
@@ -357,20 +359,25 @@ fun PdfToPngScreen(
                             style = FlippTheme.typography.titleMd,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
-                        ) {
-                            listOf(1 to "1× Standard", 2 to "2× Sharp", 3 to "3× Ultra").forEach { (scale, label) ->
-                                CandyFilterChip(
+                        val scaleOptions = remember {
+                            listOf(1 to "1× Standard", 2 to "2× Sharp", 3 to "3× Ultra")
+                        }
+                        val scaleItems = remember {
+                            scaleOptions.map { (scale, label) ->
+                                CandyFluidChipItem(
                                     label = label,
-                                    selected = scaleOption == scale,
-                                    onClick = { scaleOption = scale },
-                                    modifier = Modifier.weight(1f),
                                     testTag = "scale_option_${scale}x"
                                 )
                             }
                         }
+                        CandyFluidChipRow(
+                            items = scaleItems,
+                            selectedIndex = scaleOptions.indexOfFirst { it.first == scaleOption }.coerceAtLeast(0),
+                            onSelect = { index -> scaleOption = scaleOptions[index].first },
+                            equalWidth = true,
+                            chipHorizontalPadding = 8.dp,
+                            rowTestTag = "scale_option_fluid_row"
+                        )
                     }
                 }
 

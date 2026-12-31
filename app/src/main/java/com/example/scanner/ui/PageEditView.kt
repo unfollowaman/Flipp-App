@@ -61,7 +61,8 @@ import com.example.scanner.EnhancementPreset
 import com.example.scanner.ImageAdjustments
 import com.example.scanner.NormalizedPoint
 import com.example.scanner.ScannedPage
-import com.example.ui.components.CandyFilterChip
+import com.example.ui.components.CandyFluidChipItem
+import com.example.ui.components.CandyFluidChipRow
 import com.example.ui.components.CandyIconButton
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.CandyPillButton
@@ -150,22 +151,24 @@ fun PageEditView(
         }
 
         // Mode Tabs (Crop vs Enhance)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = FlippSpacing.PageMargin, vertical = FlippSpacing.GutterXs),
-            horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
-        ) {
-            PageEditTab.entries.forEach { tab ->
-                CandyFilterChip(
+        val editTabItems = remember {
+            PageEditTab.entries.map { tab ->
+                CandyFluidChipItem(
                     label = tab.label,
-                    selected = activeTab == tab,
-                    onClick = { activeTab = tab },
-                    modifier = Modifier.weight(1f),
                     testTag = "page_edit_tab_${tab.name.lowercase()}"
                 )
             }
         }
+        CandyFluidChipRow(
+            items = editTabItems,
+            selectedIndex = PageEditTab.entries.indexOf(activeTab).coerceAtLeast(0),
+            onSelect = { index -> activeTab = PageEditTab.entries[index] },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FlippSpacing.PageMargin, vertical = FlippSpacing.GutterXs),
+            equalWidth = true,
+            rowTestTag = "page_edit_tab_fluid_row"
+        )
 
         // Responsive body (side-by-side on tablets/foldables, vertical on phones)
         BoxWithConstraints(
@@ -564,20 +567,23 @@ private fun PageEditControlsPane(
                     style = FlippTheme.typography.labelLg,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterXs)
-                ) {
-                    EnhancementPreset.entries.forEach { preset ->
-                        CandyFilterChip(
+                val presetItems = remember {
+                    EnhancementPreset.entries.map { preset ->
+                        CandyFluidChipItem(
                             label = preset.label,
-                            selected = page.adjustments.preset == preset,
-                            onClick = { onPresetSelected(preset) },
-                            modifier = Modifier.weight(1f),
                             testTag = "enhance_preset_${preset.name.lowercase()}"
                         )
                     }
                 }
+                CandyFluidChipRow(
+                    items = presetItems,
+                    selectedIndex = EnhancementPreset.entries.indexOf(page.adjustments.preset).coerceAtLeast(0),
+                    onSelect = { index -> onPresetSelected(EnhancementPreset.entries[index]) },
+                    equalWidth = true,
+                    horizontalSpacing = FlippSpacing.GutterXs,
+                    chipHorizontalPadding = 6.dp,
+                    rowTestTag = "enhance_preset_fluid_row"
+                )
 
                 AdjustmentSliderRow(
                     label = "Brightness",

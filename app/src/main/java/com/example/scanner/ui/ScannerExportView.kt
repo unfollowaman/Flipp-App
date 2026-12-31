@@ -46,7 +46,8 @@ import com.example.scanner.ScannedPage
 import com.example.scanner.ScannerExportFormat
 import com.example.scanner.ScannerPdfEngine
 import com.example.ui.components.CandyComicSpark
-import com.example.ui.components.CandyFilterChip
+import com.example.ui.components.CandyFluidChipItem
+import com.example.ui.components.CandyFluidChipRow
 import com.example.ui.components.CandyIconButton
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.CandyPillButton
@@ -264,20 +265,19 @@ fun ScannerExportView(
                             style = FlippTheme.typography.labelLg,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
-                        ) {
-                            ScannerExportFormat.entries.forEach { format ->
-                                CandyFilterChip(
-                                    label = format.label,
-                                    selected = exportFormat == format,
-                                    onClick = { onExportFormatChange(format) },
-                                    modifier = Modifier.weight(1f),
-                                    testTag = "export_format_${format.name.lowercase()}"
-                                )
-                            }
+                        val formatItems = ScannerExportFormat.entries.map { format ->
+                            CandyFluidChipItem(
+                                label = format.label,
+                                testTag = "export_format_${format.name.lowercase()}"
+                            )
                         }
+                        CandyFluidChipRow(
+                            items = formatItems,
+                            selectedIndex = ScannerExportFormat.entries.indexOf(exportFormat).coerceAtLeast(0),
+                            onSelect = { index -> onExportFormatChange(ScannerExportFormat.entries[index]) },
+                            equalWidth = true,
+                            rowTestTag = "export_format_fluid_row"
+                        )
                         Text(
                             text = when (exportFormat) {
                                 ScannerExportFormat.PDF ->

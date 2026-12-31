@@ -1,9 +1,12 @@
 package com.example
 
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -17,8 +20,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.example.screens.FlippBottomNavBar
 import com.example.screens.RootTab
+import com.example.screens.ToolCategory
+import com.example.screens.ToolsDirectoryScreen
+import com.example.ui.components.CandyFluidChipItem
+import com.example.ui.components.CandyFluidChipRow
 import com.example.ui.components.FluidNavPillSimulator
 import com.example.ui.components.FluidPillShapeSolver
+import com.example.ui.components.computeChipAutoScrollTargetPx
 import com.example.ui.theme.MyApplicationTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -307,4 +315,156 @@ class FluidNavPillTest {
         assertEquals(slot1.left, sim.leftPx, 0.25f)
         assertEquals(slot1.right, sim.rightPx, 0.25f)
     }
+
+    @Test
+    fun computeChipAutoScrollTarget_scrollsClippedRightAndLeftChipsCleanly() {
+        // Chip already completely visible inside viewport -> no scroll needed
+        val visible = computeChipAutoScrollTargetPx(
+            chipLeft = 240f,
+            chipRight = 480f,
+            viewportWidth = 900f,
+            scrollValue = 0f,
+            maxScrollValue = 350,
+            edgeMarginPx = 60f,
+            shadowPx = 9f
+        )
+        assertEquals(null, visible)
+
+        // Clipped right-edge chip ("Security") -> scrolls right to include edgeMarginPx + shadowPx
+        val scrollRight = computeChipAutoScrollTargetPx(
+            chipLeft = 860f,
+            chipRight = 1120f,
+            viewportWidth = 900f,
+            scrollValue = 0f,
+            maxScrollValue = 350,
+            edgeMarginPx = 60f,
+            shadowPx = 9f
+        )
+        assertEquals(289, scrollRight)
+
+        // Previously scrolled-off left chip ("All") -> scrolls back to reveal edgeMarginPx
+        val scrollLeft = computeChipAutoScrollTargetPx(
+            chipLeft = 0f,
+            chipRight = 160f,
+            viewportWidth = 900f,
+            scrollValue = 289f,
+            maxScrollValue = 350,
+            edgeMarginPx = 60f,
+            shadowPx = 9f
+        )
+        assertEquals(0, scrollLeft)
+    }
+
+    @Test
+    fun fluidChipRow_scrollableVariableWidth_autoScrollsAndHandlesRapidTaps() {
+        var selectedIndex by mutableIntStateOf(0)
+        val categories = ToolCategory.entries
+        lateinit var scrollState: androidx.compose.foundation.ScrollState
+
+        composeTestRule.setContent {
+            scrollState = rememberScrollState()
+            MyApplicationTheme(darkTheme = false) {
+                CandyFluidChipRow(
+                    items = categories.map {
+                        CandyFluidChipItem(
+                            label = it.label,
+                            testTag = "tools_filter_${it.name.lowercase()}"
+                        )
+                    },
+                    selectedIndex = selectedIndex,
+                    onSelect = { selectedIndex = it },
+                    scrollable = true,
+                    equalWidth = false,
+                    scrollState = scrollState,
+                    rowTestTag = "tools_filter_fluid_row"
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("tools_filter_fluid_row").assertExists()
+        categories.forEach { cat ->
+            composeTestRule.onNodeWithTag("tools_filter_${cat.name.lowercase()}")
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+                .assertHeightIsAtLeast(48.dp)
+        }
+
+        // Rapid jumps between variable-width pills including off-screen Security
+        composeTestRule.onNodeWithTag("tools_filter_security").performClick()
+        composeTestRule.mainClock.advanceTimeBy(32L)
+        composeTestRule.onNodeWithTag("tools_filter_convert").performClick()
+        composeTestRule.mainClock.advanceTimeBy(32L)
+        composeTestRule.onNodeWithTag("tools_filter_security").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(categories.indexOf(ToolCategory.SECURITY), selectedIndex)
+        composeTestRule.onNodeWithTag("tools_filter_security").assert(isSelected())
+        if (scrollState.maxValue > 0) {
+            assertTrue("Tapping clipped Security chip should auto-scroll row right", scrollState.value > 0)
+        }
+
+        // Tap All -> smoothly scrolls back and selects All
+        composeTestRule.onNodeWithTag("tools_filter_all").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(0, selectedIndex)
+        composeTestRule.onNodeWithTag("tools_filter_all").assert(isSelected())
+        assertEquals(0, scrollState.value)
+    }
+
+    @Test
+    fun fluidChipRow_equalWidthCustomTintAndDarkMode_switchesCleanly() {
+        var selectedIndex by mutableIntStateOf(0)
+
+        composeTestRule.setContent {
+            MyApplicationTheme(darkTheme = true) {
+                CandyFluidChipRow(
+                    items = listOf(
+                        CandyFluidChipItem(
+                            label = "Pen",
+                            selectedColor = Color(0xFFFFDE3B),
+                            selectedContentColor = Color(0xFF111111),
+                            testTag = "annotate_tool_pen"
+                        ),
+                        CandyFluidChipItem(
+                            label = "Eraser",
+                            selectedColor = Color(0xFFFF7A7A),
+                            selectedContentColor = Color(0xFF111111),
+                            testTag = "annotate_tool_eraser"
+                        )
+                    ),
+                    selectedIndex = selectedIndex,
+                    onSelect = { selectedIndex = it },
+                    equalWidth = true,
+                    rowTestTag = "annotate_tool_fluid_row"
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("annotate_tool_pen").assert(isSelected())
+        composeTestRule.onNodeWithTag("annotate_tool_eraser").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(1, selectedIndex)
+        composeTestRule.onNodeWithTag("annotate_tool_eraser").assert(isSelected())
+    }
+
+    @Test
+    fun toolsDirectoryScreen_rendersFluidCategoryPillRowAndFiltersTools() {
+        composeTestRule.setContent {
+            MyApplicationTheme(darkTheme = false) {
+                ToolsDirectoryScreen(onToolClick = {})
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("tools_filter_fluid_row").assertExists()
+        composeTestRule.onNodeWithTag("tools_filter_security").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("tools_filter_security").assert(isSelected())
+        composeTestRule.onNodeWithTag("directory_tool_protect_pdf").assertExists()
+    }
 }
+

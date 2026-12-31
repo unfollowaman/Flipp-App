@@ -48,7 +48,8 @@ import com.example.PdfBitmapCache
 import com.example.R
 import com.example.ScratchFileManager
 import com.example.ui.components.CandyComicSpark
-import com.example.ui.components.CandyFilterChip
+import com.example.ui.components.CandyFluidChipItem
+import com.example.ui.components.CandyFluidChipRow
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.CandyPillButton
 import com.example.ui.components.CandyShadowSurface
@@ -156,32 +157,30 @@ fun SettingsScreen(
                             color = colors.onSurfaceVariant
                         )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
-                    ) {
-                        CandyFilterChip(
+                    val themeModes = listOf(AppThemeMode.SYSTEM, AppThemeMode.LIGHT, AppThemeMode.DARK)
+                    val themeItems = listOf(
+                        CandyFluidChipItem(
                             label = stringResource(R.string.settings_theme_system),
-                            selected = themeMode == AppThemeMode.SYSTEM,
-                            onClick = { ThemePreferenceStore.setThemeMode(context, AppThemeMode.SYSTEM) },
-                            modifier = Modifier.weight(1f),
                             testTag = "settings_theme_system"
-                        )
-                        CandyFilterChip(
+                        ),
+                        CandyFluidChipItem(
                             label = stringResource(R.string.settings_theme_light),
-                            selected = themeMode == AppThemeMode.LIGHT,
-                            onClick = { ThemePreferenceStore.setThemeMode(context, AppThemeMode.LIGHT) },
-                            modifier = Modifier.weight(1f),
                             testTag = "settings_theme_light"
-                        )
-                        CandyFilterChip(
+                        ),
+                        CandyFluidChipItem(
                             label = stringResource(R.string.settings_theme_dark),
-                            selected = themeMode == AppThemeMode.DARK,
-                            onClick = { ThemePreferenceStore.setThemeMode(context, AppThemeMode.DARK) },
-                            modifier = Modifier.weight(1f),
                             testTag = "settings_theme_dark"
                         )
-                    }
+                    )
+                    CandyFluidChipRow(
+                        items = themeItems,
+                        selectedIndex = themeModes.indexOf(themeMode).coerceAtLeast(0),
+                        onSelect = { index ->
+                            ThemePreferenceStore.setThemeMode(context, themeModes[index])
+                        },
+                        equalWidth = true,
+                        rowTestTag = "settings_theme_fluid_row"
+                    )
                 }
             }
 

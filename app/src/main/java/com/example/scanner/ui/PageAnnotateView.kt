@@ -65,7 +65,8 @@ import com.example.PdfStroke
 import com.example.scanner.AnnotationTool
 import com.example.scanner.ScannedPage
 import com.example.scanner.ScannerPenPalette
-import com.example.ui.components.CandyFilterChip
+import com.example.ui.components.CandyFluidChipItem
+import com.example.ui.components.CandyFluidChipRow
 import com.example.ui.components.CandyIconButton
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.CandyPillButton
@@ -336,26 +337,29 @@ fun PageAnnotateView(
                 verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
             ) {
                 // Pen vs Eraser toggle
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
-                ) {
-                    CandyFilterChip(
+                val annotateToolItems = listOf(
+                    CandyFluidChipItem(
                         label = "Pen",
-                        selected = activeTool == AnnotationTool.PEN,
-                        onClick = { onToolSelected(AnnotationTool.PEN) },
-                        modifier = Modifier.weight(1f),
+                        selectedColor = colors.candyYellow,
+                        selectedContentColor = colors.onCandyYellow,
                         testTag = "annotate_tool_pen"
-                    )
-                    CandyFilterChip(
+                    ),
+                    CandyFluidChipItem(
                         label = "Eraser",
-                        selected = activeTool == AnnotationTool.ERASER,
-                        onClick = { onToolSelected(AnnotationTool.ERASER) },
                         selectedColor = colors.candyCoral,
-                        modifier = Modifier.weight(1f),
+                        selectedContentColor = colors.onCandyCoral,
                         testTag = "annotate_tool_eraser"
                     )
-                }
+                )
+                CandyFluidChipRow(
+                    items = annotateToolItems,
+                    selectedIndex = if (activeTool == AnnotationTool.PEN) 0 else 1,
+                    onSelect = { index ->
+                        onToolSelected(if (index == 0) AnnotationTool.PEN else AnnotationTool.ERASER)
+                    },
+                    equalWidth = true,
+                    rowTestTag = "annotate_tool_fluid_row"
+                )
 
                 // Color Swatches
                 Row(
