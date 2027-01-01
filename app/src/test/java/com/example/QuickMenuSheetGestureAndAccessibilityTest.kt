@@ -35,7 +35,7 @@ class QuickMenuSheetGestureAndAccessibilityTest {
     @Test
     fun quickMenuAnimatesUpFromBottomWhenOpened() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp()
             }
         }
@@ -70,7 +70,7 @@ class QuickMenuSheetGestureAndAccessibilityTest {
     @Test
     fun swipingDownOnSheetClosesQuickMenu() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp()
             }
         }
@@ -91,7 +91,7 @@ class QuickMenuSheetGestureAndAccessibilityTest {
     @Test
     fun swipingDownOnActionRowClosesQuickMenuWithoutTriggeringClick() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp()
             }
         }
@@ -123,7 +123,7 @@ class QuickMenuSheetGestureAndAccessibilityTest {
     @Test
     fun smallDragBelowThresholdSpringsBackOpen() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp()
             }
         }
@@ -147,7 +147,7 @@ class QuickMenuSheetGestureAndAccessibilityTest {
     @Test
     fun quickMenuPreservesAndEnhancesAccessibilitySemantics() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp()
             }
         }
@@ -195,7 +195,7 @@ class QuickMenuSheetGestureAndAccessibilityTest {
     @Test
     fun tappingWhitespaceInsideSheetDoesNotDismissAndReopeningAfterSwipeAnimatesCleanly() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp()
             }
         }

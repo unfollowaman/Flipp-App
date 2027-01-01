@@ -244,8 +244,7 @@ class GenieEffectTransitionTest {
             verts = flatVerts,
             viewportWidth = w,
             rawProgress = 0f,
-            direction = com.example.navigation.GenieDirection.SUCTION_TO_BACK_BUTTON,
-            isDarkTheme = false
+            direction = com.example.navigation.GenieDirection.SUCTION_TO_BACK_BUTTON
         )
         assertTrue(flatColors.all { android.graphics.Color.alpha(it) == 0 })
 
@@ -255,8 +254,7 @@ class GenieEffectTransitionTest {
             verts = midVerts,
             viewportWidth = w,
             rawProgress = 0.42f,
-            direction = com.example.navigation.GenieDirection.SUCTION_TO_BACK_BUTTON,
-            isDarkTheme = false
+            direction = com.example.navigation.GenieDirection.SUCTION_TO_BACK_BUTTON
         )
         val midRow = rows / 2
         val rowColorOffset = midRow * (cols + 1)
@@ -368,7 +366,7 @@ class GenieEffectTransitionTest {
         val sessionVm = ToolSessionViewModel(SavedStateHandle())
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp(
                     navViewModel = navVm,
                     toolSessionViewModel = sessionVm
@@ -430,7 +428,7 @@ class GenieEffectTransitionTest {
         val releaseWork = CompletableDeferred<Unit>()
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp(
                     navViewModel = navVm,
                     toolSessionViewModel = sessionVm
@@ -491,7 +489,7 @@ class GenieEffectTransitionTest {
         val sessionVm = ToolSessionViewModel(SavedStateHandle())
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp(
                     navViewModel = navVm,
                     toolSessionViewModel = sessionVm
@@ -527,7 +525,7 @@ class GenieEffectTransitionTest {
         val sessionVm = ToolSessionViewModel(SavedStateHandle())
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp(
                     navViewModel = navVm,
                     toolSessionViewModel = sessionVm
@@ -576,7 +574,7 @@ class GenieEffectTransitionTest {
         val sessionVm = ToolSessionViewModel(SavedStateHandle())
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp(
                     navViewModel = navVm,
                     toolSessionViewModel = sessionVm
@@ -617,7 +615,7 @@ class GenieEffectTransitionTest {
         val sessionVm = ToolSessionViewModel(SavedStateHandle())
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp(
                     navViewModel = navVm,
                     toolSessionViewModel = sessionVm

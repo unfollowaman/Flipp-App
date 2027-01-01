@@ -321,7 +321,7 @@ class Phase2StabilizationTest {
         val samplePdf = createSimplePdf("Confidential")
         val restorationTester = StateRestorationTester(composeTestRule)
         restorationTester.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 ProtectPdfScreen(onBack = {}, initialUri = Uri.fromFile(samplePdf))
             }
         }
@@ -349,7 +349,7 @@ class Phase2StabilizationTest {
         val restorationTester = StateRestorationTester(composeTestRule)
         restorationTester.setContent {
             CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
-                MyApplicationTheme(darkTheme = false) {
+                MyApplicationTheme {
                     TextToPdfScreen(onBack = {})
                 }
             }

@@ -277,7 +277,7 @@ class PdfToImagesAndPreviewStripTest {
     fun pdfToPngScreen_showsThreePlusBlurredFourthPeek_scrollsAllPages_andExportsEndToEnd() {
         val pdf12 = createPdf("hindidoc_12p.pdf", pages = 12)
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 PdfToPngScreen(onBack = {}, initialUri = Uri.fromFile(pdf12))
             }
         }
@@ -325,7 +325,7 @@ class PdfToImagesAndPreviewStripTest {
     fun pdfToPngScreen_threeOrFewerPages_doesNotShowScrollBlurHint() {
         val pdf3 = createPdf("short_3p.pdf", pages = 3)
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 PdfToPngScreen(onBack = {}, initialUri = Uri.fromFile(pdf3))
             }
         }
@@ -349,7 +349,7 @@ class PdfToImagesAndPreviewStripTest {
         val uri = Uri.fromFile(pdf10)
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 PdfToWordScreen(onBack = {}, initialUri = uri)
             }
         }

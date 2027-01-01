@@ -353,7 +353,7 @@ class PdfToWordStructuralConversionTest {
 
         // 3. UI verification on PdfToWordScreen showing honest warning callout on Stage 4
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 PdfToWordScreen(onBack = {}, initialUri = Uri.fromFile(scannedPdf))
             }
         }

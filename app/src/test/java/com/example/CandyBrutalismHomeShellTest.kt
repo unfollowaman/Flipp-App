@@ -44,7 +44,7 @@ class CandyBrutalismHomeShellTest {
     @Test
     fun homeScreenRendersStitchCandyBrutalismHeroQuickAccessPreviewAndPrivacyBanner() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp()
             }
         }
@@ -116,7 +116,7 @@ class CandyBrutalismHomeShellTest {
     @Test
     fun bottomNavigationBarSwitchesBetweenHomeToolsFilesAndSettings() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp()
             }
         }
@@ -148,24 +148,17 @@ class CandyBrutalismHomeShellTest {
             .performScrollToNode(hasTestTag("files_clear_cache_button"))
         composeTestRule.onNodeWithTag("files_clear_cache_button").assertExists()
 
-        // Switch to Settings tab and verify System / Light / Dark appearance chips
+        // Switch to Settings tab and verify privacy & cache controls (no theme selector)
         composeTestRule.onNodeWithTag("bottom_nav_settings").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Settings & Privacy").assertExists()
         composeTestRule.onNodeWithTag("settings_clear_cache_button").assertExists()
-        composeTestRule.onNodeWithTag("settings_theme_system").assertExists().assertIsSelected()
-        composeTestRule.onNodeWithTag("settings_theme_light").assertExists()
-        composeTestRule.onNodeWithTag("settings_theme_dark").assertExists().performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("settings_theme_dark").assertIsSelected()
-        composeTestRule.onNodeWithTag("settings_theme_system").performClick()
-        composeTestRule.waitForIdle()
     }
 
     @Test
     fun quickMenuNavigatesToPdfScannerAndBack() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp()
             }
         }
@@ -187,7 +180,7 @@ class CandyBrutalismHomeShellTest {
     @Test
     fun quickMenuJumpsToToolsDirectory() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp()
             }
         }
@@ -214,7 +207,7 @@ class CandyBrutalismHomeShellTest {
         var launchedTool: Pair<String, android.net.Uri>? = null
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 com.example.screens.FilesHubScreen(
                     sessionFiles = listOf(sampleFile),
                     onFileInspected = {},
@@ -238,7 +231,7 @@ class CandyBrutalismHomeShellTest {
     @Test
     fun editPdfStrokeSelectorMeetsMinimum48dpAndUpdatesSelection() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 var tier by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(1) }
                 StrokeWidthSelectorRow(selectedTier = tier, onSelectTier = { tier = it })
             }

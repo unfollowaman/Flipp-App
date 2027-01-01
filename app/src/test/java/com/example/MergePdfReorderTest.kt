@@ -181,7 +181,7 @@ class MergePdfReorderTest {
         val gamma = createPdf("gamma.pdf", 3, "GAMMA")
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MergePdfScreen(onBack = {}, initialUris = listOf(alpha, beta, gamma))
             }
         }
@@ -212,7 +212,7 @@ class MergePdfReorderTest {
         val gamma = createPdf("gamma.pdf", 3, "UNIQUE_GAMMA")
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MergePdfScreen(onBack = {}, initialUris = listOf(alpha, beta, gamma))
             }
         }
@@ -286,7 +286,7 @@ class MergePdfReorderTest {
         val gamma = createPdf("gamma.pdf", 3, "GAMMA")
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MergePdfScreen(onBack = {}, initialUris = listOf(alpha, beta, gamma))
             }
         }
@@ -323,7 +323,7 @@ class MergePdfReorderTest {
         val gamma = createPdf("gamma.pdf", 3, "GAMMA")
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MergePdfScreen(onBack = {}, initialUris = listOf(alpha, beta, gamma))
             }
         }

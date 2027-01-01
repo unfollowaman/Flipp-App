@@ -245,7 +245,7 @@ class P0P1P2RemediationTest {
         val lockedUri = Uri.fromFile(encryptedFile)
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 CompressPdfScreen(onBack = {}, initialUri = lockedUri)
             }
         }
@@ -265,7 +265,7 @@ class P0P1P2RemediationTest {
             writeText("BAD_PDF_DATA")
         }
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 SplitPdfScreen(onBack = {}, initialUri = Uri.fromFile(corruptFile))
             }
         }
@@ -301,7 +301,7 @@ class P0P1P2RemediationTest {
         var cancelled = false
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = true) {
+            MyApplicationTheme {
                 StitchInlineProgressCard(
                     label = "Processing...",
                     progress = pct,
@@ -437,7 +437,7 @@ class P0P1P2RemediationTest {
         var searchable by mutableStateOf(false)
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = true) {
+            MyApplicationTheme {
                 ScannerExportView(
                     pages = listOf(page),
                     documentName = "Scan_Test",
@@ -490,7 +490,7 @@ class P0P1P2RemediationTest {
 
         composeTestRule.setContent {
             val files by vm.sessionFiles.collectAsStateWithLifecycle()
-            MyApplicationTheme(darkTheme = true) {
+            MyApplicationTheme {
                 FilesHubScreen(
                     sessionFiles = files,
                     onFileInspected = vm::addSessionFile,

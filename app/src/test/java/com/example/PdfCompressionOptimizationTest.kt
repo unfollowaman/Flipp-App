@@ -448,7 +448,7 @@ class PdfCompressionOptimizationTest {
         val pdfUri = Uri.fromFile(tenPagePdf)
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 CompressPdfScreen(onBack = {}, initialUri = pdfUri)
             }
         }

@@ -48,20 +48,16 @@ import com.example.PdfBitmapCache
 import com.example.R
 import com.example.ScratchFileManager
 import com.example.ui.components.CandyComicSpark
-import com.example.ui.components.CandyFluidChipItem
-import com.example.ui.components.CandyFluidChipRow
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.CandyPillButton
 import com.example.ui.components.CandyShadowSurface
 import com.example.ui.components.elasticVerticalScroll
-import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
-import com.example.ui.theme.ThemePreferenceStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -80,15 +76,10 @@ fun SettingsScreen(
     val context = LocalContext.current
     val colors = FlippTheme.colors
     val scope = rememberCoroutineScope()
-    val themeMode by ThemePreferenceStore.themeMode.collectAsStateWithLifecycle()
     val licenseName = stringResource(R.string.flipp_license_name)
     val repoUrl = stringResource(R.string.flipp_source_repository_url)
     var scratchBytes by remember { mutableLongStateOf(0L) }
     var showConfirmClearCache by remember { mutableStateOf(false) }
-
-    LaunchedEffect(context) {
-        ThemePreferenceStore.init(context)
-    }
 
     LaunchedEffect(Unit) {
         val bytes = withContext(Dispatchers.IO) {
@@ -128,60 +119,6 @@ fun SettingsScreen(
                     modifier = Modifier.semantics { heading() }
                 )
                 CandyComicSpark()
-            }
-
-            // Appearance Theme Mode Selector (System / Light / Dark)
-            CandyShadowSurface(
-                modifier = Modifier.fillMaxWidth(),
-                containerColor = colors.surfaceContainerLowest,
-                borderColor = MaterialTheme.colorScheme.outline,
-                shadowColor = colors.shadow,
-                shadowOffset = FlippShadow.Md,
-                shape = RoundedCornerShape(FlippRadius.Xl)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(FlippSpacing.GutterLg),
-                    verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = stringResource(R.string.settings_appearance_title),
-                            style = FlippTheme.typography.titleMd,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = stringResource(R.string.settings_appearance_subtitle),
-                            style = FlippTheme.typography.bodyMd,
-                            color = colors.onSurfaceVariant
-                        )
-                    }
-                    val themeModes = listOf(AppThemeMode.SYSTEM, AppThemeMode.LIGHT, AppThemeMode.DARK)
-                    val themeItems = listOf(
-                        CandyFluidChipItem(
-                            label = stringResource(R.string.settings_theme_system),
-                            testTag = "settings_theme_system"
-                        ),
-                        CandyFluidChipItem(
-                            label = stringResource(R.string.settings_theme_light),
-                            testTag = "settings_theme_light"
-                        ),
-                        CandyFluidChipItem(
-                            label = stringResource(R.string.settings_theme_dark),
-                            testTag = "settings_theme_dark"
-                        )
-                    )
-                    CandyFluidChipRow(
-                        items = themeItems,
-                        selectedIndex = themeModes.indexOf(themeMode).coerceAtLeast(0),
-                        onSelect = { index ->
-                            ThemePreferenceStore.setThemeMode(context, themeModes[index])
-                        },
-                        equalWidth = true,
-                        rowTestTag = "settings_theme_fluid_row"
-                    )
-                }
             }
 
             // Storage & SAF Output Card (Honest per D3 Option A)
@@ -423,7 +360,9 @@ fun SettingsScreen(
                                     calculateScratchBytes(context.cacheDir)
                                 }
                                 scratchBytes = bytes
-                                Toast.makeText(context, "Temporary cache cleared", Toast.LENGTH_SHORT).show()
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Temporary cache cleared", Toast.LENGTH_SHORT).show()
+                                }
                             }
                         },
                         modifier = Modifier.testTag("settings_confirm_clear_cache_button")

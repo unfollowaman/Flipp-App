@@ -66,7 +66,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Size
-import com.example.ui.theme.DarkOnSurface
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippMotion
 import com.example.ui.theme.FlippRadius
@@ -74,6 +73,7 @@ import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.ShadowPinkColor
 import com.example.ui.theme.rememberPrefersReducedMotion
 
@@ -105,7 +105,7 @@ fun CandyShadowSurface(
     val reducedMotion = rememberPrefersReducedMotion()
     val effectiveBaseX = if (enabled) shadowOffsetX else FlippShadow.None
     val effectiveBaseY = if (enabled) shadowOffsetY else FlippShadow.None
-    val rippleColor = if (containerColor.luminance() > 0.42f) InkColor else DarkOnSurface
+    val rippleColor = if (containerColor.luminance() > 0.42f) InkColor else PureWhite
     val candyRipple = ripple(bounded = true, color = rippleColor)
 
     if (onClick != null) {

@@ -180,7 +180,7 @@ class PlayStoreAssetsCaptureTest {
     @Test
     fun capturePlayStoreShellScreenshotsRaw() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp()
             }
         }
@@ -206,7 +206,7 @@ class PlayStoreAssetsCaptureTest {
             )
         )
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 ProtectPdfScreen(onBack = {}, initialUri = pdfUri)
             }
         }
@@ -231,7 +231,7 @@ class PlayStoreAssetsCaptureTest {
             )
         )
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 EditPdfScreen(onBack = {}, initialUri = pdfUri)
             }
         }

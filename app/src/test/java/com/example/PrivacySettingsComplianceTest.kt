@@ -50,7 +50,7 @@ class PrivacySettingsComplianceTest {
         assertTrue("GitHub Pages deployment workflow must exist", pagesWorkflow != null)
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp()
             }
         }

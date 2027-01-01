@@ -29,11 +29,8 @@ import com.example.screens.CandyHomeScreen
 import com.example.screens.SessionInspectedFile
 import com.example.screens.SettingsScreen
 import com.example.ui.components.CandyShadowSurface
-import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.MyApplicationTheme
-import com.example.ui.theme.ThemePreferenceStore
-import com.example.ui.theme.resolveIsDarkTheme
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -64,44 +61,6 @@ class FlippUpgradeVerificationTest {
 
     @get:Rule
     val composeTestRule = createComposeRule()
-
-    @After
-    fun resetThemeMode() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        ThemePreferenceStore.setThemeMode(context, AppThemeMode.SYSTEM)
-    }
-
-    @Test
-    fun themePreferenceStore_persistsAndSwitchesSettingsAppearanceToDarkMode() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        ThemePreferenceStore.setThemeMode(context, AppThemeMode.SYSTEM)
-
-        var observedDark = false
-        composeTestRule.setContent {
-            val mode by ThemePreferenceStore.themeMode.collectAsStateWithLifecycle()
-            val isDark = resolveIsDarkTheme(mode)
-            observedDark = FlippTheme.colors.isDark
-            MyApplicationTheme(darkTheme = isDark) {
-                observedDark = FlippTheme.colors.isDark
-                SettingsScreen()
-            }
-        }
-        composeTestRule.waitForIdle()
-        assertFalse(observedDark)
-        composeTestRule.onNodeWithTag("settings_theme_system").assertIsSelected()
-
-        composeTestRule.onNodeWithTag("settings_theme_dark").performClick()
-        composeTestRule.waitForIdle()
-
-        assertEquals(AppThemeMode.DARK, ThemePreferenceStore.themeMode.value)
-        assertTrue("Dark theme tokens should become active immediately", observedDark)
-        composeTestRule.onNodeWithTag("settings_theme_dark").assertIsSelected()
-
-        composeTestRule.onNodeWithTag("settings_theme_light").performClick()
-        composeTestRule.waitForIdle()
-        assertEquals(AppThemeMode.LIGHT, ThemePreferenceStore.themeMode.value)
-        assertFalse(observedDark)
-    }
 
     @Test
     fun navigationViewModel_preservesToolInitialUriAcrossSavedStateRestoration() {
@@ -249,9 +208,9 @@ class FlippUpgradeVerificationTest {
     }
 
     @Test
-    fun candyShadowSurfaceAndOptionPill_preserveAccessibilitySemanticsInDarkMode() {
+    fun candyShadowSurfaceAndOptionPill_preserveAccessibilitySemanticsInLightMode() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = true) {
+            MyApplicationTheme {
                 CandyHomeScreen(
                     onToolClick = {},
                     onViewAllToolsClick = {},
@@ -270,7 +229,7 @@ class FlippUpgradeVerificationTest {
     fun candyShadowSurface_rendersWithoutNestedShadowBoxesAndFiresClick() {
         var clicked = false
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = true) {
+            MyApplicationTheme {
                 CandyShadowSurface(
                     onClick = { clicked = true },
                     testTag = "test_candy_surface"

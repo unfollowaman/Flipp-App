@@ -612,7 +612,7 @@ class OcrSubsystemAndPdfIntegrationTest {
     @Test
     fun pdfToTextScreenDisplaysOfflineOcrControlsAndAccessibleTouchTargets() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 PdfToTextScreen(onBack = {})
             }
         }

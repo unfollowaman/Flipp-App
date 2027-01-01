@@ -36,7 +36,7 @@ class OpenSourceLicensesTest {
     @Test
     fun settingsShowsAgplLicenseRepoLinkAndNavigatesToOpenSourceScreen() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp()
             }
         }
@@ -80,7 +80,7 @@ class OpenSourceLicensesTest {
     @Test
     fun openSourceLicensesScreenTabsExposeAccessibilityAndLoadBundledTexts() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 OpenSourceLicensesScreen(onBack = {})
             }
         }

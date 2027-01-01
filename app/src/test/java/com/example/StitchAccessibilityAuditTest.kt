@@ -40,33 +40,12 @@ import com.example.ui.theme.CandyLavender
 import com.example.ui.theme.CandyMint
 import com.example.ui.theme.CandyPink
 import com.example.ui.theme.CandyYellow
-import com.example.ui.theme.DarkBackground
-import com.example.ui.theme.DarkCandyBlue
-import com.example.ui.theme.DarkCandyCoral
-import com.example.ui.theme.DarkCandyCyan
-import com.example.ui.theme.DarkCandyLavender
-import com.example.ui.theme.DarkCandyMint
-import com.example.ui.theme.DarkCandyPink
-import com.example.ui.theme.DarkCandyYellow
-import com.example.ui.theme.DarkOnSurface
-import com.example.ui.theme.DarkOnSurfaceVariant
-import com.example.ui.theme.DarkOutline
-import com.example.ui.theme.DarkShadow
-import com.example.ui.theme.DarkSurfaceContainerLow
-import com.example.ui.theme.DarkSurfaceContainerLowest
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
 import com.example.ui.theme.LightBackground
 import com.example.ui.theme.LightOnSurfaceVariant
 import com.example.ui.theme.LightSurfaceContainerLowest
 import com.example.ui.theme.MyApplicationTheme
-import com.example.ui.theme.OnDarkCandyBlue
-import com.example.ui.theme.OnDarkCandyCoral
-import com.example.ui.theme.OnDarkCandyCyan
-import com.example.ui.theme.OnDarkCandyLavender
-import com.example.ui.theme.OnDarkCandyMint
-import com.example.ui.theme.OnDarkCandyPink
-import com.example.ui.theme.OnDarkCandyYellow
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -131,58 +110,9 @@ class StitchAccessibilityAuditTest {
     }
 
     @Test
-    fun darkModeCandyBrutalismPairingsMeetContrastAndLiftedShadowSeparation() {
-        val darkCandyPairs = listOf(
-            Triple("DarkCandyYellow", DarkCandyYellow, OnDarkCandyYellow),
-            Triple("DarkCandyPink", DarkCandyPink, OnDarkCandyPink),
-            Triple("DarkCandyBlue", DarkCandyBlue, OnDarkCandyBlue),
-            Triple("DarkCandyMint", DarkCandyMint, OnDarkCandyMint),
-            Triple("DarkCandyLavender", DarkCandyLavender, OnDarkCandyLavender),
-            Triple("DarkCandyCyan", DarkCandyCyan, OnDarkCandyCyan),
-            Triple("DarkCandyCoral", DarkCandyCoral, OnDarkCandyCoral)
-        )
-        darkCandyPairs.forEach { (name, bg, fg) ->
-            val ratio = contrastRatio(fg, bg)
-            assertTrue(
-                "$name foreground must meet >= 4.5:1 contrast (actual=${"%.2f".format(ratio)}:1)",
-                ratio >= 4.5
-            )
-        }
-
-        val darkTextSurfaces = listOf(
-            "DarkBackground" to DarkBackground,
-            "DarkSurfaceContainerLowest" to DarkSurfaceContainerLowest,
-            "DarkSurfaceContainerLow" to DarkSurfaceContainerLow
-        )
-        darkTextSurfaces.forEach { (name, surface) ->
-            val primaryRatio = contrastRatio(DarkOnSurface, surface)
-            val secondaryRatio = contrastRatio(DarkOnSurfaceVariant, surface)
-            val outlineRatio = contrastRatio(DarkOutline, surface)
-            assertTrue("DarkOnSurface on $name >= 4.5:1 ($primaryRatio)", primaryRatio >= 4.5)
-            assertTrue("DarkOnSurfaceVariant on $name >= 4.5:1 ($secondaryRatio)", secondaryRatio >= 4.5)
-            assertTrue("DarkOutline on $name >= 4.5:1 ($outlineRatio)", outlineRatio >= 4.5)
-        }
-
-        val shadowSeparation = contrastRatio(DarkShadow, DarkBackground)
-        assertTrue(
-            "DarkShadow must be visibly lifted from DarkBackground (>= 2.0:1, actual=${"%.2f".format(shadowSeparation)}:1)",
-            shadowSeparation >= 2.0
-        )
-
-        var resolvedYellow = Color.Unspecified
-        composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = true) {
-                resolvedYellow = FlippTheme.colors.resolveCandyColor(CandyYellow)
-            }
-        }
-        composeTestRule.waitForIdle()
-        assertTrue("Dark mode resolveCandyColor should soften CandyYellow to DarkCandyYellow", resolvedYellow == DarkCandyYellow)
-    }
-
-    @Test
     fun stitchToolScaffoldMeetsTouchTargetsAndHeadingSemantics() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 StitchToolScaffold(
                     title = "Protect PDF",
                     onBack = {},
@@ -259,7 +189,7 @@ class StitchAccessibilityAuditTest {
     @Test
     fun stitchCompletionCardExposesAccessibleSaveShareResetActions() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 Column(modifier = Modifier.padding(16.dp)) {
                     StitchCompletionCard(
                         title = "PDF Protected!",
@@ -290,7 +220,7 @@ class StitchAccessibilityAuditTest {
             CompositionLocalProvider(
                 LocalDensity provides Density(density = baseDensity.density, fontScale = 1.5f)
             ) {
-                MyApplicationTheme(darkTheme = false) {
+                MyApplicationTheme {
                     MainApp()
                 }
             }

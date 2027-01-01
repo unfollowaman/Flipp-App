@@ -441,7 +441,7 @@ class EditPdfContentAndRedactionTest {
         }
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 EditPdfScreen(onBack = {}, initialUri = Uri.fromFile(pdfFile))
             }
         }

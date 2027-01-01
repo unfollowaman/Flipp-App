@@ -168,7 +168,7 @@ class SplitPdfRangeInputTest {
         val sourcePdf = createPdf("handbook.pdf", pages = 6)
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 SplitPdfScreen(onBack = {}, initialUri = sourcePdf)
             }
         }

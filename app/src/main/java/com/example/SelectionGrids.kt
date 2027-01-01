@@ -42,8 +42,6 @@ import com.example.ui.theme.BlackColor
 import com.example.ui.theme.BlushPink
 import com.example.ui.theme.CandyYellow
 import com.example.ui.theme.CreamColor
-import com.example.ui.theme.DarkErrorContainer
-import com.example.ui.theme.DarkOnSurface
 import com.example.ui.theme.DropZoneSurface
 import com.example.ui.theme.ErrorBannerBackground
 import com.example.ui.theme.FlippBorders
@@ -53,23 +51,15 @@ import com.example.ui.theme.FlippShadow
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.InkColor
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.WhiteColor
 import com.example.ui.theme.rememberPrefersReducedMotion
 
 @Composable
-internal fun resolveAdaptiveSurface(requested: Color): Color {
-    val colors = FlippTheme.colors
-    if (!colors.isDark) return requested
-    return when (requested) {
-        WhiteColor, BackgroundColor -> colors.surfaceContainerLowest
-        CreamColor, DropZoneSurface -> colors.surfaceContainerLow
-        ErrorBannerBackground, BlushPink -> DarkErrorContainer
-        else -> colors.resolveCandyColor(requested)
-    }
-}
+internal fun resolveAdaptiveSurface(requested: Color): Color = requested
 
 internal fun resolveOnSurfaceColor(surface: Color): Color {
-    return if (surface.luminance() > 0.42f) InkColor else DarkOnSurface
+    return if (surface.luminance() > 0.42f) InkColor else PureWhite
 }
 
 @Composable

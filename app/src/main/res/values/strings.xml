@@ -6,12 +6,6 @@
     <string name="flipp_source_repository_url" translatable="false">https://github.com/unfollowaman/Flipp-App</string>
     <string name="flipp_privacy_policy_url" translatable="false">https://unfollowaman.github.io/Flipp-App/privacy-policy.html</string>
 
-    <string name="settings_appearance_title">Appearance</string>
-    <string name="settings_appearance_subtitle">Choose how Flipp\u2019s Candy Brutalism palette adapts to your device.</string>
-    <string name="settings_theme_system">System</string>
-    <string name="settings_theme_light">Light</string>
-    <string name="settings_theme_dark">Dark</string>
-
     <string name="cancel_active_work_title">Cancel active operation?</string>
     <string name="cancel_active_work_message">A document task is currently running. Going back now will cancel it and discard temporary files.</string>
     <string name="cancel_active_work_confirm">Cancel &amp; Go Back</string>

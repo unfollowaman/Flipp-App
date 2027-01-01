@@ -102,7 +102,6 @@ object GenieMeshSolver {
         viewportWidth: Float,
         rawProgress: Float,
         direction: GenieDirection,
-        isDarkTheme: Boolean,
         overallAlpha: Float = 1f,
         cols: Int = DEFAULT_COLS,
         rows: Int = DEFAULT_ROWS,
@@ -129,9 +128,9 @@ object GenieMeshSolver {
             return outColors
         }
 
-        val maxEdgeShadowAlpha = if (isDarkTheme) 0.22f else 0.16f
-        val maxThroatShadowAlpha = if (isDarkTheme) 0.11f else 0.08f
-        val maxHighlightAlpha = if (isDarkTheme) 0.08f else 0.06f
+        val maxEdgeShadowAlpha = 0.16f
+        val maxThroatShadowAlpha = 0.08f
+        val maxHighlightAlpha = 0.06f
         val strideFloats = (cols + 1) * 2
         var colorIdx = 0
 
@@ -159,11 +158,7 @@ object GenieMeshSolver {
 
                 outColors[colorIdx++] = if (darkAlpha >= lightAlpha) {
                     val a = (darkAlpha * 255f).toInt().coerceIn(0, 255)
-                    if (isDarkTheme) {
-                        AndroidColor.argb(a, 6, 6, 10)
-                    } else {
-                        AndroidColor.argb(a, 18, 18, 24)
-                    }
+                    AndroidColor.argb(a, 18, 18, 24)
                 } else {
                     val a = (lightAlpha * 255f).toInt().coerceIn(0, 255)
                     AndroidColor.argb(a, 255, 255, 255)

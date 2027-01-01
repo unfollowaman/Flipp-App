@@ -2,10 +2,8 @@ package com.example.ui.theme
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollConfiguration
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -16,15 +14,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 
-enum class AppThemeMode {
-    SYSTEM,
-    LIGHT,
-    DARK
-}
-
 @Immutable
 data class FlippExtendedColors(
-    val isDark: Boolean,
     val ink: Color,
     val border: Color,
     val shadow: Color,
@@ -64,19 +55,7 @@ data class FlippExtendedColors(
     val onSurfaceVariant: Color,
     val outlineVariant: Color
 ) {
-    fun resolveCandyColor(lightToken: Color): Color {
-        if (!isDark) return lightToken
-        return when (lightToken) {
-            CandyYellow -> candyYellow
-            CandyPink -> candyPink
-            CandyBlue -> candyBlue
-            CandyMint -> candyMint
-            CandyLavender -> candyLavender
-            CandyCyan -> candyCyan
-            CandyCoral -> candyCoral
-            else -> lightToken
-        }
-    }
+    fun resolveCandyColor(lightToken: Color): Color = lightToken
 
     fun onCandyColor(candyColor: Color): Color = when (candyColor) {
         candyYellow, CandyYellow -> onCandyYellow
@@ -86,12 +65,11 @@ data class FlippExtendedColors(
         candyLavender, CandyLavender -> onCandyLavender
         candyCyan, CandyCyan -> onCandyCyan
         candyCoral, CandyCoral -> onCandyCoral
-        else -> if (candyColor.luminance() > 0.42f) InkColor else DarkOnSurface
+        else -> if (candyColor.luminance() > 0.42f) InkColor else PureWhite
     }
 }
 
 private val LightFlippExtendedColors = FlippExtendedColors(
-    isDark = false,
     ink = InkColor,
     border = LightOutline,
     shadow = LightShadow,
@@ -132,48 +110,6 @@ private val LightFlippExtendedColors = FlippExtendedColors(
     outlineVariant = LightOutlineVariant
 )
 
-private val DarkFlippExtendedColors = FlippExtendedColors(
-    isDark = true,
-    ink = InkColor,
-    border = DarkOutline,
-    shadow = DarkShadow,
-    shadowPink = DarkShadowPink,
-    shadowLavender = DarkShadowLavender,
-    candyYellow = DarkCandyYellow,
-    onCandyYellow = OnDarkCandyYellow,
-    candyPink = DarkCandyPink,
-    onCandyPink = OnDarkCandyPink,
-    candyBlue = DarkCandyBlue,
-    onCandyBlue = OnDarkCandyBlue,
-    candyMint = DarkCandyMint,
-    onCandyMint = OnDarkCandyMint,
-    candyLavender = DarkCandyLavender,
-    onCandyLavender = OnDarkCandyLavender,
-    candyCyan = DarkCandyCyan,
-    onCandyCyan = OnDarkCandyCyan,
-    candyCoral = DarkCandyCoral,
-    onCandyCoral = OnDarkCandyCoral,
-    blushPink = DarkSecondaryContainer,
-    amber = DarkCandyYellow,
-    cream = DarkSurfaceContainerLow,
-    line = DarkOutlineVariant,
-    editorStageBg = DarkSurfaceContainer,
-    selectionBlue = Color(0xFF60A5FA),
-    mutedText = DarkOnSurfaceVariant,
-    success = DarkCandyMint,
-    onSuccess = InkColor,
-    successSurface = Color(0xFF143825),
-    warning = DarkCandyYellow,
-    onWarning = InkColor,
-    warningSurface = Color(0xFF3A2D0B),
-    surfaceContainerLowest = DarkSurfaceContainerLowest,
-    surfaceContainerLow = DarkSurfaceContainerLow,
-    surfaceContainer = DarkSurfaceContainer,
-    surfaceContainerHigh = DarkSurfaceContainerHigh,
-    onSurfaceVariant = DarkOnSurfaceVariant,
-    outlineVariant = DarkOutlineVariant
-)
-
 val FlippLightColorScheme = lightColorScheme(
     primary = LightPrimary,
     onPrimary = LightOnPrimary,
@@ -203,35 +139,6 @@ val FlippLightColorScheme = lightColorScheme(
     outlineVariant = LightOutlineVariant
 )
 
-val FlippDarkColorScheme = darkColorScheme(
-    primary = DarkPrimary,
-    onPrimary = DarkOnPrimary,
-    primaryContainer = DarkPrimaryContainer,
-    onPrimaryContainer = DarkOnPrimaryContainer,
-    secondary = DarkSecondary,
-    onSecondary = DarkOnSecondary,
-    secondaryContainer = DarkSecondaryContainer,
-    onSecondaryContainer = DarkOnSecondaryContainer,
-    tertiary = DarkTertiary,
-    onTertiary = DarkOnTertiary,
-    error = DarkError,
-    onError = DarkOnError,
-    errorContainer = DarkErrorContainer,
-    onErrorContainer = DarkOnErrorContainer,
-    background = DarkBackground,
-    onBackground = DarkOnBackground,
-    surface = DarkSurface,
-    onSurface = DarkOnSurface,
-    surfaceVariant = DarkSurfaceContainerLow,
-    onSurfaceVariant = DarkOnSurfaceVariant,
-    surfaceContainerLowest = DarkSurfaceContainerLowest,
-    surfaceContainerLow = DarkSurfaceContainerLow,
-    surfaceContainer = DarkSurfaceContainer,
-    surfaceContainerHigh = DarkSurfaceContainerHigh,
-    outline = DarkOutline,
-    outlineVariant = DarkOutlineVariant
-)
-
 val LocalFlippColors = staticCompositionLocalOf { LightFlippExtendedColors }
 val LocalFlippTypography = staticCompositionLocalOf { DefaultFlippTypography }
 
@@ -245,13 +152,6 @@ object FlippTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalFlippTypography.current
-}
-
-@Composable
-fun resolveIsDarkTheme(mode: AppThemeMode): Boolean = when (mode) {
-    AppThemeMode.SYSTEM -> isSystemInDarkTheme()
-    AppThemeMode.LIGHT -> false
-    AppThemeMode.DARK -> true
 }
 
 @Composable
@@ -272,30 +172,25 @@ fun contentColorForCandyOrSurface(containerColor: Color): Color {
         scheme.surfaceContainer,
         scheme.surfaceContainerHigh,
         scheme.background -> scheme.onSurface
-        else -> if (containerColor.luminance() > 0.42f) InkColor else DarkOnSurface
+        else -> if (containerColor.luminance() > 0.42f) InkColor else PureWhite
     }
 }
 
 /**
- * Candy Brutalism Material 3 theme supporting System, Light, and Dark modes.
+ * Light-only Candy Brutalism Material 3 theme.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MyApplicationTheme(
-    darkTheme: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val useDark = darkTheme
-    val colorScheme = if (useDark) FlippDarkColorScheme else FlippLightColorScheme
-    val extendedColors = if (useDark) DarkFlippExtendedColors else LightFlippExtendedColors
-
     CompositionLocalProvider(
-        LocalFlippColors provides extendedColors,
+        LocalFlippColors provides LightFlippExtendedColors,
         LocalFlippTypography provides DefaultFlippTypography,
         LocalOverscrollConfiguration provides null
     ) {
         MaterialTheme(
-            colorScheme = colorScheme,
+            colorScheme = FlippLightColorScheme,
             shapes = FlippShapes,
             typography = Typography
         ) {
@@ -309,3 +204,4 @@ fun MyApplicationTheme(
         }
     }
 }
+

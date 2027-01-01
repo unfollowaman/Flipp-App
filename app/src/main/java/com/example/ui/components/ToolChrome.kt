@@ -73,7 +73,6 @@ import com.example.navigation.LocalGenieAnchorRegistry
 import com.example.navigation.LocalHostedInFlippNav
 import com.example.navigation.predictiveBackPreviewTransform
 import com.example.navigation.trackGenieBackButtonBounds
-import com.example.ui.theme.DarkOnSurface
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippMotion
 import com.example.ui.theme.FlippRadius
@@ -377,7 +376,7 @@ fun StitchToolEmptyState(
                             .padding(bottom = 3.dp)
                             .height(12.dp)
                             .background(
-                                colors.candyYellow.copy(alpha = if (colors.isDark) 0.28f else 1f),
+                                colors.candyYellow,
                                 CircleShape
                             )
                     )
@@ -500,7 +499,7 @@ fun StitchDashedUploadCard(
         label = "dashedUploadPress"
     )
     val resolvedBadge = colors.resolveCandyColor(badgeColor)
-    val rippleColor = if (colors.surfaceContainerLowest.luminance() > 0.42f) InkColor else DarkOnSurface
+    val rippleColor = InkColor
 
     Box(
         modifier = modifier

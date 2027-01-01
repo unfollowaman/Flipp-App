@@ -273,7 +273,6 @@ fun GenieMeshCanvasOverlay(
     playbackTracker: GeniePlaybackTracker? = null,
     testTagOverride: String? = null
 ) {
-    val isDarkTheme = FlippTheme.colors.isDark
     val density = LocalDensity.current
     val shadowBlurPx = remember(density) { with(density) { 16.dp.toPx().coerceAtLeast(2f) } }
     val startProgress = transition.initialProgress.coerceIn(0f, 1f)
@@ -418,12 +417,12 @@ fun GenieMeshCanvasOverlay(
             if (altitudeEnvelope > 0.01f) {
                 val shadowShiftX = 4.dp.toPx() * altitudeEnvelope
                 val shadowShiftY = 10.dp.toPx() * altitudeEnvelope
-                val maxShadowAlpha = if (isDarkTheme) 0.42f else 0.24f
+                val maxShadowAlpha = 0.24f
                 castShadowPaint.color = android.graphics.Color.argb(
                     (maxShadowAlpha * altitudeEnvelope * 255f).toInt().coerceIn(0, 255),
-                    if (isDarkTheme) 4 else 16,
-                    if (isDarkTheme) 4 else 16,
-                    if (isDarkTheme) 8 else 24
+                    16,
+                    16,
+                    24
                 )
                 drawIntoCanvas { canvas ->
                     val nc = canvas.nativeCanvas
@@ -482,7 +481,6 @@ fun GenieMeshCanvasOverlay(
                     viewportWidth = w,
                     rawProgress = p,
                     direction = transition.direction,
-                    isDarkTheme = isDarkTheme,
                     overallAlpha = alpha,
                     outColors = foldColors
                 )

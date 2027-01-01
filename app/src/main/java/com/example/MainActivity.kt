@@ -2,7 +2,6 @@ package com.example
 
 import android.content.Context
 import android.content.Intent
-import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.net.Uri
@@ -90,13 +89,10 @@ import com.example.screens.OpenSourceLicensesScreen
 import com.example.screens.RootTab
 import com.example.screens.SettingsScreen
 import com.example.screens.ToolsDirectoryScreen
-import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.FlippMotion
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.MyApplicationTheme
-import com.example.ui.theme.ThemePreferenceStore
 import com.example.ui.theme.rememberPrefersReducedMotion
-import com.example.ui.theme.resolveIsDarkTheme
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -132,51 +128,26 @@ val WATERMARK_COLORS_LIST = listOf(
 class MainActivity : ComponentActivity() {
     private var incomingIntentSignal by mutableStateOf<Pair<Int, Intent?>>(0 to null)
 
-    private fun applySystemBarPolarity(isDark: Boolean) {
-        if (isDark) {
-            enableEdgeToEdge(
-                statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
-                navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-            )
-        } else {
-            enableEdgeToEdge(
-                statusBarStyle = SystemBarStyle.light(
-                    scrim = AndroidColor.TRANSPARENT,
-                    darkScrim = AndroidColor.TRANSPARENT
-                ),
-                navigationBarStyle = SystemBarStyle.light(
-                    scrim = AndroidColor.TRANSPARENT,
-                    darkScrim = AndroidColor.TRANSPARENT
-                )
-            )
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        ThemePreferenceStore.init(applicationContext)
         lifecycleScope.launch(Dispatchers.IO) {
             clearStaleScratchFiles(applicationContext)
         }
         if (savedInstanceState == null && IntentIntakeParser.isIntakeAction(intent?.action)) {
             incomingIntentSignal = 1 to intent
         }
-        val initialMode = ThemePreferenceStore.themeMode.value
-        val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        val initialDark = when (initialMode) {
-            AppThemeMode.DARK -> true
-            AppThemeMode.LIGHT -> false
-            AppThemeMode.SYSTEM -> systemDark
-        }
-        applySystemBarPolarity(initialDark)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(
+                scrim = AndroidColor.TRANSPARENT,
+                darkScrim = AndroidColor.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                scrim = AndroidColor.TRANSPARENT,
+                darkScrim = AndroidColor.TRANSPARENT
+            )
+        )
         setContent {
-            val themeMode by ThemePreferenceStore.themeMode.collectAsStateWithLifecycle()
-            val isDark = resolveIsDarkTheme(themeMode)
-            LaunchedEffect(isDark) {
-                applySystemBarPolarity(isDark)
-            }
-            MyApplicationTheme(darkTheme = isDark) {
+            MyApplicationTheme {
                 MainApp(
                     incomingIntent = incomingIntentSignal.second,
                     incomingIntentToken = incomingIntentSignal.first

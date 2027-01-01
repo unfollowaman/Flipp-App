@@ -117,7 +117,7 @@ class PdfScannerViewModelAndUiTest {
             computeDispatcher = Dispatchers.Unconfined
         )
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 PdfScannerScreen(
                     onBack = {},
                     viewModel = vm,
@@ -152,7 +152,7 @@ class PdfScannerViewModelAndUiTest {
 
         var exited = false
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 PdfScannerScreen(
                     onBack = { exited = true },
                     viewModel = vm,

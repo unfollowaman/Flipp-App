@@ -83,7 +83,7 @@ class EditPdfDragRegressionTest {
     fun swatchPickerRowMeetsMinimum48dpTouchTargetsAndRadioSemantics() {
         var selectedColor = Color.RED
         composeTestRule.setContent {
-            com.example.ui.theme.MyApplicationTheme(darkTheme = false) {
+            com.example.ui.theme.MyApplicationTheme {
                 SwatchPickerRow(
                     label = "Pen ink",
                     swatches = listOf(

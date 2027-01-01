@@ -211,7 +211,7 @@ class NavigationAndLifecycleArchitectureTest {
         val sessionVm = ToolSessionViewModel(SavedStateHandle())
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp(
                     navViewModel = navVm,
                     toolSessionViewModel = sessionVm

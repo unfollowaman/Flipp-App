@@ -29,7 +29,7 @@ class ToolsSearchUiTest {
         var clickedToolKey: String? = null
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 ToolsDirectoryScreen(onToolClick = { clickedToolKey = it })
             }
         }
@@ -57,7 +57,7 @@ class ToolsSearchUiTest {
     @Test
     fun toolsDirectory_crossCategoryRescue_switchesToAllToolsAndShowsMatch() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 ToolsDirectoryScreen(onToolClick = {})
             }
         }

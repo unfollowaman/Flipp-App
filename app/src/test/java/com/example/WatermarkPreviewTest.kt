@@ -172,7 +172,7 @@ class WatermarkPreviewTest {
         val pdfUri = createPdf("quarterly_draft.pdf", pages = 4)
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 AddWatermarkScreen(onBack = {}, initialUri = pdfUri)
             }
         }
@@ -258,7 +258,7 @@ class WatermarkPreviewTest {
         val imageUri = createSampleJpeg("landscape_sample.jpg", width = 480, height = 300)
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 AddWatermarkScreen(onBack = {}, initialUri = imageUri)
             }
         }

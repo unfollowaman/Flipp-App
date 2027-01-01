@@ -185,7 +185,7 @@ class RearrangePdfLayoutToggleTest {
         val pdfUri = createNumberedPdf("sample_4_pages.pdf", 4)
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 RearrangePdfScreen(onBack = {}, initialUri = pdfUri)
             }
         }
@@ -232,7 +232,7 @@ class RearrangePdfLayoutToggleTest {
         val pdfUri = createNumberedPdf("sample_grid_save.pdf", 4)
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 RearrangePdfScreen(onBack = {}, initialUri = pdfUri)
             }
         }
@@ -308,7 +308,7 @@ class RearrangePdfLayoutToggleTest {
         val pdfUri = createNumberedPdf("sample_3_pages.pdf", 3)
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 RearrangePdfScreen(onBack = {}, initialUri = pdfUri)
             }
         }
@@ -378,7 +378,7 @@ class RearrangePdfLayoutToggleTest {
 
         try {
             composeTestRule.setContent {
-                MyApplicationTheme(darkTheme = false) {
+                MyApplicationTheme {
                     val colors = FlippTheme.colors
                     if (useGrid.value) {
                         RearrangePageGridView(
@@ -456,7 +456,7 @@ class RearrangePdfLayoutToggleTest {
         val pdfUri = createNumberedPdf("sample_12_pages.pdf", 12)
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 RearrangePdfScreen(onBack = {}, initialUri = pdfUri)
             }
         }

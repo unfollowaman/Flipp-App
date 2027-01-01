@@ -220,7 +220,7 @@ class FluidNavPillTest {
         var selectedTab by mutableStateOf(RootTab.HOME)
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 FlippBottomNavBar(
                     selectedTab = selectedTab,
                     onTabSelected = { selectedTab = it }
@@ -262,7 +262,7 @@ class FluidNavPillTest {
         var selectedTab by mutableStateOf(RootTab.HOME)
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 FlippBottomNavBar(
                     selectedTab = selectedTab,
                     onTabSelected = { selectedTab = it }
@@ -284,7 +284,7 @@ class FluidNavPillTest {
     fun bottomNavBar_320dpLegacy_homeToTools_settlesWithoutHang() {
         var selectedTab by mutableStateOf(RootTab.HOME)
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 FlippBottomNavBar(selectedTab = selectedTab, onTabSelected = { selectedTab = it })
             }
         }
@@ -363,7 +363,7 @@ class FluidNavPillTest {
 
         composeTestRule.setContent {
             scrollState = rememberScrollState()
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 CandyFluidChipRow(
                     items = categories.map {
                         CandyFluidChipItem(
@@ -413,11 +413,11 @@ class FluidNavPillTest {
     }
 
     @Test
-    fun fluidChipRow_equalWidthCustomTintAndDarkMode_switchesCleanly() {
+    fun fluidChipRow_equalWidthCustomTint_switchesCleanly() {
         var selectedIndex by mutableIntStateOf(0)
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = true) {
+            MyApplicationTheme {
                 CandyFluidChipRow(
                     items = listOf(
                         CandyFluidChipItem(
@@ -453,7 +453,7 @@ class FluidNavPillTest {
     @Test
     fun toolsDirectoryScreen_rendersFluidCategoryPillRowAndFiltersTools() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 ToolsDirectoryScreen(onToolClick = {})
             }
         }

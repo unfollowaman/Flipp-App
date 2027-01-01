@@ -152,7 +152,7 @@ class CoreUxFixesVerificationTest {
         val sessionVm = ToolSessionViewModel(SavedStateHandle())
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp(
                     navViewModel = navVm,
                     toolSessionViewModel = sessionVm,
@@ -196,7 +196,7 @@ class CoreUxFixesVerificationTest {
         }
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp(
                     navViewModel = navVm,
                     toolSessionViewModel = sessionVm
@@ -231,7 +231,7 @@ class CoreUxFixesVerificationTest {
         val sessionVm = ToolSessionViewModel(SavedStateHandle())
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 FilesHubScreen(
                     sessionFiles = emptyList(),
                     onFileInspected = sessionVm::addSessionFile,
@@ -266,7 +266,7 @@ class CoreUxFixesVerificationTest {
         val tempArtifact = File(abandonedOpDir, "settings_orphan.pdf").apply { writeText("temp") }
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 SettingsScreen(onOpenLicenses = {})
             }
         }
@@ -303,7 +303,7 @@ class CoreUxFixesVerificationTest {
 
         var activeIndex by androidx.compose.runtime.mutableIntStateOf(0)
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 screens[activeIndex].second()
             }
         }
@@ -324,7 +324,7 @@ class CoreUxFixesVerificationTest {
     @Test
     fun headerSearchAutoFocusesToolsSearchBarOnceAndDoesNotStealFocusOnLaterTabSwitch() {
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = false) {
+            MyApplicationTheme {
                 MainApp()
             }
         }
@@ -355,7 +355,7 @@ class CoreUxFixesVerificationTest {
         var openedActionsFor: SessionInspectedFile? = null
 
         composeTestRule.setContent {
-            MyApplicationTheme(darkTheme = true) {
+            MyApplicationTheme {
                 FilesHubScreen(
                     sessionFiles = listOf(sampleFile),
                     onFileInspected = {},
