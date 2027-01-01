@@ -12,6 +12,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -51,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,8 +90,8 @@ import com.example.ui.components.CandyIconButton
 import com.example.ui.components.CandyIcons
 import com.example.ui.components.CandyPillButton
 import com.example.ui.components.CandyShadowSurface
+import com.example.ui.components.FlippPdfIllustration
 import com.example.ui.components.FlippWordmark
-import com.example.ui.components.HeroPdfIllustration
 import com.example.ui.components.ToolIconBadge
 import com.example.ui.components.drawFluidNavPill
 import com.example.ui.components.elasticOverscroll
@@ -516,11 +518,25 @@ fun CandyHomeScreen(
     onToolClick: (String) -> Unit,
     onViewAllToolsClick: () -> Unit,
     onPrivacyBannerClick: () -> Unit,
-    contentPadding: PaddingValues = PaddingValues(0.dp)
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    isVisible: Boolean = true,
+    hasPlayedHeroEntrance: Boolean = false,
+    onHeroEntranceCompleted: () -> Unit = {}
 ) {
     val colors = FlippTheme.colors
     val quickRows = remember { FlippToolCatalog.quickAccessTools.chunked(2) }
     val previewRows = remember { FlippToolCatalog.homePreviewTools.chunked(4) }
+    var localHeroEntrancePlayed by rememberSaveable { mutableStateOf(hasPlayedHeroEntrance) }
+    if (hasPlayedHeroEntrance && !localHeroEntrancePlayed) {
+        localHeroEntrancePlayed = true
+    }
+    val effectiveHeroEntrancePlayed = hasPlayedHeroEntrance || localHeroEntrancePlayed
+    val handleHeroEntranceCompleted = remember(onHeroEntranceCompleted) {
+        {
+            localHeroEntrancePlayed = true
+            onHeroEntranceCompleted()
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -594,11 +610,21 @@ fun CandyHomeScreen(
                     )
                 }
 
-                Box(
+                BoxWithConstraints(
                     modifier = Modifier.weight(5f),
                     contentAlignment = Alignment.Center
                 ) {
-                    HeroPdfIllustration(modifier = Modifier.size(136.dp))
+                    val heroIllustrationSize = maxWidth.coerceIn(112.dp, 200.dp)
+                    val playEntranceThisMount = remember { !effectiveHeroEntrancePlayed }
+                    FlippPdfIllustration(
+                        modifier = Modifier.testTag("home_hero_illustration"),
+                        size = heroIllustrationSize,
+                        enableAnimation = true,
+                        enableOrbit = true,
+                        isVisible = isVisible,
+                        playEntranceOnStart = playEntranceThisMount,
+                        onEntranceCompleted = handleHeroEntranceCompleted
+                    )
                 }
             }
             }

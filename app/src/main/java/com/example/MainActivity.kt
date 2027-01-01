@@ -194,6 +194,7 @@ fun MainApp(
     var pendingCancelWorkGenieNozzle by remember { mutableStateOf<GenieRect?>(null) }
     var activeIncomingRequest by remember { mutableStateOf<IncomingFileRequest?>(null) }
     var lastProcessedIntentToken by rememberSaveable { mutableIntStateOf(0) }
+    var hasPlayedHeroEntrance by rememberSaveable { mutableStateOf(false) }
 
     var activeGenieTransition by remember { mutableStateOf<ActiveGenieTransition?>(null) }
     var drainingExitTransition by remember { mutableStateOf<ActiveGenieTransition?>(null) }
@@ -537,6 +538,9 @@ fun MainApp(
                 ) {
                     FlippShellContent(
                         selectedTab = navState.selectedTab,
+                        isHomeVisible = navState.selectedTab == RootTab.HOME && navState.currentDetail == null,
+                        hasPlayedHeroEntrance = hasPlayedHeroEntrance,
+                        onHeroEntranceCompleted = { hasPlayedHeroEntrance = true },
                         tabStateHolder = tabStateHolder,
                         reducedMotion = reducedMotion,
                         sessionFiles = sessionFiles,
@@ -777,6 +781,9 @@ private suspend fun captureLayerBitmapSafe(
 @Composable
 private fun FlippShellContent(
     selectedTab: RootTab,
+    isHomeVisible: Boolean,
+    hasPlayedHeroEntrance: Boolean,
+    onHeroEntranceCompleted: () -> Unit,
     tabStateHolder: androidx.compose.runtime.saveable.SaveableStateHolder,
     reducedMotion: Boolean,
     sessionFiles: List<com.example.screens.SessionInspectedFile>,
@@ -843,7 +850,10 @@ private fun FlippShellContent(
                                 onToolClick = onOpenTool,
                                 onViewAllToolsClick = { onTabSelected(RootTab.TOOLS) },
                                 onPrivacyBannerClick = { onTabSelected(RootTab.SETTINGS) },
-                                contentPadding = innerPadding
+                                contentPadding = innerPadding,
+                                isVisible = isHomeVisible,
+                                hasPlayedHeroEntrance = hasPlayedHeroEntrance,
+                                onHeroEntranceCompleted = onHeroEntranceCompleted
                             )
                             RootTab.TOOLS -> ToolsDirectoryScreen(
                                 onToolClick = onOpenTool,

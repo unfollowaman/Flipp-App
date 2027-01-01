@@ -58,7 +58,10 @@ class CandyBrutalismHomeShellTest {
         // Hero section
         composeTestRule.onNodeWithText("All Your\nPDF Tools").assertExists()
         composeTestRule.onNodeWithText("One App.").assertExists()
-        composeTestRule.onNode(hasContentDescription("PDF document illustration")).assertExists()
+        composeTestRule.onNodeWithTag("home_hero_illustration").assertExists()
+        composeTestRule.onNode(
+            hasContentDescription("Flipp PDF tools illustration", substring = true)
+        ).assertExists()
 
         // 2x2 Quick-Access Grid (including fixed 45x45dp dark tool icon badges)
         FlippToolCatalog.quickAccessTools.forEach { tool ->
