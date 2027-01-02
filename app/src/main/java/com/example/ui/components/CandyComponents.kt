@@ -457,6 +457,8 @@ fun CandyPillButton(
     shadowOffset: Dp = FlippShadow.Sm,
     visualHeight: Dp = 44.dp,
     enabled: Boolean = true,
+    fillWidth: Boolean = false,
+    spreadContent: Boolean = false,
     testTag: String? = null
 ) {
     val haptic = LocalHapticFeedback.current
@@ -487,6 +489,7 @@ fun CandyPillButton(
     } else {
         remember { mutableFloatStateOf(1f) }
     }
+    val useSpreadLayout = fillWidth && spreadContent && trailingIcon != null
 
     Box(
         modifier = modifier
@@ -509,12 +512,14 @@ fun CandyPillButton(
         contentAlignment = Alignment.Center
     ) {
         CandyShadowSurface(
-            modifier = Modifier.graphicsLayer {
-                translationX = pressShift.toPx()
-                translationY = pressShift.toPx()
-                scaleX = flatScale
-                scaleY = flatScale
-            },
+            modifier = Modifier
+                .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+                .graphicsLayer {
+                    translationX = pressShift.toPx()
+                    translationY = pressShift.toPx()
+                    scaleX = flatScale
+                    scaleY = flatScale
+                },
             containerColor = containerColor,
             shadowColor = shadowColor,
             shadowOffset = (shadowOffset - pressShift).coerceAtLeast(0.dp),
@@ -524,10 +529,15 @@ fun CandyPillButton(
         ) {
             Row(
                 modifier = Modifier
+                    .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
                     .sizeIn(minHeight = visualHeight)
                     .padding(horizontal = FlippSpacing.GutterMd, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterXs, Alignment.CenterHorizontally)
+                horizontalArrangement = if (useSpreadLayout) {
+                    Arrangement.spacedBy(FlippSpacing.GutterSm)
+                } else {
+                    Arrangement.spacedBy(FlippSpacing.GutterXs, Alignment.CenterHorizontally)
+                }
             ) {
                 if (leadingIcon != null) {
                     Icon(
@@ -542,7 +552,8 @@ fun CandyPillButton(
                     style = if (visualHeight >= 40.dp) FlippTheme.typography.labelLg else FlippTheme.typography.labelMd,
                     color = contentColor,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = if (useSpreadLayout) Modifier.weight(1f) else Modifier
                 )
                 if (trailingIcon != null) {
                     Icon(

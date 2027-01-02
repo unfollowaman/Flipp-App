@@ -39,7 +39,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
@@ -166,7 +165,7 @@ fun SettingsScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
                     ) {
                         Column(
                             modifier = Modifier.weight(1f),
@@ -189,7 +188,7 @@ fun SettingsScreen(
                             containerColor = colors.candyCoral,
                             contentColor = colors.onCandyCoral,
                             shadowOffset = FlippShadow.Sm,
-                            visualHeight = 40.dp,
+                            visualHeight = 42.dp,
                             testTag = "settings_clear_cache_button"
                         )
                     }
@@ -214,97 +213,100 @@ fun SettingsScreen(
                         .padding(FlippSpacing.GutterLg),
                     verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterXs)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = "Open Source & Licensing",
                                 style = FlippTheme.typography.titleLg,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
                             )
-                            Text(
-                                text = stringResource(R.string.flipp_license_summary),
-                                style = FlippTheme.typography.bodyMd,
-                                color = colors.onSurfaceVariant
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colors.candyYellow)
+                                    .border(FlippBorders.Compact, MaterialTheme.colorScheme.outline, CircleShape)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .testTag("settings_license_badge")
+                            ) {
+                                Text(
+                                    text = licenseName,
+                                    style = FlippTheme.typography.labelSm.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = colors.onCandyYellow,
+                                    maxLines = 1
+                                )
+                            }
                         }
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(colors.candyYellow)
-                                .border(FlippBorders.Compact, MaterialTheme.colorScheme.outline, CircleShape)
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                                .testTag("settings_license_badge")
-                        ) {
-                            Text(
-                                text = licenseName,
-                                style = FlippTheme.typography.labelSm.copy(fontWeight = FontWeight.ExtraBold),
-                                color = colors.onCandyYellow
-                            )
-                        }
+                        Text(
+                            text = stringResource(R.string.flipp_license_summary),
+                            style = FlippTheme.typography.bodyMd,
+                            color = colors.onSurfaceVariant
+                        )
                     }
 
-                    Text(
-                        text = repoUrl,
-                        style = FlippTheme.typography.monoSm,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    SettingsUrlChip(url = repoUrl)
 
-                    CandyPillButton(
-                        text = "Open-Source Licenses & Notices",
-                        leadingIcon = CandyIcons.Description,
-                        trailingIcon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        onClick = onOpenLicenses,
-                        containerColor = colors.candyYellow,
-                        contentColor = colors.onCandyYellow,
-                        shadowOffset = FlippShadow.Sm,
-                        visualHeight = 44.dp,
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        testTag = "settings_open_source_licenses_button"
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                        verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
                     ) {
                         CandyPillButton(
-                            text = "Source Repository",
-                            leadingIcon = CandyIcons.ShieldCheck,
-                            onClick = {
-                                openExternalRepositoryUrl(
-                                    context = context,
-                                    url = repoUrl,
-                                    clipboardLabel = "Flipp Repository URL",
-                                    fallbackToast = "No browser found. Repository URL copied."
-                                )
-                            },
-                            containerColor = colors.surfaceContainerLow,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            text = "Open-Source Licenses & Notices",
+                            leadingIcon = CandyIcons.Description,
+                            trailingIcon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            onClick = onOpenLicenses,
+                            containerColor = colors.candyYellow,
+                            contentColor = colors.onCandyYellow,
                             shadowOffset = FlippShadow.Sm,
-                            visualHeight = 44.dp,
-                            modifier = Modifier.weight(1f),
-                            testTag = "settings_source_repo_button"
+                            visualHeight = 46.dp,
+                            fillWidth = true,
+                            spreadContent = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "settings_open_source_licenses_button"
                         )
-                        CandyPillButton(
-                            text = "Copy URL",
-                            leadingIcon = CandyIcons.ContentCopy,
-                            onClick = {
-                                copyPlainText(context, "Flipp Repository URL", repoUrl, "Repository URL copied")
-                            },
-                            containerColor = colors.candyBlue,
-                            contentColor = colors.onCandyBlue,
-                            shadowOffset = FlippShadow.Sm,
-                            visualHeight = 44.dp,
-                            testTag = "settings_copy_repo_url_button"
-                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                        ) {
+                            CandyPillButton(
+                                text = "Source Repo",
+                                leadingIcon = CandyIcons.OpenInNew,
+                                onClick = {
+                                    openExternalRepositoryUrl(
+                                        context = context,
+                                        url = repoUrl,
+                                        clipboardLabel = "Flipp Repository URL",
+                                        fallbackToast = "No browser found. Repository URL copied."
+                                    )
+                                },
+                                containerColor = colors.surfaceContainerLow,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                shadowOffset = FlippShadow.Sm,
+                                visualHeight = 42.dp,
+                                fillWidth = true,
+                                modifier = Modifier.weight(1f),
+                                testTag = "settings_source_repo_button"
+                            )
+                            CandyPillButton(
+                                text = "Copy URL",
+                                leadingIcon = CandyIcons.ContentCopy,
+                                onClick = {
+                                    copyPlainText(context, "Flipp Repository URL", repoUrl, "Repository URL copied")
+                                },
+                                containerColor = colors.candyBlue,
+                                contentColor = colors.onCandyBlue,
+                                shadowOffset = FlippShadow.Sm,
+                                visualHeight = 42.dp,
+                                fillWidth = true,
+                                modifier = Modifier.weight(1f),
+                                testTag = "settings_copy_repo_url_button"
+                            )
+                        }
                     }
                 }
             }
@@ -326,40 +328,39 @@ fun SettingsScreen(
                         .padding(FlippSpacing.GutterLg),
                     verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterXs)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = "Creator & Links",
                                 style = FlippTheme.typography.titleLg,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
                             )
-                            Text(
-                                text = "Follow updates, report feedback, or check out other projects.",
-                                style = FlippTheme.typography.bodyMd,
-                                color = colors.onSurfaceVariant
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colors.candyLavender)
+                                    .border(FlippBorders.Compact, MaterialTheme.colorScheme.outline, CircleShape)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .testTag("settings_creator_handle_badge")
+                            ) {
+                                Text(
+                                    text = creatorHandle,
+                                    style = FlippTheme.typography.labelSm.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = colors.onCandyLavender,
+                                    maxLines = 1
+                                )
+                            }
                         }
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(colors.candyLavender)
-                                .border(FlippBorders.Compact, MaterialTheme.colorScheme.outline, CircleShape)
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                                .testTag("settings_creator_handle_badge")
-                        ) {
-                            Text(
-                                text = creatorHandle,
-                                style = FlippTheme.typography.labelSm.copy(fontWeight = FontWeight.ExtraBold),
-                                color = colors.onCandyLavender
-                            )
-                        }
+                        Text(
+                            text = "Follow updates, report feedback, or check out other projects.",
+                            style = FlippTheme.typography.bodyMd,
+                            color = colors.onSurfaceVariant
+                        )
                     }
 
                     Row(
@@ -381,11 +382,12 @@ fun SettingsScreen(
                             contentColor = colors.onCandyYellow,
                             shadowOffset = FlippShadow.Sm,
                             visualHeight = 44.dp,
+                            fillWidth = true,
                             modifier = Modifier.weight(1f),
                             testTag = "settings_creator_github_button"
                         )
                         CandyPillButton(
-                            text = "X",
+                            text = "X Profile",
                             leadingIcon = CandyIcons.XLogo,
                             onClick = {
                                 openExternalRepositoryUrl(
@@ -399,6 +401,7 @@ fun SettingsScreen(
                             contentColor = colors.onCandyBlue,
                             shadowOffset = FlippShadow.Sm,
                             visualHeight = 44.dp,
+                            fillWidth = true,
                             modifier = Modifier.weight(1f),
                             testTag = "settings_creator_x_button"
                         )
@@ -415,22 +418,20 @@ fun SettingsScreen(
                 shadowOffset = FlippShadow.Sm,
                 shape = RoundedCornerShape(FlippRadius.Xl)
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(FlippSpacing.GutterLg),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = FlippSpacing.GutterLg, vertical = FlippSpacing.GutterMd),
+                    verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterXs)
                 ) {
                     Text(
                         text = "Flipp Android • v${BuildConfig.VERSION_NAME} • $licenseName",
                         style = FlippTheme.typography.monoSm,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = "0 NETWORK PERMISSIONS",
-                        style = FlippTheme.typography.monoSm,
+                        style = FlippTheme.typography.monoSm.copy(fontWeight = FontWeight.Bold),
                         color = colors.success
                     )
                 }

@@ -783,4 +783,22 @@ object CandyIcons {
             }
         }
     }
+
+    val OpenInNew: ImageVector by lazy {
+        buildIcon("OpenInNew") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(14f, 4f); horizontalLineTo(20f); verticalLineTo(10f)
+                moveTo(20f, 4f); lineTo(10f, 14f)
+                moveTo(18f, 14f); verticalLineTo(19f)
+                curveTo(18f, 20.1f, 17.1f, 21f, 16f, 21f); horizontalLineTo(5f)
+                curveTo(3.9f, 21f, 3f, 20.1f, 3f, 19f); verticalLineTo(8f)
+                curveTo(3f, 6.9f, 3.9f, 6f, 5f, 6f); horizontalLineTo(10f)
+            }
+        }
+    }
 }

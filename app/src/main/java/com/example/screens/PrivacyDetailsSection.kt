@@ -177,82 +177,89 @@ fun CandyPrivacyDetailsSection() {
             containerColor = colors.surfaceContainerLowest,
             borderColor = MaterialTheme.colorScheme.outline,
             shadowColor = colors.shadow,
-            shadowOffset = FlippShadow.Sm,
+            shadowOffset = FlippShadow.Md,
             shape = RoundedCornerShape(FlippRadius.Xl)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(FlippSpacing.GutterLg),
-                verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
             ) {
-                Text(
-                    text = "Privacy Policy",
-                    style = FlippTheme.typography.titleMd,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Read the complete privacy policy offline in-app or open the hosted HTTPS link in your browser.",
-                    style = FlippTheme.typography.bodyMd,
-                    color = colors.onSurfaceVariant
-                )
-                Text(
-                    text = privacyPolicyUrl,
-                    style = FlippTheme.typography.monoSm,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                CandyPillButton(
-                    text = "Read Full Privacy Policy",
-                    leadingIcon = CandyIcons.Description,
-                    onClick = { showPrivacyDialog = true },
-                    containerColor = colors.candyLavender,
-                    contentColor = InkColor,
-                    shadowOffset = FlippShadow.Sm,
-                    visualHeight = 44.dp,
+                Column(verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterXs)) {
+                    Text(
+                        text = "Privacy Policy",
+                        style = FlippTheme.typography.titleLg,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Read the complete privacy policy offline in-app or open the hosted HTTPS link in your browser.",
+                        style = FlippTheme.typography.bodyMd,
+                        color = colors.onSurfaceVariant
+                    )
+                }
+
+                SettingsUrlChip(url = privacyPolicyUrl)
+
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    testTag = "settings_read_privacy_policy_button"
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                    verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
                 ) {
                     CandyPillButton(
-                        text = "Privacy Policy URL",
-                        leadingIcon = CandyIcons.ShieldCheck,
-                        onClick = {
-                            openExternalRepositoryUrl(
-                                context = context,
-                                url = privacyPolicyUrl,
-                                clipboardLabel = "Flipp Privacy Policy URL",
-                                fallbackToast = "No browser found. Privacy Policy URL copied."
-                            )
-                        },
-                        containerColor = colors.surfaceContainerLow,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        shadowOffset = FlippShadow.Sm,
-                        visualHeight = 44.dp,
-                        modifier = Modifier.weight(1f),
-                        testTag = "settings_privacy_policy_url_button"
-                    )
-                    CandyPillButton(
-                        text = "Copy URL",
-                        leadingIcon = CandyIcons.ContentCopy,
-                        onClick = {
-                            copyPlainText(
-                                context = context,
-                                label = "Flipp Privacy Policy URL",
-                                text = privacyPolicyUrl,
-                                toastMessage = "Privacy Policy URL copied"
-                            )
-                        },
-                        containerColor = colors.candyBlue,
+                        text = "Read Full Privacy Policy",
+                        leadingIcon = CandyIcons.Description,
+                        onClick = { showPrivacyDialog = true },
+                        containerColor = colors.candyLavender,
                         contentColor = InkColor,
                         shadowOffset = FlippShadow.Sm,
-                        visualHeight = 44.dp,
-                        testTag = "settings_copy_privacy_url_button"
+                        visualHeight = 46.dp,
+                        fillWidth = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "settings_read_privacy_policy_button"
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                    ) {
+                        CandyPillButton(
+                            text = "Open Link",
+                            leadingIcon = CandyIcons.OpenInNew,
+                            onClick = {
+                                openExternalRepositoryUrl(
+                                    context = context,
+                                    url = privacyPolicyUrl,
+                                    clipboardLabel = "Flipp Privacy Policy URL",
+                                    fallbackToast = "No browser found. Privacy Policy URL copied."
+                                )
+                            },
+                            containerColor = colors.surfaceContainerLow,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            shadowOffset = FlippShadow.Sm,
+                            visualHeight = 42.dp,
+                            fillWidth = true,
+                            modifier = Modifier.weight(1f),
+                            testTag = "settings_privacy_policy_url_button"
+                        )
+                        CandyPillButton(
+                            text = "Copy URL",
+                            leadingIcon = CandyIcons.ContentCopy,
+                            onClick = {
+                                copyPlainText(
+                                    context = context,
+                                    label = "Flipp Privacy Policy URL",
+                                    text = privacyPolicyUrl,
+                                    toastMessage = "Privacy Policy URL copied"
+                                )
+                            },
+                            containerColor = colors.candyBlue,
+                            contentColor = InkColor,
+                            shadowOffset = FlippShadow.Sm,
+                            visualHeight = 42.dp,
+                            fillWidth = true,
+                            modifier = Modifier.weight(1f),
+                            testTag = "settings_copy_privacy_url_button"
+                        )
+                    }
                 }
             }
         }
@@ -362,7 +369,7 @@ private fun PrivacySafeguardsFoldableSection(
         containerColor = colors.surfaceContainerLowest,
         borderColor = MaterialTheme.colorScheme.outline,
         shadowColor = colors.shadow,
-        shadowOffset = FlippShadow.Sm,
+        shadowOffset = FlippShadow.Md,
         shape = sectionShape
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -546,5 +553,27 @@ private fun PrivacyDetailRow(
                 color = colors.onSurfaceVariant
             )
         }
+    }
+}
+
+@Composable
+internal fun SettingsUrlChip(url: String) {
+    val colors = FlippTheme.colors
+    val chipShape = RoundedCornerShape(FlippRadius.Xs)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(chipShape)
+            .background(colors.surfaceContainerLow)
+            .border(FlippBorders.Hairline, colors.surfaceContainerHigh, chipShape)
+            .padding(horizontal = FlippSpacing.GutterMd, vertical = FlippSpacing.GutterSm)
+    ) {
+        Text(
+            text = url,
+            style = FlippTheme.typography.monoSm,
+            color = colors.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
