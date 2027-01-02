@@ -125,18 +125,12 @@ object PdfBitmapCache {
         return synchronized(keyLock) {
             try {
                 thumbnailCache.get(key)?.takeUnless { it.isRecycled }?.let { return@synchronized it }
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                context.contentResolver.openInputStream(imageUri)?.use { input ->
-                    BitmapFactory.decodeStream(input, null, bounds)
-                }
-                val origW = bounds.outWidth
-                val origH = bounds.outHeight
-                if (origW <= 0 || origH <= 0) return@synchronized null
-
-                var sample = 1
-                while ((origW / sample) > boundedEdge * 2 || (origH / sample) > boundedEdge * 2) {
-                    sample *= 2
-                }
+                val bounds = ImageUtils.probeImageBounds(context, imageUri) ?: return@synchronized null
+                val sample = ImageUtils.computeInSampleSize(
+                    width = bounds.width,
+                    height = bounds.height,
+                    maxDimension = boundedEdge
+                )
                 val opts = BitmapFactory.Options().apply { inSampleSize = sample }
                 val decoded = context.contentResolver.openInputStream(imageUri)?.use { input ->
                     BitmapFactory.decodeStream(input, null, opts)

@@ -2,8 +2,6 @@ package com.example
 
 import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -31,7 +29,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,8 +64,9 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberArtifactSaverLauncher
+import com.example.ui.components.rememberPdfPickerLauncher
 import com.example.ui.components.rememberToolProgressController
-import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
@@ -91,7 +89,6 @@ fun SplitPdfScreen(
     initialUri: Uri? = null
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
     val recordSessionFile = LocalRecordSessionFile.current
 
@@ -172,68 +169,40 @@ fun SplitPdfScreen(
         completionSummary = ""
     }
 
-    val pdfPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-        onResult = { uri ->
-            if (uri != null) {
-                selectedPdfUri = uri
-                savedNotice = null
-                tempPdfFileState.clear()
-
-                workflow.launchWork { pickToken ->
-                    try {
-                        val (resolvedName, resolvedSize, pages) = workflow.runInterruptibleIo {
-                            FileUtils.tryTakePersistableReadPermission(context, uri)
-                            val name = FileUtils.getFileName(context, uri)
-                            val size = FileUtils.getFileSizeString(context, uri)
-                            val count = PdfUtils.validateUnencryptedPdfAndCountPages(context, uri)
-                            Triple(name, size, count)
-                        }
-                        withContext(Dispatchers.Main) {
-                            if (!workflow.isCurrentRun(pickToken)) return@withContext
-                            fileName = resolvedName
-                            fileSizeStr = resolvedSize
-                            totalPages = pages
-                            startPageStr = "1"
-                            endPageStr = pages.toString()
-                            selectedPagesList = if (pages >= 1) listOf(1) else emptyList()
-                            recordSessionFile(uri, pages)
-                            stage = 2
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        AppLogger.e("SplitPdfScreen", "Failed to load PDF", e)
-                        val pdfError = PdfErrorMapper.fromThrowable(e)
-                        withContext(Dispatchers.Main) {
-                            if (!workflow.isCurrentRun(pickToken)) return@withContext
-                            errorMessage = pdfError.toUserMessage(
-                                passwordLockedMessage = "This PDF is password-protected. Unlock it first before splitting.",
-                                fallbackMessage = "Failed to load PDF. Is it a valid, unencrypted document?"
-                            )
-                            stage = 5
-                        }
-                    }
-                }
-            }
+    val pdfPicker = rememberPdfPickerLauncher(
+        workflow = workflow,
+        logTag = "SplitPdfScreen",
+        strictUnencryptedCheck = true,
+        passwordLockedMessage = "This PDF is password-protected. Unlock it first before splitting.",
+        fallbackMessage = "Failed to load PDF. Is it a valid, unencrypted document?",
+        onPickStart = { uri ->
+            selectedPdfUri = uri
+            savedNotice = null
+            tempPdfFileState.clear()
+        },
+        onPdfLoaded = { meta ->
+            fileName = meta.fileName
+            fileSizeStr = meta.fileSizeStr
+            totalPages = meta.pageCount
+            startPageStr = "1"
+            endPageStr = meta.pageCount.toString()
+            selectedPagesList = if (meta.pageCount >= 1) listOf(1) else emptyList()
+            recordSessionFile(meta.uri, meta.pageCount)
+            stage = 2
+        },
+        onError = { message ->
+            errorMessage = message
+            stage = 5
         }
     )
 
-    val pdfSaver = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/pdf"),
-        onResult = { uri ->
-            saveScratchArtifactToUri(
-                context = context,
-                scope = coroutineScope,
-                artifactState = tempPdfFileState,
-                destinationUri = uri,
-                successToast = "Split PDF saved!",
-                failureToastPrefix = "Error saving PDF",
-                onSavedUri = { savedUri -> recordSessionFile(savedUri, null) },
-                onSuccess = { savedNotice = "Saved via Android Files. You can save again or share." },
-                onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
-            )
-        }
+    val pdfSaver = rememberArtifactSaverLauncher(
+        artifactState = tempPdfFileState,
+        successToast = "Split PDF saved!",
+        failureToastPrefix = "Error saving PDF",
+        onSavedUri = { savedUri -> recordSessionFile(savedUri, null) },
+        onSuccess = { savedNotice = "Saved via Android Files. You can save again or share." },
+        onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
     )
 
     fun startSplit() {

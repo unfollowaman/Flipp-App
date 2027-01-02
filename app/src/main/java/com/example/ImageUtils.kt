@@ -8,7 +8,15 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
+import java.io.File
 import java.io.OutputStream
+
+internal data class ImageBounds(
+    val width: Int,
+    val height: Int
+) {
+    val longestEdge: Int get() = maxOf(width, height)
+}
 
 object ImageUtils {
 
@@ -178,20 +186,12 @@ object ImageUtils {
         maxDimension: Int
     ): Bitmap? {
         val orientation = readExifOrientation(context, uri)
-        val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        val boundsStream = context.contentResolver.openInputStream(uri) ?: return null
-        boundsStream.use { stream ->
-            BitmapFactory.decodeStream(stream, null, boundsOptions)
-        }
-
-        val origWidth = boundsOptions.outWidth
-        val origHeight = boundsOptions.outHeight
-        if (origWidth <= 0 || origHeight <= 0) return null
-
-        var inSampleSize = 1
-        while ((origWidth / inSampleSize) > maxDimension * 2 || (origHeight / inSampleSize) > maxDimension * 2) {
-            inSampleSize *= 2
-        }
+        val bounds = probeImageBounds(context, uri) ?: return null
+        val inSampleSize = computeInSampleSize(
+            width = bounds.width,
+            height = bounds.height,
+            maxDimension = maxDimension
+        )
 
         val decodeOptions = BitmapFactory.Options().apply {
             this.inSampleSize = inSampleSize
@@ -272,6 +272,56 @@ object ImageUtils {
                 postRotate(270f)
                 postScale(-1f, 1f)
             }
+        }
+    }
+
+    internal fun probeImageBounds(context: Context, uri: Uri): ImageBounds? {
+        val stream = context.contentResolver.openInputStream(uri) ?: return null
+        return stream.use { input ->
+            probeBounds { options -> BitmapFactory.decodeStream(input, null, options) }
+        }
+    }
+
+    internal fun probeImageBounds(file: File): ImageBounds? =
+        probeBounds { options -> BitmapFactory.decodeFile(file.absolutePath, options) }
+
+    internal fun probeImageBounds(
+        bytes: ByteArray,
+        offset: Int = 0,
+        length: Int = bytes.size
+    ): ImageBounds? = probeBounds { options ->
+        BitmapFactory.decodeByteArray(bytes, offset, length, options)
+    }
+
+    internal fun computeInSampleSize(
+        width: Int,
+        height: Int,
+        maxDimension: Int,
+        tightFloor: Boolean = false
+    ): Int {
+        if (width <= 0 || height <= 0 || maxDimension <= 0) return 1
+        var sample = 1
+        val longest = maxOf(width, height)
+        if (tightFloor) {
+            val halfLongest = longest / 2
+            while ((halfLongest / sample) >= maxDimension) {
+                sample *= 2
+            }
+        } else {
+            while ((longest / sample) > maxDimension * 2) {
+                sample *= 2
+            }
+        }
+        return sample.coerceAtLeast(1)
+    }
+
+    private inline fun probeBounds(decode: (BitmapFactory.Options) -> Unit): ImageBounds? {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        decode(options)
+        return if (options.outWidth > 0 && options.outHeight > 0) {
+            ImageBounds(options.outWidth, options.outHeight)
+        } else {
+            null
         }
     }
 }

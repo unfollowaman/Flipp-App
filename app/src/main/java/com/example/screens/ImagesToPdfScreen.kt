@@ -35,7 +35,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,8 +59,8 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberArtifactSaverLauncher
 import com.example.ui.components.rememberToolProgressController
-import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
@@ -83,7 +82,6 @@ fun ImagesToPdfScreen(
     initialUris: List<Uri> = emptyList()
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
     val recordSessionFile = LocalRecordSessionFile.current
 
@@ -163,21 +161,13 @@ fun ImagesToPdfScreen(
         }
     )
 
-    val pdfSaver = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/pdf"),
-        onResult = { uri ->
-            saveScratchArtifactToUri(
-                context = context,
-                scope = coroutineScope,
-                artifactState = tempPdfFileState,
-                destinationUri = uri,
-                successToast = "PDF saved successfully!",
-                failureToastPrefix = "Error saving PDF",
-                onSavedUri = { savedUri -> recordSessionFile(savedUri, selectedImageUris.size) },
-                onSuccess = { savedCount += 1 },
-                onMissingArtifact = { stage = if (selectedImageUris.isNotEmpty()) 2 else 1 }
-            )
-        }
+    val pdfSaver = rememberArtifactSaverLauncher(
+        artifactState = tempPdfFileState,
+        successToast = "PDF saved successfully!",
+        failureToastPrefix = "Error saving PDF",
+        onSavedUri = { savedUri -> recordSessionFile(savedUri, selectedImageUris.size) },
+        onSuccess = { savedCount += 1 },
+        onMissingArtifact = { stage = if (selectedImageUris.isNotEmpty()) 2 else 1 }
     )
 
     fun startConversion() {

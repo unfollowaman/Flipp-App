@@ -35,7 +35,8 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
-import com.example.ui.components.saveScratchArtifactToUri
+import com.example.ui.components.rememberArtifactSaverLauncher
+import com.example.ui.components.rememberPdfPickerLauncher
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.CandyCoral
 import com.example.ui.theme.CandyLavender
@@ -206,47 +207,27 @@ fun SignPdfScreen(
         tempSignedFileState.clear()
     }
 
-    val pdfPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-        onResult = { uri ->
-            if (uri != null) {
-                tempSignedFileState.clear()
-                savedNotice = null
-                selectedPdfUriString = uri.toString()
-                workflow.launchWork { pickToken ->
-                    try {
-                        val (resolvedName, resolvedSize, pages) = workflow.runInterruptibleIo {
-                            FileUtils.tryTakePersistableReadPermission(context, uri)
-                            val name = FileUtils.getFileName(context, uri)
-                            val size = FileUtils.getFileSizeString(context, uri)
-                            val count = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
-                            Triple(name, size, count)
-                        }
-                        withContext(Dispatchers.Main) {
-                            if (!workflow.isCurrentRun(pickToken)) return@withContext
-                            pdfFileName = resolvedName
-                            fileSizeStr = resolvedSize
-                            totalPages = pages
-                            currentPageIndex = 1
-                            recordSessionFile(uri, pages)
-                            stage = 2
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        AppLogger.e("SignPdfScreen", "Failed opening PDF", e)
-                        val pdfError = PdfErrorMapper.fromThrowable(e)
-                        withContext(Dispatchers.Main) {
-                            if (!workflow.isCurrentRun(pickToken)) return@withContext
-                            errorMessage = pdfError.toUserMessage(
-                                passwordLockedMessage = "This PDF is password-protected. Unlock it first before signing.",
-                                fallbackMessage = "Could not open this PDF file."
-                            )
-                            stage = 5
-                        }
-                    }
-                }
-            }
+    val pdfPicker = rememberPdfPickerLauncher(
+        workflow = workflow,
+        logTag = "SignPdfScreen",
+        passwordLockedMessage = "This PDF is password-protected. Unlock it first before signing.",
+        fallbackMessage = "Could not open this PDF file.",
+        onPickStart = { uri ->
+            tempSignedFileState.clear()
+            savedNotice = null
+            selectedPdfUriString = uri.toString()
+        },
+        onPdfLoaded = { meta ->
+            pdfFileName = meta.fileName
+            fileSizeStr = meta.fileSizeStr
+            totalPages = meta.pageCount
+            currentPageIndex = 1
+            recordSessionFile(meta.uri, meta.pageCount)
+            stage = 2
+        },
+        onError = { message ->
+            errorMessage = message
+            stage = 5
         }
     )
 
@@ -269,21 +250,13 @@ fun SignPdfScreen(
         }
     )
 
-    val pdfSaver = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/pdf"),
-        onResult = { uri ->
-            saveScratchArtifactToUri(
-                context = context,
-                scope = coroutineScope,
-                artifactState = tempSignedFileState,
-                destinationUri = uri,
-                successToast = "Signed PDF saved!",
-                failureToastPrefix = "Error saving PDF",
-                onSavedUri = { savedUri -> recordSessionFile(savedUri, totalPages) },
-                onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share anytime." },
-                onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
-            )
-        }
+    val pdfSaver = rememberArtifactSaverLauncher(
+        artifactState = tempSignedFileState,
+        successToast = "Signed PDF saved!",
+        failureToastPrefix = "Error saving PDF",
+        onSavedUri = { savedUri -> recordSessionFile(savedUri, totalPages) },
+        onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share anytime." },
+        onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
     )
 
     fun createSignatureBitmap(): Bitmap {

@@ -24,7 +24,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -49,8 +48,8 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberArtifactSaverLauncher
 import com.example.ui.components.rememberToolProgressController
-import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippSpacing
@@ -110,7 +109,6 @@ fun UnlockPdfScreen(
     initialUri: Uri? = null
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
     val recordSessionFile = LocalRecordSessionFile.current
 
@@ -223,21 +221,13 @@ fun UnlockPdfScreen(
         }
     )
 
-    val pdfSaver = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/pdf"),
-        onResult = { uri ->
-            saveScratchArtifactToUri(
-                context = context,
-                scope = coroutineScope,
-                artifactState = tempUnlockedFileState,
-                destinationUri = uri,
-                successToast = "Unlocked PDF saved successfully!",
-                failureToastPrefix = "Error saving PDF",
-                onSavedUri = { savedUri -> recordSessionFile(savedUri, null) },
-                onSuccess = { savedCount += 1 },
-                onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
-            )
-        }
+    val pdfSaver = rememberArtifactSaverLauncher(
+        artifactState = tempUnlockedFileState,
+        successToast = "Unlocked PDF saved successfully!",
+        failureToastPrefix = "Error saving PDF",
+        onSavedUri = { savedUri -> recordSessionFile(savedUri, null) },
+        onSuccess = { savedCount += 1 },
+        onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
     )
 
     fun startUnlock() {

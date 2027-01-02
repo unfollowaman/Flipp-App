@@ -3,8 +3,6 @@ package com.example
 import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -32,7 +30,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,7 +56,8 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
-import com.example.ui.components.saveScratchArtifactToUri
+import com.example.ui.components.rememberArtifactSaverLauncher
+import com.example.ui.components.rememberPdfPickerLauncher
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
@@ -77,7 +75,6 @@ fun EditPdfScreen(
     initialUri: Uri? = null
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
     val recordSessionFile = LocalRecordSessionFile.current
 
@@ -300,67 +297,38 @@ fun EditPdfScreen(
         }
     }
 
-    val pdfPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-        onResult = { uri ->
-            if (uri != null) {
-                workflow.launchWork { pickToken ->
-                    try {
-                        val (selectedName, count) = workflow.runInterruptibleIo {
-                            FileUtils.tryTakePersistableReadPermission(context, uri)
-                            val name = FileUtils.getFileName(context, uri)
-                            val pages = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
-                            name to pages
-                        }
-                        withContext(Dispatchers.Main) {
-                            if (!workflow.isCurrentRun(pickToken)) return@withContext
-                            currentPageBitmap = null
-                            annotationState.clearAll()
-                            clearTransientGesture()
-                            tempEditedFileState.clear()
-                            lastExportResult = null
-                            savedNotice = null
-                            selectedPdfUriString = uri.toString()
-                            pdfFileName = selectedName
-                            totalPages = count
-                            currentPageIndex = 1
-                            stage = 2
-                            recordSessionFile(uri, count)
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        AppLogger.e("EditPdfScreen", "Error opening PDF", e)
-                        val pdfError = PdfErrorMapper.fromThrowable(e)
-                        withContext(Dispatchers.Main) {
-                            if (!workflow.isCurrentRun(pickToken)) return@withContext
-                            errorMessage = pdfError.toUserMessage(
-                                passwordLockedMessage = "This PDF is password-protected. Unlock it first before editing.",
-                                fallbackMessage = "Could not open this PDF file. Check that it is a valid PDF document."
-                            )
-                            stage = 5
-                        }
-                    }
-                }
-            }
+    val pdfPicker = rememberPdfPickerLauncher(
+        workflow = workflow,
+        logTag = "EditPdfScreen",
+        passwordLockedMessage = "This PDF is password-protected. Unlock it first before editing.",
+        fallbackMessage = "Could not open this PDF file. Check that it is a valid PDF document.",
+        onPdfLoaded = { meta ->
+            currentPageBitmap = null
+            annotationState.clearAll()
+            clearTransientGesture()
+            tempEditedFileState.clear()
+            lastExportResult = null
+            savedNotice = null
+            selectedPdfUriString = meta.uri.toString()
+            pdfFileName = meta.fileName
+            totalPages = meta.pageCount
+            currentPageIndex = 1
+            stage = 2
+            recordSessionFile(meta.uri, meta.pageCount)
+        },
+        onError = { message ->
+            errorMessage = message
+            stage = 5
         }
     )
 
-    val pdfSaver = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/pdf"),
-        onResult = { uri ->
-            saveScratchArtifactToUri(
-                context = context,
-                scope = coroutineScope,
-                artifactState = tempEditedFileState,
-                destinationUri = uri,
-                successToast = "Edited PDF saved!",
-                failureToastPrefix = "Error saving",
-                onSavedUri = { savedUri -> recordSessionFile(savedUri, totalPages) },
-                onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share anytime." },
-                onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
-            )
-        }
+    val pdfSaver = rememberArtifactSaverLauncher(
+        artifactState = tempEditedFileState,
+        successToast = "Edited PDF saved!",
+        failureToastPrefix = "Error saving",
+        onSavedUri = { savedUri -> recordSessionFile(savedUri, totalPages) },
+        onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share anytime." },
+        onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
     )
 
     fun startExport() {

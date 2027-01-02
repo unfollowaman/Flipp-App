@@ -30,13 +30,8 @@ object DocumentImageProcessor {
     fun decodeBoundedImageFile(file: File, maxDimension: Int): Bitmap? {
         if (!file.isFile || file.length() <= 0L) return null
 
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.absolutePath, bounds)
-        val origW = bounds.outWidth
-        val origH = bounds.outHeight
-        if (origW <= 0 || origH <= 0) return null
-
-        val sampleSize = computeInSampleSize(origW, origH, maxDimension)
+        val bounds = com.example.ImageUtils.probeImageBounds(file) ?: return null
+        val sampleSize = computeInSampleSize(bounds.width, bounds.height, maxDimension)
         val decodeOpts = BitmapFactory.Options().apply {
             inSampleSize = sampleSize
             inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -298,17 +293,13 @@ object DocumentImageProcessor {
         return output
     }
 
-    internal fun computeInSampleSize(width: Int, height: Int, maxDimension: Int): Int {
-        var inSampleSize = 1
-        val longest = max(width, height)
-        if (longest > maxDimension) {
-            val halfLongest = longest / 2
-            while ((halfLongest / inSampleSize) >= maxDimension) {
-                inSampleSize *= 2
-            }
-        }
-        return inSampleSize.coerceAtLeast(1)
-    }
+    internal fun computeInSampleSize(width: Int, height: Int, maxDimension: Int): Int =
+        com.example.ImageUtils.computeInSampleSize(
+            width = width,
+            height = height,
+            maxDimension = maxDimension,
+            tightFloor = true
+        )
 
     private fun readExifOrientation(file: File): Int {
         return try {

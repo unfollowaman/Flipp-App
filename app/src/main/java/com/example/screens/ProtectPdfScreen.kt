@@ -2,8 +2,6 @@ package com.example
 
 import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -30,7 +28,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,8 +55,9 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberArtifactSaverLauncher
+import com.example.ui.components.rememberPdfPickerLauncher
 import com.example.ui.components.rememberToolProgressController
-import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.CandyCoral
 import com.example.ui.theme.CandyLavender
@@ -111,7 +109,6 @@ fun ProtectPdfScreen(
     initialUri: Uri? = null
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
     val recordSessionFile = LocalRecordSessionFile.current
 
@@ -188,67 +185,37 @@ fun ProtectPdfScreen(
         tempPdfFile = null
     }
 
-    val pdfPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-        onResult = { uri ->
-            if (uri != null) {
-                tempPdfFile = null
-                savedNotice = null
-                selectedPdfUriString = uri.toString()
-                validationError = null
-
-                workflow.launchWork { pickToken ->
-                    try {
-                        val (resolvedName, resolvedSize, pages) = workflow.runInterruptibleIo {
-                            FileUtils.tryTakePersistableReadPermission(context, uri)
-                            val name = FileUtils.getFileName(context, uri)
-                            val size = FileUtils.getFileSizeString(context, uri)
-                            val count = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
-                            Triple(name, size, count)
-                        }
-                        withContext(Dispatchers.Main) {
-                            if (workflow.isCurrentRun(pickToken)) {
-                                fileName = resolvedName
-                                fileSizeStr = resolvedSize
-                                totalPages = pages
-                                recordSessionFile(uri, pages)
-                                stage = 2
-                            }
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        AppLogger.w("ProtectPdfScreen", "Error reading selected PDF", e)
-                        val pdfError = PdfErrorMapper.fromThrowable(e)
-                        withContext(Dispatchers.Main) {
-                            if (!workflow.isCurrentRun(pickToken)) return@withContext
-                            errorMessage = pdfError.toUserMessage(
-                                passwordLockedMessage = "This PDF is already encrypted. Unlock it first before setting a new password.",
-                                fallbackMessage = "Failed to open PDF. Make sure it is a valid, unlocked PDF."
-                            )
-                            stage = 5
-                        }
-                    }
-                }
-            }
+    val pdfPicker = rememberPdfPickerLauncher(
+        workflow = workflow,
+        logTag = "ProtectPdfScreen",
+        passwordLockedMessage = "This PDF is already encrypted. Unlock it first before setting a new password.",
+        fallbackMessage = "Failed to open PDF. Make sure it is a valid, unlocked PDF.",
+        onPickStart = { uri ->
+            tempPdfFile = null
+            savedNotice = null
+            selectedPdfUriString = uri.toString()
+            validationError = null
+        },
+        onPdfLoaded = { meta ->
+            fileName = meta.fileName
+            fileSizeStr = meta.fileSizeStr
+            totalPages = meta.pageCount
+            recordSessionFile(meta.uri, meta.pageCount)
+            stage = 2
+        },
+        onError = { message ->
+            errorMessage = message
+            stage = 5
         }
     )
 
-    val pdfSaver = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/pdf"),
-        onResult = { uri ->
-            saveScratchArtifactToUri(
-                context = context,
-                scope = coroutineScope,
-                artifactState = tempPdfFileState,
-                destinationUri = uri,
-                successToast = "Protected PDF saved!",
-                failureToastPrefix = "Error saving",
-                onSavedUri = { savedUri -> recordSessionFile(savedUri, totalPages) },
-                onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share anytime." },
-                onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
-            )
-        }
+    val pdfSaver = rememberArtifactSaverLauncher(
+        artifactState = tempPdfFileState,
+        successToast = "Protected PDF saved!",
+        failureToastPrefix = "Error saving",
+        onSavedUri = { savedUri -> recordSessionFile(savedUri, totalPages) },
+        onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share anytime." },
+        onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
     )
 
     fun startProtect() {

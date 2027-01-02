@@ -33,7 +33,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,8 +60,8 @@ import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.WatermarkLivePreviewCard
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberArtifactSaverLauncher
 import com.example.ui.components.rememberToolProgressController
-import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.CandyCoral
 import com.example.ui.theme.CandyLavender
@@ -94,7 +93,6 @@ fun AddWatermarkScreen(
     initialUri: Uri? = null
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
     val recordSessionFile = LocalRecordSessionFile.current
 
@@ -248,38 +246,23 @@ fun AddWatermarkScreen(
         }
     )
 
-    val pdfSaver = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/pdf"),
-        onResult = { uri ->
-            saveScratchArtifactToUri(
-                context = context,
-                scope = coroutineScope,
-                artifactState = tempResultFileState,
-                destinationUri = uri,
-                successToast = "Watermarked PDF saved!",
-                failureToastPrefix = "Error saving",
-                onSavedUri = { savedUri -> recordSessionFile(savedUri, totalPages) },
-                onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share anytime." },
-                onMissingArtifact = { stage = if (selectedFileUri != null) 2 else 1 }
-            )
-        }
+    val pdfSaver = rememberArtifactSaverLauncher(
+        artifactState = tempResultFileState,
+        successToast = "Watermarked PDF saved!",
+        failureToastPrefix = "Error saving",
+        onSavedUri = { savedUri -> recordSessionFile(savedUri, totalPages) },
+        onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share anytime." },
+        onMissingArtifact = { stage = if (selectedFileUri != null) 2 else 1 }
     )
 
-    val imageSaver = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("image/jpeg"),
-        onResult = { uri ->
-            saveScratchArtifactToUri(
-                context = context,
-                scope = coroutineScope,
-                artifactState = tempResultFileState,
-                destinationUri = uri,
-                successToast = "Watermarked image saved!",
-                failureToastPrefix = "Error saving",
-                onSavedUri = { savedUri -> recordSessionFile(savedUri, null) },
-                onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share anytime." },
-                onMissingArtifact = { stage = if (selectedFileUri != null) 2 else 1 }
-            )
-        }
+    val imageSaver = rememberArtifactSaverLauncher(
+        artifactState = tempResultFileState,
+        mimeType = "image/jpeg",
+        successToast = "Watermarked image saved!",
+        failureToastPrefix = "Error saving",
+        onSavedUri = { savedUri -> recordSessionFile(savedUri, null) },
+        onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share anytime." },
+        onMissingArtifact = { stage = if (selectedFileUri != null) 2 else 1 }
     )
 
     fun applyWatermark() {

@@ -1,8 +1,6 @@
 package com.example
 
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,7 +14,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -38,8 +35,9 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberArtifactSaverLauncher
+import com.example.ui.components.rememberPdfPickerLauncher
 import com.example.ui.components.rememberToolProgressController
-import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
@@ -56,7 +54,6 @@ fun PdfToPngScreen(
     initialUri: Uri? = null
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
     val recordSessionFile = LocalRecordSessionFile.current
 
@@ -125,66 +122,37 @@ fun PdfToPngScreen(
         totalPages = 0
     }
 
-    val pdfPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-        onResult = { uri ->
-            if (uri != null) {
-                selectedPdfUri = uri
-                savedNotice = null
-                tempZipFileState.clear()
-
-                // Open Stage 2 immediately once metadata & page count are known; previews stream lazily
-                workflow.launchWork { pickToken ->
-                    try {
-                        val (resolvedName, resolvedSize, count) = workflow.runInterruptibleIo {
-                            FileUtils.tryTakePersistableReadPermission(context, uri)
-                            val name = FileUtils.getFileName(context, uri)
-                            val size = FileUtils.getFileSizeString(context, uri)
-                            val pages = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
-                            Triple(name, size, pages)
-                        }
-                        withContext(Dispatchers.Main) {
-                            if (!workflow.isCurrentRun(pickToken)) return@withContext
-                            fileName = resolvedName
-                            fileSizeStr = resolvedSize
-                            totalPages = count
-                            recordSessionFile(uri, count)
-                            stage = 2
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        AppLogger.e("PdfToPngScreen", "Failed to open PDF", e)
-                        val pdfError = PdfErrorMapper.fromThrowable(e)
-                        withContext(Dispatchers.Main) {
-                            if (!workflow.isCurrentRun(pickToken)) return@withContext
-                            errorMessage = pdfError.toUserMessage(
-                                passwordLockedMessage = "This PDF is password-protected. Unlock it first before converting.",
-                                fallbackMessage = "Failed to load PDF. Is it a valid, unencrypted document?"
-                            )
-                            stage = 5
-                        }
-                    }
-                }
-            }
+    val pdfPicker = rememberPdfPickerLauncher(
+        workflow = workflow,
+        logTag = "PdfToPngScreen",
+        passwordLockedMessage = "This PDF is password-protected. Unlock it first before converting.",
+        fallbackMessage = "Failed to load PDF. Is it a valid, unencrypted document?",
+        onPickStart = { uri ->
+            selectedPdfUri = uri
+            savedNotice = null
+            tempZipFileState.clear()
+        },
+        onPdfLoaded = { meta ->
+            fileName = meta.fileName
+            fileSizeStr = meta.fileSizeStr
+            totalPages = meta.pageCount
+            recordSessionFile(meta.uri, meta.pageCount)
+            stage = 2
+        },
+        onError = { message ->
+            errorMessage = message
+            stage = 5
         }
     )
 
-    val zipSaver = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/zip"),
-        onResult = { uri ->
-            saveScratchArtifactToUri(
-                context = context,
-                scope = coroutineScope,
-                artifactState = tempZipFileState,
-                destinationUri = uri,
-                successToast = "Image ZIP saved!",
-                failureToastPrefix = "Error saving ZIP",
-                onSavedUri = { savedUri -> recordSessionFile(savedUri, null) },
-                onSuccess = { savedNotice = "ZIP saved via Android Files. You can save again or share." },
-                onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
-            )
-        }
+    val zipSaver = rememberArtifactSaverLauncher(
+        artifactState = tempZipFileState,
+        mimeType = "application/zip",
+        successToast = "Image ZIP saved!",
+        failureToastPrefix = "Error saving ZIP",
+        onSavedUri = { savedUri -> recordSessionFile(savedUri, null) },
+        onSuccess = { savedNotice = "ZIP saved via Android Files. You can save again or share." },
+        onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
     )
 
     fun startConversion() {

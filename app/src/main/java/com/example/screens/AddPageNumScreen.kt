@@ -2,8 +2,6 @@ package com.example
 
 import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,7 +24,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,8 +50,9 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberArtifactSaverLauncher
+import com.example.ui.components.rememberPdfPickerLauncher
 import com.example.ui.components.rememberToolProgressController
-import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippRadius
 import com.example.ui.theme.FlippShadow
@@ -77,7 +75,6 @@ fun AddPageNumScreen(
     initialUri: Uri? = null
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
     val recordSessionFile = LocalRecordSessionFile.current
 
@@ -152,64 +149,36 @@ fun AddPageNumScreen(
         tempPdfFileState.clear()
     }
 
-    val pdfPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-        onResult = { uri ->
-            if (uri != null) {
-                tempPdfFileState.clear()
-                selectedPdfUriString = uri.toString()
-                savedCount = 0
-                workflow.launchWork { pickToken ->
-                    try {
-                        val (resolvedName, resolvedSize, pages) = workflow.runInterruptibleIo {
-                            FileUtils.tryTakePersistableReadPermission(context, uri)
-                            val name = FileUtils.getFileName(context, uri)
-                            val size = FileUtils.getFileSizeString(context, uri)
-                            val count = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
-                            Triple(name, size, count)
-                        }
-                        withContext(Dispatchers.Main) {
-                            if (!workflow.isCurrentRun(pickToken)) return@withContext
-                            fileName = resolvedName
-                            fileSizeStr = resolvedSize
-                            totalPages = pages
-                            recordSessionFile(uri, pages)
-                            stage = 2
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        AppLogger.e(ADD_PAGE_NUM_TAG, "Error opening PDF", e)
-                        val mapped = PdfErrorMapper.fromThrowable(e).toUserMessage(
-                            passwordLockedMessage = "This PDF is password-protected. Unlock it first before adding page numbers.",
-                            fallbackMessage = "Could not open this PDF. Check that it is valid and unlocked."
-                        )
-                        withContext(Dispatchers.Main) {
-                            if (!workflow.isCurrentRun(pickToken)) return@withContext
-                            errorMessage = mapped
-                            stage = 5
-                        }
-                    }
-                }
-            }
+    val pdfPicker = rememberPdfPickerLauncher(
+        workflow = workflow,
+        logTag = ADD_PAGE_NUM_TAG,
+        passwordLockedMessage = "This PDF is password-protected. Unlock it first before adding page numbers.",
+        fallbackMessage = "Could not open this PDF. Check that it is valid and unlocked.",
+        onPickStart = { uri ->
+            tempPdfFileState.clear()
+            selectedPdfUriString = uri.toString()
+            savedCount = 0
+        },
+        onPdfLoaded = { meta ->
+            fileName = meta.fileName
+            fileSizeStr = meta.fileSizeStr
+            totalPages = meta.pageCount
+            recordSessionFile(meta.uri, meta.pageCount)
+            stage = 2
+        },
+        onError = { message ->
+            errorMessage = message
+            stage = 5
         }
     )
 
-    val pdfSaver = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/pdf"),
-        onResult = { uri ->
-            saveScratchArtifactToUri(
-                context = context,
-                scope = coroutineScope,
-                artifactState = tempPdfFileState,
-                destinationUri = uri,
-                successToast = "Numbered PDF saved successfully!",
-                failureToastPrefix = "Error saving PDF",
-                onSavedUri = { savedUri -> recordSessionFile(savedUri, totalPages) },
-                onSuccess = { savedCount += 1 },
-                onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
-            )
-        }
+    val pdfSaver = rememberArtifactSaverLauncher(
+        artifactState = tempPdfFileState,
+        successToast = "Numbered PDF saved successfully!",
+        failureToastPrefix = "Error saving PDF",
+        onSavedUri = { savedUri -> recordSessionFile(savedUri, totalPages) },
+        onSuccess = { savedCount += 1 },
+        onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
     )
 
     val parsedStartNum = startNumStr.toIntOrNull()

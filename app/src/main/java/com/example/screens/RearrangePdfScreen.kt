@@ -2,8 +2,6 @@ package com.example
 
 import android.graphics.Bitmap
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -30,7 +28,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -62,8 +59,9 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberArtifactSaverLauncher
+import com.example.ui.components.rememberPdfPickerLauncher
 import com.example.ui.components.rememberToolProgressController
-import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippMotion
@@ -83,7 +81,6 @@ fun RearrangePdfScreen(
     initialUri: Uri? = null
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
     val haptic = LocalHapticFeedback.current
     val recordSessionFile = LocalRecordSessionFile.current
@@ -279,70 +276,41 @@ fun RearrangePdfScreen(
         totalPages = 1
     }
 
-    val pdfPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-        onResult = { uri ->
-            if (uri != null) {
-                clearThumbnailsSafely()
-                selectedPdfUri = uri
-                liftedPositionIndex = null
-                savedNotice = null
-                tempReorderedFileState.clear()
-
-                workflow.launchWork { pickToken ->
-                    try {
-                        val (resolvedName, resolvedSize, count) = workflow.runInterruptibleIo {
-                            FileUtils.tryTakePersistableReadPermission(context, uri)
-                            val name = FileUtils.getFileName(context, uri)
-                            val size = FileUtils.getFileSizeString(context, uri) ?: ""
-                            val pages = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
-                            Triple(name, size, pages)
-                        }
-                        withContext(Dispatchers.Main) {
-                            if (!workflow.isCurrentRun(pickToken)) return@withContext
-                            pdfFileName = resolvedName
-                            pdfFileSize = resolvedSize
-                            totalPages = count
-                            pageOrderList = (1..count).toList()
-                            liftedPositionIndex = null
-                            previewRevealToken += 1
-                            recordSessionFile(uri, count)
-                            stage = 2
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        AppLogger.e("RearrangePdfScreen", "Error opening PDF for rearrange", e)
-                        val mapped = PdfErrorMapper.fromThrowable(e).toUserMessage(
-                            passwordLockedMessage = "This PDF is password protected. Unlock it first before rearranging pages.",
-                            fallbackMessage = "Could not open this PDF. It may be invalid, damaged, or unreadable."
-                        )
-                        withContext(Dispatchers.Main) {
-                            if (!workflow.isCurrentRun(pickToken)) return@withContext
-                            errorMessage = mapped
-                            stage = 5
-                        }
-                    }
-                }
-            }
+    val pdfPicker = rememberPdfPickerLauncher(
+        workflow = workflow,
+        logTag = "RearrangePdfScreen",
+        passwordLockedMessage = "This PDF is password protected. Unlock it first before rearranging pages.",
+        fallbackMessage = "Could not open this PDF. It may be invalid, damaged, or unreadable.",
+        onPickStart = { uri ->
+            clearThumbnailsSafely()
+            selectedPdfUri = uri
+            liftedPositionIndex = null
+            savedNotice = null
+            tempReorderedFileState.clear()
+        },
+        onPdfLoaded = { meta ->
+            pdfFileName = meta.fileName
+            pdfFileSize = meta.fileSizeStr ?: ""
+            totalPages = meta.pageCount
+            pageOrderList = (1..meta.pageCount).toList()
+            liftedPositionIndex = null
+            previewRevealToken += 1
+            recordSessionFile(meta.uri, meta.pageCount)
+            stage = 2
+        },
+        onError = { message ->
+            errorMessage = message
+            stage = 5
         }
     )
 
-    val pdfSaver = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/pdf"),
-        onResult = { uri ->
-            saveScratchArtifactToUri(
-                context = context,
-                scope = coroutineScope,
-                artifactState = tempReorderedFileState,
-                destinationUri = uri,
-                successToast = "Reordered PDF saved!",
-                failureToastPrefix = "Error saving",
-                onSavedUri = { savedUri -> recordSessionFile(savedUri, totalPages) },
-                onSuccess = { savedNotice = "Saved via Android Files. You can save again or share." },
-                onMissingArtifact = { stage = if (selectedPdfUri != null && pageOrderList.isNotEmpty()) 2 else 1 }
-            )
-        }
+    val pdfSaver = rememberArtifactSaverLauncher(
+        artifactState = tempReorderedFileState,
+        successToast = "Reordered PDF saved!",
+        failureToastPrefix = "Error saving",
+        onSavedUri = { savedUri -> recordSessionFile(savedUri, totalPages) },
+        onSuccess = { savedNotice = "Saved via Android Files. You can save again or share." },
+        onMissingArtifact = { stage = if (selectedPdfUri != null && pageOrderList.isNotEmpty()) 2 else 1 }
     )
 
     fun startReorder() {

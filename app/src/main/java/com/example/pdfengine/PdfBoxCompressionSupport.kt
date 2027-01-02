@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.net.Uri
+import com.example.ImageUtils
 import com.example.PdfCompressionMetrics
 import com.example.PdfCompressionPreset
 import com.example.ScratchFileManager
@@ -468,21 +469,17 @@ internal object PdfBoxCompressionSupport {
         candidate: ImageCandidate,
         preset: PdfCompressionPreset
     ): TranscodedImage? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(candidate.payloadBytes, 0, candidate.payloadBytes.size, bounds)
-        val srcW = bounds.outWidth
-        val srcH = bounds.outHeight
-        if (srcW <= 0 || srcH <= 0) return null
-
-        val maxSrcEdge = maxOf(srcW, srcH)
-        if (maxSrcEdge <= preset.maxImageEdgePx && candidate.origCompressedBytes <= SMALL_JPEG_SKIP_BYTES) {
+        val bounds = ImageUtils.probeImageBounds(candidate.payloadBytes) ?: return null
+        if (bounds.longestEdge <= preset.maxImageEdgePx && candidate.origCompressedBytes <= SMALL_JPEG_SKIP_BYTES) {
             return null
         }
 
-        var sample = 1
-        while (maxOf(srcW / (sample * 2), srcH / (sample * 2)) >= preset.maxImageEdgePx) {
-            sample *= 2
-        }
+        val sample = ImageUtils.computeInSampleSize(
+            width = bounds.width,
+            height = bounds.height,
+            maxDimension = preset.maxImageEdgePx,
+            tightFloor = true
+        )
 
         val decodeOpts = BitmapFactory.Options().apply {
             inSampleSize = sample

@@ -79,8 +79,8 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberArtifactSaverLauncher
 import com.example.ui.components.rememberToolProgressController
-import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippMotion
@@ -265,21 +265,13 @@ fun MergePdfScreen(
         }
     )
 
-    val pdfSaver = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/pdf"),
-        onResult = { uri ->
-            saveScratchArtifactToUri(
-                context = context,
-                scope = coroutineScope,
-                artifactState = tempPdfFileState,
-                destinationUri = uri,
-                successToast = "Merged PDF saved!",
-                failureToastPrefix = "Error saving PDF",
-                onSavedUri = { savedUri -> recordSessionFile(savedUri, null) },
-                onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share." },
-                onMissingArtifact = { stage = if (selectedPdfUris.isNotEmpty()) 2 else 1 }
-            )
-        }
+    val pdfSaver = rememberArtifactSaverLauncher(
+        artifactState = tempPdfFileState,
+        successToast = "Merged PDF saved!",
+        failureToastPrefix = "Error saving PDF",
+        onSavedUri = { savedUri -> recordSessionFile(savedUri, null) },
+        onSuccess = { savedNotice = "Saved via Android Files. You can save another copy or share." },
+        onMissingArtifact = { stage = if (selectedPdfUris.isNotEmpty()) 2 else 1 }
     )
 
     fun startMerge() {

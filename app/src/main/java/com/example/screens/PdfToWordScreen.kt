@@ -1,8 +1,6 @@
 package com.example
 
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,7 +13,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -37,8 +34,9 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberArtifactSaverLauncher
+import com.example.ui.components.rememberPdfPickerLauncher
 import com.example.ui.components.rememberToolProgressController
-import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippSpacing
 import com.example.ui.theme.FlippTheme
@@ -55,7 +53,6 @@ fun PdfToWordScreen(
     initialUri: Uri? = null
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
     val recordSessionFile = LocalRecordSessionFile.current
     var ocrAvailable by remember { mutableStateOf(OfflineOcrRegistry.get().isAvailable) }
@@ -129,68 +126,38 @@ fun PdfToWordScreen(
         conversionReport = null
     }
 
-    val pdfPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-        onResult = { uri ->
-            if (uri != null) {
-                selectedPdfUri = uri
-                savedNotice = null
-                conversionReport = null
-                tempDocxFileState.clear()
-
-                workflow.launchWork { pickToken ->
-                    try {
-                        val (resolvedName, resolvedSize, count) = workflow.runInterruptibleIo {
-                            FileUtils.tryTakePersistableReadPermission(context, uri)
-                            val name = FileUtils.getFileName(context, uri)
-                            val size = FileUtils.getFileSizeString(context, uri) ?: ""
-                            val pages = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
-                            Triple(name, size, pages)
-                        }
-                        withContext(Dispatchers.Main) {
-                            if (!workflow.isCurrentRun(pickToken)) return@withContext
-                            pdfFileName = resolvedName
-                            pdfFileSize = resolvedSize
-                            totalPages = count
-                            recordSessionFile(uri, count)
-                            stage = 2
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        AppLogger.e("PdfToWordScreen", "Error opening PDF", e)
-                        val mapped = PdfErrorMapper.fromThrowable(e).toUserMessage(
-                            passwordLockedMessage = "This PDF is password protected. Unlock it first, then try converting again.",
-                            fallbackMessage = "Could not open this PDF. It may be invalid, damaged, or unreadable."
-                        )
-                        withContext(Dispatchers.Main) {
-                            if (!workflow.isCurrentRun(pickToken)) return@withContext
-                            errorMessage = mapped
-                            stage = 5
-                        }
-                    }
-                }
-            }
+    val pdfPicker = rememberPdfPickerLauncher(
+        workflow = workflow,
+        logTag = "PdfToWordScreen",
+        passwordLockedMessage = "This PDF is password protected. Unlock it first, then try converting again.",
+        fallbackMessage = "Could not open this PDF. It may be invalid, damaged, or unreadable.",
+        onPickStart = { uri ->
+            selectedPdfUri = uri
+            savedNotice = null
+            conversionReport = null
+            tempDocxFileState.clear()
+        },
+        onPdfLoaded = { meta ->
+            pdfFileName = meta.fileName
+            pdfFileSize = meta.fileSizeStr ?: ""
+            totalPages = meta.pageCount
+            recordSessionFile(meta.uri, meta.pageCount)
+            stage = 2
+        },
+        onError = { message ->
+            errorMessage = message
+            stage = 5
         }
     )
 
-    val docxSaver = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument(
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        ),
-        onResult = { uri ->
-            saveScratchArtifactToUri(
-                context = context,
-                scope = coroutineScope,
-                artifactState = tempDocxFileState,
-                destinationUri = uri,
-                successToast = "Word document saved!",
-                failureToastPrefix = "Error saving",
-                onSavedUri = { savedUri -> recordSessionFile(savedUri, null) },
-                onSuccess = { savedNotice = "DOCX saved via Android Files. You can save again or share." },
-                onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
-            )
-        }
+    val docxSaver = rememberArtifactSaverLauncher(
+        artifactState = tempDocxFileState,
+        mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        successToast = "Word document saved!",
+        failureToastPrefix = "Error saving",
+        onSavedUri = { savedUri -> recordSessionFile(savedUri, null) },
+        onSuccess = { savedNotice = "DOCX saved via Android Files. You can save again or share." },
+        onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
     )
 
     fun startConversion() {

@@ -3,8 +3,6 @@ package com.example
 import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,7 +40,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -71,8 +68,9 @@ import com.example.ui.components.StitchToolScaffold
 import com.example.ui.components.ToolFeatureHighlight
 import com.example.ui.components.ToolHeroKind
 import com.example.ui.components.formatByteSize
+import com.example.ui.components.rememberArtifactSaverLauncher
+import com.example.ui.components.rememberPdfPickerLauncher
 import com.example.ui.components.rememberToolProgressController
-import com.example.ui.components.saveScratchArtifactToUri
 import com.example.ui.components.shareScratchArtifact
 import com.example.ui.theme.FlippBorders
 import com.example.ui.theme.FlippRadius
@@ -94,7 +92,6 @@ fun DeletePdfPagesScreen(
     initialUri: Uri? = null
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     val colors = FlippTheme.colors
     val recordSessionFile = LocalRecordSessionFile.current
 
@@ -206,65 +203,37 @@ fun DeletePdfPagesScreen(
         totalPages = 1
     }
 
-    val pdfPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-        onResult = { uri ->
-            if (uri != null) {
-                thumbnails.clear()
-                selectedPdfUri = uri
-                savedNotice = null
-                tempPrunedFileState.clear()
-
-                workflow.launchWork { pickToken ->
-                    try {
-                        val (resolvedName, count) = workflow.runInterruptibleIo {
-                            FileUtils.tryTakePersistableReadPermission(context, uri)
-                            val name = FileUtils.getFileName(context, uri)
-                            val pages = PdfUtils.getPdfPageCount(context, uri).coerceAtLeast(1)
-                            name to pages
-                        }
-                        withContext(Dispatchers.Main) {
-                            if (!workflow.isCurrentRun(pickToken)) return@withContext
-                            pdfFileName = resolvedName
-                            totalPages = count
-                            markedPagesList = emptyList()
-                            recordSessionFile(uri, count)
-                            stage = 2
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        AppLogger.e("DeletePdfPagesScreen", "Error opening PDF", e)
-                        val mapped = PdfErrorMapper.fromThrowable(e).toUserMessage(
-                            passwordLockedMessage = "This PDF is password protected. Unlock it first before removing pages.",
-                            fallbackMessage = "Could not open this PDF. It may be invalid, damaged, or unreadable."
-                        )
-                        withContext(Dispatchers.Main) {
-                            if (!workflow.isCurrentRun(pickToken)) return@withContext
-                            errorMessage = mapped
-                            stage = 5
-                        }
-                    }
-                }
-            }
+    val pdfPicker = rememberPdfPickerLauncher(
+        workflow = workflow,
+        logTag = "DeletePdfPagesScreen",
+        passwordLockedMessage = "This PDF is password protected. Unlock it first before removing pages.",
+        fallbackMessage = "Could not open this PDF. It may be invalid, damaged, or unreadable.",
+        onPickStart = { uri ->
+            thumbnails.clear()
+            selectedPdfUri = uri
+            savedNotice = null
+            tempPrunedFileState.clear()
+        },
+        onPdfLoaded = { meta ->
+            pdfFileName = meta.fileName
+            totalPages = meta.pageCount
+            markedPagesList = emptyList()
+            recordSessionFile(meta.uri, meta.pageCount)
+            stage = 2
+        },
+        onError = { message ->
+            errorMessage = message
+            stage = 5
         }
     )
 
-    val pdfSaver = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/pdf"),
-        onResult = { uri ->
-            saveScratchArtifactToUri(
-                context = context,
-                scope = coroutineScope,
-                artifactState = tempPrunedFileState,
-                destinationUri = uri,
-                successToast = "Updated PDF saved!",
-                failureToastPrefix = "Error saving",
-                onSavedUri = { savedUri -> recordSessionFile(savedUri, (totalPages - markedPagesList.size).coerceAtLeast(1)) },
-                onSuccess = { savedNotice = "Saved via Android Files. You can save again or share." },
-                onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
-            )
-        }
+    val pdfSaver = rememberArtifactSaverLauncher(
+        artifactState = tempPrunedFileState,
+        successToast = "Updated PDF saved!",
+        failureToastPrefix = "Error saving",
+        onSavedUri = { savedUri -> recordSessionFile(savedUri, (totalPages - markedPagesList.size).coerceAtLeast(1)) },
+        onSuccess = { savedNotice = "Saved via Android Files. You can save again or share." },
+        onMissingArtifact = { stage = if (selectedPdfUri != null) 2 else 1 }
     )
 
     fun startDeletion() {

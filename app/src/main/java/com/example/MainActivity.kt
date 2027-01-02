@@ -16,14 +16,11 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,7 +50,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -72,24 +68,18 @@ import com.example.navigation.GeniePlaybackTracker
 import com.example.navigation.GenieRect
 import com.example.navigation.LocalGenieAnchorRegistry
 import com.example.navigation.LocalHostedInFlippNav
-import com.example.navigation.NavigationDirection
 import com.example.navigation.PredictiveBackBackdropScrim
 import com.example.navigation.ReverseGeniePending
 import com.example.navigation.defaultTopLeftBackFallbackRect
 import com.example.navigation.flippDestinationTransform
 import com.example.navigation.predictiveBackPreviewTransform
 import com.example.scanner.ui.PdfScannerScreen
-import com.example.screens.CandyHomeScreen
-import com.example.screens.FilesHubScreen
-import com.example.screens.FlippBottomNavBar
-import com.example.screens.FlippNavigationRail
 import com.example.screens.FlippQuickMenuSheet
-import com.example.screens.FlippTopShellHeader
+import com.example.screens.FlippShellActions
+import com.example.screens.FlippShellContent
 import com.example.screens.IncomingFileActionSheet
 import com.example.screens.OpenSourceLicensesScreen
 import com.example.screens.RootTab
-import com.example.screens.SettingsScreen
-import com.example.screens.ToolsDirectoryScreen
 import com.example.ui.theme.FlippMotion
 import com.example.ui.theme.FlippTheme
 import com.example.ui.theme.MyApplicationTheme
@@ -538,23 +528,29 @@ fun MainApp(
                         )
                 ) {
                 val latestOpenTool by rememberUpdatedState(openTool)
-                val stableOpenTool = remember<(String) -> Unit> {
-                    { key -> latestOpenTool(key) }
-                }
-                val stableOnHeroEntranceCompleted = remember<() -> Unit> {
-                    { hasPlayedHeroEntrance = true }
-                }
-                val stableOnOpenFileActions = remember<(com.example.screens.SessionInspectedFile) -> Unit> {
-                    { file -> activeIncomingRequest = IntentIntakeParser.requestFromSessionFile(file) }
-                }
-                val stableOnRemoveFile = remember<(Uri) -> Unit>(toolSessionViewModel) {
-                    { uri -> toolSessionViewModel.removeSessionFile(uri) }
-                }
-                val stableOnClearFiles = remember<() -> Unit>(toolSessionViewModel) {
-                    { toolSessionViewModel.clearSessionFiles() }
-                }
-                val stableOnOpenLicenses = remember<() -> Unit> {
-                    { latestOpenTool(FlippDestination.KEY_OPEN_SOURCE_LICENSES) }
+                val shellActions = remember(
+                    navViewModel,
+                    toolSessionViewModel,
+                    selectTab,
+                    openToolForFile
+                ) {
+                    FlippShellActions(
+                        onMenuClick = navViewModel::openQuickMenu,
+                        onTabSelected = selectTab,
+                        onOpenTool = { key -> latestOpenTool(key) },
+                        onOpenToolForFile = openToolForFile,
+                        onOpenFileActions = { file ->
+                            activeIncomingRequest = IntentIntakeParser.requestFromSessionFile(file)
+                        },
+                        onFileInspected = toolSessionViewModel::addSessionFile,
+                        onRemoveFile = { uri -> toolSessionViewModel.removeSessionFile(uri) },
+                        onClearFiles = { toolSessionViewModel.clearSessionFiles() },
+                        onThumbnailLoaded = toolSessionViewModel::updateSessionFileThumbnail,
+                        onOpenLicenses = {
+                            latestOpenTool(FlippDestination.KEY_OPEN_SOURCE_LICENSES)
+                        },
+                        onHeroEntranceCompleted = { hasPlayedHeroEntrance = true }
+                    )
                 }
                 val isHomeHeroVisible = navState.selectedTab == RootTab.HOME &&
                     navState.currentDetail == null &&
@@ -567,24 +563,14 @@ fun MainApp(
                     activeNozzleGulp == null
 
                 FlippShellContent(
-                        selectedTab = navState.selectedTab,
-                        isHomeVisible = isHomeHeroVisible,
-                        hasPlayedHeroEntrance = hasPlayedHeroEntrance,
-                        onHeroEntranceCompleted = stableOnHeroEntranceCompleted,
-                        tabStateHolder = tabStateHolder,
-                        reducedMotion = reducedMotion,
-                        sessionFiles = sessionFiles,
-                        onMenuClick = navViewModel::openQuickMenu,
-                        onTabSelected = selectTab,
-                        onOpenTool = stableOpenTool,
-                        onOpenToolForFile = openToolForFile,
-                        onOpenFileActions = stableOnOpenFileActions,
-                        onFileInspected = toolSessionViewModel::addSessionFile,
-                        onRemoveFile = stableOnRemoveFile,
-                        onClearFiles = stableOnClearFiles,
-                        onThumbnailLoaded = toolSessionViewModel::updateSessionFileThumbnail,
-                        onOpenLicenses = stableOnOpenLicenses
-                    )
+                    selectedTab = navState.selectedTab,
+                    isHomeVisible = isHomeHeroVisible,
+                    hasPlayedHeroEntrance = hasPlayedHeroEntrance,
+                    tabStateHolder = tabStateHolder,
+                    reducedMotion = reducedMotion,
+                    sessionFiles = sessionFiles,
+                    actions = shellActions
+                )
 
                     if (navState.currentDetail == null) {
                         FlippQuickMenuSheet(
@@ -804,112 +790,6 @@ private suspend fun captureLayerBitmapSafe(
             }
         }
     }.getOrNull()
-}
-
-@Composable
-private fun FlippShellContent(
-    selectedTab: RootTab,
-    isHomeVisible: Boolean,
-    hasPlayedHeroEntrance: Boolean,
-    onHeroEntranceCompleted: () -> Unit,
-    tabStateHolder: androidx.compose.runtime.saveable.SaveableStateHolder,
-    reducedMotion: Boolean,
-    sessionFiles: List<com.example.screens.SessionInspectedFile>,
-    onMenuClick: () -> Unit,
-    onTabSelected: (RootTab) -> Unit,
-    onOpenTool: (String) -> Unit,
-    onOpenToolForFile: (String, Uri) -> Unit,
-    onOpenFileActions: (com.example.screens.SessionInspectedFile) -> Unit = {},
-    onFileInspected: (com.example.screens.SessionInspectedFile) -> Unit,
-    onRemoveFile: (Uri) -> Unit,
-    onClearFiles: () -> Unit,
-    onThumbnailLoaded: (Uri, Bitmap) -> Unit,
-    onOpenLicenses: () -> Unit
-) {
-    var pendingSearchFocus by remember { mutableStateOf(false) }
-
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-    ) {
-        val useNavigationRail = maxWidth >= 600.dp
-
-        Row(modifier = Modifier.fillMaxSize()) {
-            if (useNavigationRail) {
-                FlippNavigationRail(
-                    selectedTab = selectedTab,
-                    onTabSelected = onTabSelected
-                )
-            }
-
-            Scaffold(
-                modifier = Modifier.weight(1f),
-                containerColor = MaterialTheme.colorScheme.surface,
-                topBar = {
-                    FlippTopShellHeader(
-                        onMenuClick = onMenuClick,
-                        onLogoClick = { onTabSelected(RootTab.HOME) },
-                        onSearchClick = {
-                            pendingSearchFocus = true
-                            onTabSelected(RootTab.TOOLS)
-                        }
-                    )
-                },
-                bottomBar = {
-                    if (!useNavigationRail) {
-                        FlippBottomNavBar(
-                            selectedTab = selectedTab,
-                            onTabSelected = onTabSelected
-                        )
-                    }
-                }
-            ) { innerPadding ->
-                AnimatedContent(
-                    targetState = selectedTab,
-                    transitionSpec = {
-                        flippDestinationTransform(NavigationDirection.TAB_SWITCH, reducedMotion)
-                    },
-                    label = "flippShellTab"
-                ) { currentTab ->
-                    tabStateHolder.SaveableStateProvider(currentTab.route) {
-                        when (currentTab) {
-                            RootTab.HOME -> CandyHomeScreen(
-                                onToolClick = onOpenTool,
-                                onViewAllToolsClick = { onTabSelected(RootTab.TOOLS) },
-                                onPrivacyBannerClick = { onTabSelected(RootTab.SETTINGS) },
-                                contentPadding = innerPadding,
-                                isVisible = isHomeVisible,
-                                hasPlayedHeroEntrance = hasPlayedHeroEntrance,
-                                onHeroEntranceCompleted = onHeroEntranceCompleted
-                            )
-                            RootTab.TOOLS -> ToolsDirectoryScreen(
-                                onToolClick = onOpenTool,
-                                pendingSearchFocus = pendingSearchFocus,
-                                onConsumeSearchFocus = { pendingSearchFocus = false },
-                                contentPadding = innerPadding
-                            )
-                            RootTab.FILES -> FilesHubScreen(
-                                sessionFiles = sessionFiles,
-                                onFileInspected = onFileInspected,
-                                onRemoveFile = onRemoveFile,
-                                onClearSessionFiles = onClearFiles,
-                                onToolClick = onOpenTool,
-                                onToolWithFileClick = onOpenToolForFile,
-                                onOpenFileActions = onOpenFileActions,
-                                onThumbnailLoaded = onThumbnailLoaded,
-                                contentPadding = innerPadding
-                            )
-                            RootTab.SETTINGS -> SettingsScreen(
-                                onOpenLicenses = onOpenLicenses,
-                                contentPadding = innerPadding
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 @Composable

@@ -2,7 +2,6 @@ package com.example.pdfengine
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import com.example.ImageUtils
@@ -66,19 +65,11 @@ internal object PdfBoxManipulationAndAuthoring {
 
     private fun prepareNormalizedImageBytes(context: Context, uri: Uri): ByteArray? {
         return try {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                BitmapFactory.decodeStream(input, null, bounds)
-            } ?: return null
-
-            val origW = bounds.outWidth
-            val origH = bounds.outHeight
-            if (origW <= 0 || origH <= 0) return null
-
+            val bounds = ImageUtils.probeImageBounds(context, uri) ?: return null
             val orientation = ImageUtils.readExifOrientation(context, uri)
             val needsOrientation = orientation != ExifInterface.ORIENTATION_NORMAL &&
                 orientation != ExifInterface.ORIENTATION_UNDEFINED
-            val needsDownscale = maxOf(origW, origH) > MAX_IMAGE_EMBED_EDGE
+            val needsDownscale = bounds.longestEdge > MAX_IMAGE_EMBED_EDGE
 
             if (!needsOrientation && !needsDownscale) {
                 val direct = context.contentResolver.openInputStream(uri)?.use { input ->
