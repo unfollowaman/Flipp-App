@@ -8,6 +8,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -23,21 +24,32 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import android.graphics.Bitmap as AndroidBitmap
+import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint as ComposePaint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import androidx.lifecycle.Lifecycle
@@ -48,9 +60,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 // =================================================================================================
@@ -400,6 +414,11 @@ private fun rememberFlippPdfAnimationState(
  * Drawing inside Canvas only applies matrix transforms and draws cached GPU paths.
  */
 private class FlippPdfDrawingCache {
+
+    val spritePaint = ComposePaint().apply {
+        filterQuality = FilterQuality.Low
+        isAntiAlias = true
+    }
 
     // Shared strokes
     val cardOutlineStroke = Stroke(
@@ -942,6 +961,143 @@ private class FlippPdfDrawingCache {
 }
 
 // =================================================================================================
+// 4B. SUPERSAMPLED OFFSCREEN SPRITE ATLAS (11 DRAW-IMAGE QUADS PER FRAME INSTEAD OF 129 VECTOR OPS)
+// =================================================================================================
+
+private object FlippPdfSpriteBounds {
+    // Tight card sprite local virtual bounds (card 214x204 + 11/15 shadow + 10.5 stroke)
+    const val CARD_LEFT = -114f
+    const val CARD_TOP = -109f
+    const val CARD_WIDTH = 239f
+    const val CARD_HEIGHT = 233f
+
+    // Tight central PDF sprite local virtual bounds (both sheets + shadows + 12.5 stroke)
+    const val CENTRAL_LEFT = -166f
+    const val CENTRAL_TOP = -160f
+    const val CENTRAL_WIDTH = 317f
+    const val CENTRAL_HEIGHT = 355f
+
+    // Sparkle sprite local virtual bounds (scaled by spec.starRadius <= 40f + stroke 8.5f)
+    const val SPARKLE_HALF = 46f
+    const val SPARKLE_SIZE = 92f
+}
+
+private class FlippPdfSpriteAtlas(
+    val scalePxKey: Int,
+    val exactScale: Float,
+    val cardSprites: List<ImageBitmap>,
+    val centralPdfSprite: ImageBitmap,
+    val sparkleSprites: List<ImageBitmap>
+)
+
+private class FlippPdfSpriteAtlasCache {
+    private var cachedAtlas: FlippPdfSpriteAtlas? = null
+    private val bakeDrawScope = CanvasDrawScope()
+
+    fun obtain(
+        minDimensionPx: Float,
+        uniformScale: Float,
+        drawingCache: FlippPdfDrawingCache,
+        density: Density,
+        layoutDirection: LayoutDirection
+    ): FlippPdfSpriteAtlas {
+        val scalePxKey = minDimensionPx.roundToInt().coerceAtLeast(1)
+        val existing = cachedAtlas
+        if (existing != null && existing.scalePxKey == scalePxKey) {
+            return existing
+        }
+
+        // Bake sprites at exact 1:1 display pixel scale so Phase 4 orbit & rest use fast unscaled blits
+        val exactScale = uniformScale
+        val cardPxW = ceil(FlippPdfSpriteBounds.CARD_WIDTH * exactScale).toInt().coerceAtLeast(48)
+        val cardPxH = ceil(FlippPdfSpriteBounds.CARD_HEIGHT * exactScale).toInt().coerceAtLeast(48)
+
+        val cardSprites = TOOL_CARD_SPECS.map { spec ->
+            bakeSprite(cardPxW, cardPxH, density, layoutDirection) {
+                scale(scale = exactScale, pivot = Offset.Zero) {
+                    translate(
+                        left = -FlippPdfSpriteBounds.CARD_LEFT,
+                        top = -FlippPdfSpriteBounds.CARD_TOP
+                    ) {
+                        drawToolCard(spec.type, drawingCache)
+                    }
+                }
+            }
+        }
+
+        val centralPxW = ceil(FlippPdfSpriteBounds.CENTRAL_WIDTH * exactScale).toInt().coerceAtLeast(64)
+        val centralPxH = ceil(FlippPdfSpriteBounds.CENTRAL_HEIGHT * exactScale).toInt().coerceAtLeast(64)
+        val centralPdfSprite = bakeSprite(centralPxW, centralPxH, density, layoutDirection) {
+            scale(scale = exactScale, pivot = Offset.Zero) {
+                translate(
+                    left = -FlippPdfSpriteBounds.CENTRAL_LEFT,
+                    top = -FlippPdfSpriteBounds.CENTRAL_TOP
+                ) {
+                    drawCentralPdfDocument(drawingCache)
+                }
+            }
+        }
+
+        val sparklePx = ceil(FlippPdfSpriteBounds.SPARKLE_SIZE * exactScale).toInt().coerceAtLeast(32)
+        val sparkleSprites = SPARKLE_SPECS.mapIndexed { index, spec ->
+            bakeSprite(sparklePx, sparklePx, density, layoutDirection) {
+                scale(scale = exactScale, pivot = Offset.Zero) {
+                    translate(
+                        left = FlippPdfSpriteBounds.SPARKLE_HALF,
+                        top = FlippPdfSpriteBounds.SPARKLE_HALF
+                    ) {
+                        scale(scale = spec.starRadius, pivot = Offset.Zero) {
+                            drawPath(
+                                path = drawingCache.unitSparklePath,
+                                color = FlippPdfColors.Yellow,
+                                style = Fill
+                            )
+                            drawPath(
+                                path = drawingCache.unitSparklePath,
+                                color = FlippPdfColors.Black,
+                                style = drawingCache.sparkleStrokes[index]
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        return FlippPdfSpriteAtlas(
+            scalePxKey = scalePxKey,
+            exactScale = exactScale,
+            cardSprites = cardSprites,
+            centralPdfSprite = centralPdfSprite,
+            sparkleSprites = sparkleSprites
+        ).also { cachedAtlas = it }
+    }
+
+    private inline fun bakeSprite(
+        widthPx: Int,
+        heightPx: Int,
+        density: Density,
+        layoutDirection: LayoutDirection,
+        crossinline block: DrawScope.() -> Unit
+    ): ImageBitmap {
+        val imageBitmap = AndroidBitmap.createBitmap(
+            widthPx,
+            heightPx,
+            AndroidBitmap.Config.ARGB_8888
+        ).asImageBitmap()
+        val canvas = ComposeCanvas(imageBitmap)
+        bakeDrawScope.draw(
+            density = density,
+            layoutDirection = layoutDirection,
+            canvas = canvas,
+            size = Size(widthPx.toFloat(), heightPx.toFloat())
+        ) {
+            block()
+        }
+        return imageBitmap
+    }
+}
+
+// =================================================================================================
 // 5. PUBLIC REUSABLE JETPACK COMPOSE COMPONENT
 // =================================================================================================
 
@@ -965,6 +1121,7 @@ fun FlippPdfIllustration(
     onEntranceCompleted: () -> Unit = {}
 ) {
     val drawingCache = remember { FlippPdfDrawingCache() }
+    val atlasCache = remember { FlippPdfSpriteAtlasCache() }
     val animState = rememberFlippPdfAnimationState(
         enableAnimation = enableAnimation,
         enableOrbit = enableOrbit,
@@ -980,88 +1137,158 @@ fun FlippPdfIllustration(
         modifier
     }
 
-    Canvas(
+    Box(
         modifier = resolvedSizeModifier
             .semantics {
                 contentDescription =
                     "Flipp PDF tools illustration with central PDF document and eight surrounding tool icons"
             }
     ) {
-        val uniformScale = min(this.size.width, this.size.height) / FlippPdfMetrics.VIRTUAL_SIZE
-        val originX = (this.size.width - FlippPdfMetrics.VIRTUAL_SIZE * uniformScale) / 2f
-        val originY = (this.size.height - FlippPdfMetrics.VIRTUAL_SIZE * uniformScale) / 2f
+        // Layer 1 & 2: Animated surrounding 8 tool cards and 2 sparkles.
+        // Rendered behind the central PDF so cards emerge naturally during Phase 3.
+        Canvas(modifier = Modifier.matchParentSize()) {
+            val minDimension = min(this.size.width, this.size.height)
+            if (minDimension <= 1f) return@Canvas
 
-        val orbitBlend = animState.orbitMorph.value
-        val orbitDeltaDeg = animState.orbitAngleDeg.value
-        val centralDocScale = animState.centralScale.value
+            val uniformScale = minDimension / FlippPdfMetrics.VIRTUAL_SIZE
+            val originX = (this.size.width - FlippPdfMetrics.VIRTUAL_SIZE * uniformScale) / 2f
+            val originY = (this.size.height - FlippPdfMetrics.VIRTUAL_SIZE * uniformScale) / 2f
 
-        translate(left = originX, top = originY) {
-            scale(scale = uniformScale, pivot = Offset.Zero) {
-                // Layer 1: Surrounding 8 tool cards drawn BEFORE the central PDF so they
-                // naturally emerge from behind the central document during Phase 3.
-                for (index in TOOL_CARD_SPECS.indices) {
-                    val spec = TOOL_CARD_SPECS[index]
-                    val progress = animState.cardProgress[index].value
-                    if (progress <= 0.001f) continue
+            val atlas = atlasCache.obtain(
+                minDimensionPx = minDimension,
+                uniformScale = uniformScale,
+                drawingCache = drawingCache,
+                density = this,
+                layoutDirection = this.layoutDirection
+            )
 
-                    // Harmonize polar coordinates smoothly into circular orbit during Phase 4
-                    val activeRadius = lerpFloat(spec.refRadius, FlippPdfMetrics.ORBIT_RADIUS, orbitBlend)
-                    val baseAngleDeg = lerpAngleDeg(spec.refAngleDeg, spec.orbitAngleDeg, orbitBlend)
-                    val currentAngleRad = ((baseAngleDeg + orbitDeltaDeg) * PI / 180.0)
+            val orbitBlend = animState.orbitMorph.value
+            val orbitDeltaDeg = animState.orbitAngleDeg.value
+            val scaleRatio = uniformScale / atlas.exactScale
 
-                    val targetX = FlippPdfMetrics.CENTER + (activeRadius * cos(currentAngleRad)).toFloat()
-                    val targetY = FlippPdfMetrics.CENTER + (activeRadius * sin(currentAngleRad)).toFloat()
+            // Layer 1: Surrounding 8 tool cards
+            for (index in TOOL_CARD_SPECS.indices) {
+                val spec = TOOL_CARD_SPECS[index]
+                val progress = animState.cardProgress[index].value
+                if (progress <= 0.001f) continue
 
-                    // Start tucked behind the central PDF, slightly lower and smaller
-                    val startX = FlippPdfMetrics.CENTER + spec.refOffsetX * 0.08f
-                    val startY = FlippPdfMetrics.CENTER + spec.refOffsetY * 0.08f + FlippPdfMetrics.EMERGE_VERTICAL_DROP
+                val activeRadius = lerpFloat(spec.refRadius, FlippPdfMetrics.ORBIT_RADIUS, orbitBlend)
+                val baseAngleDeg = lerpAngleDeg(spec.refAngleDeg, spec.orbitAngleDeg, orbitBlend)
+                val currentAngleRad = ((baseAngleDeg + orbitDeltaDeg) * PI / 180.0)
 
-                    val currentX = lerpFloat(startX, targetX, progress)
-                    val currentY = lerpFloat(startY, targetY, progress)
-                    val cardScale = lerpFloat(FlippPdfMetrics.EMERGE_START_SCALE, 1f, progress)
+                val targetX = FlippPdfMetrics.CENTER + (activeRadius * cos(currentAngleRad)).toFloat()
+                val targetY = FlippPdfMetrics.CENTER + (activeRadius * sin(currentAngleRad)).toFloat()
 
-                    // Translate to orbital position without rotating the card (cards remain upright)
-                    translate(left = currentX, top = currentY) {
-                        scale(scale = cardScale, pivot = Offset.Zero) {
-                            drawToolCard(spec.type, drawingCache)
-                        }
-                    }
-                }
+                val startX = FlippPdfMetrics.CENTER + spec.refOffsetX * 0.08f
+                val startY = FlippPdfMetrics.CENTER + spec.refOffsetY * 0.08f + FlippPdfMetrics.EMERGE_VERTICAL_DROP
 
-                // Layer 2: Two decorative yellow sparkles nestled in negative-space pockets
-                for (index in SPARKLE_SPECS.indices) {
-                    val spec = SPARKLE_SPECS[index]
-                    val progress = animState.sparkleProgress[index].value
-                    if (progress <= 0.001f) continue
+                val currentX = lerpFloat(startX, targetX, progress)
+                val currentY = lerpFloat(startY, targetY, progress)
+                val cardScale = lerpFloat(FlippPdfMetrics.EMERGE_START_SCALE, 1f, progress)
 
-                    val activeRadius = lerpFloat(spec.refRadius, spec.orbitRadius, orbitBlend)
-                    val baseAngleDeg = lerpAngleDeg(spec.refAngleDeg, spec.orbitAngleDeg, orbitBlend)
-                    val currentAngleRad = ((baseAngleDeg + orbitDeltaDeg) * PI / 180.0)
+                val drawLeft = originX + (currentX + FlippPdfSpriteBounds.CARD_LEFT * cardScale) * uniformScale
+                val drawTop = originY + (currentY + FlippPdfSpriteBounds.CARD_TOP * cardScale) * uniformScale
+                val quadScale = cardScale * scaleRatio
 
-                    val sx = FlippPdfMetrics.CENTER + (activeRadius * cos(currentAngleRad)).toFloat()
-                    val sy = FlippPdfMetrics.CENTER + (activeRadius * sin(currentAngleRad)).toFloat() +
-                        lerpFloat(24f, 0f, progress)
-
-                    translate(left = sx, top = sy) {
-                        scale(scale = spec.starRadius * progress, pivot = Offset.Zero) {
-                            drawPath(
-                                path = drawingCache.unitSparklePath,
-                                color = FlippPdfColors.Yellow,
-                                style = Fill
-                            )
-                            drawPath(
-                                path = drawingCache.unitSparklePath,
-                                color = FlippPdfColors.Black,
-                                style = drawingCache.sparkleStrokes[index]
+                if (quadScale in 0.999f..1.001f) {
+                    drawContext.canvas.drawImage(
+                        image = atlas.cardSprites[index],
+                        topLeftOffset = Offset(drawLeft, drawTop),
+                        paint = drawingCache.spritePaint
+                    )
+                } else {
+                    translate(left = drawLeft, top = drawTop) {
+                        scale(scale = quadScale, pivot = Offset.Zero) {
+                            drawContext.canvas.drawImage(
+                                image = atlas.cardSprites[index],
+                                topLeftOffset = Offset.Zero,
+                                paint = drawingCache.spritePaint
                             )
                         }
                     }
                 }
+            }
 
-                // Layer 3: Stationary dominant central PDF document (always rendered on top)
-                translate(left = FlippPdfMetrics.CENTER, top = FlippPdfMetrics.CENTER) {
-                    scale(scale = centralDocScale, pivot = Offset.Zero) {
-                        drawCentralPdfDocument(drawingCache)
+            // Layer 2: Two decorative yellow sparkles nestled in negative-space pockets
+            for (index in SPARKLE_SPECS.indices) {
+                val spec = SPARKLE_SPECS[index]
+                val progress = animState.sparkleProgress[index].value
+                if (progress <= 0.001f) continue
+
+                val activeRadius = lerpFloat(spec.refRadius, spec.orbitRadius, orbitBlend)
+                val baseAngleDeg = lerpAngleDeg(spec.refAngleDeg, spec.orbitAngleDeg, orbitBlend)
+                val currentAngleRad = ((baseAngleDeg + orbitDeltaDeg) * PI / 180.0)
+
+                val sx = FlippPdfMetrics.CENTER + (activeRadius * cos(currentAngleRad)).toFloat()
+                val sy = FlippPdfMetrics.CENTER + (activeRadius * sin(currentAngleRad)).toFloat() +
+                    lerpFloat(24f, 0f, progress)
+
+                val drawLeft = originX + (sx - FlippPdfSpriteBounds.SPARKLE_HALF * progress) * uniformScale
+                val drawTop = originY + (sy - FlippPdfSpriteBounds.SPARKLE_HALF * progress) * uniformScale
+                val quadScale = progress * scaleRatio
+
+                if (quadScale in 0.999f..1.001f) {
+                    drawContext.canvas.drawImage(
+                        image = atlas.sparkleSprites[index],
+                        topLeftOffset = Offset(drawLeft, drawTop),
+                        paint = drawingCache.spritePaint
+                    )
+                } else {
+                    translate(left = drawLeft, top = drawTop) {
+                        scale(scale = quadScale, pivot = Offset.Zero) {
+                            drawContext.canvas.drawImage(
+                                image = atlas.sparkleSprites[index],
+                                topLeftOffset = Offset.Zero,
+                                paint = drawingCache.spritePaint
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Layer 3: Stationary dominant central PDF document in an independent RenderNode/Draw scope.
+        // Because it only reads centralScale, Android HWUI caches it once settled after Phase 2
+        // and skips re-recording/re-drawing it on every orbit frame.
+        Canvas(
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer()
+        ) {
+            val minDimension = min(this.size.width, this.size.height)
+            if (minDimension <= 1f) return@Canvas
+
+            val uniformScale = minDimension / FlippPdfMetrics.VIRTUAL_SIZE
+            val originX = (this.size.width - FlippPdfMetrics.VIRTUAL_SIZE * uniformScale) / 2f
+            val originY = (this.size.height - FlippPdfMetrics.VIRTUAL_SIZE * uniformScale) / 2f
+
+            val atlas = atlasCache.obtain(
+                minDimensionPx = minDimension,
+                uniformScale = uniformScale,
+                drawingCache = drawingCache,
+                density = this,
+                layoutDirection = this.layoutDirection
+            )
+
+            val centralDocScale = animState.centralScale.value
+            val quadScale = centralDocScale * (uniformScale / atlas.exactScale)
+            val drawLeft = originX + (FlippPdfMetrics.CENTER + FlippPdfSpriteBounds.CENTRAL_LEFT * centralDocScale) * uniformScale
+            val drawTop = originY + (FlippPdfMetrics.CENTER + FlippPdfSpriteBounds.CENTRAL_TOP * centralDocScale) * uniformScale
+
+            if (quadScale in 0.999f..1.001f) {
+                drawContext.canvas.drawImage(
+                    image = atlas.centralPdfSprite,
+                    topLeftOffset = Offset(drawLeft, drawTop),
+                    paint = drawingCache.spritePaint
+                )
+            } else {
+                translate(left = drawLeft, top = drawTop) {
+                    scale(scale = quadScale, pivot = Offset.Zero) {
+                        drawContext.canvas.drawImage(
+                            image = atlas.centralPdfSprite,
+                            topLeftOffset = Offset.Zero,
+                            paint = drawingCache.spritePaint
+                        )
                     }
                 }
             }

@@ -5,6 +5,9 @@
     <!-- Canonical public AGPLv3 repository and GitHub Pages privacy policy endpoint. -->
     <string name="flipp_source_repository_url" translatable="false">https://github.com/unfollowaman/Flipp-App</string>
     <string name="flipp_privacy_policy_url" translatable="false">https://unfollowaman.github.io/Flipp-App/privacy-policy.html</string>
+    <string name="creator_handle" translatable="false">\@unfollowaman</string>
+    <string name="creator_github_url" translatable="false">https://github.com/unfollowaman</string>
+    <string name="creator_x_url" translatable="false">https://x.com/unfollowaman</string>
 
     <string name="cancel_active_work_title">Cancel active operation?</string>
     <string name="cancel_active_work_message">A document task is currently running. Going back now will cancel it and discard temporary files.</string>

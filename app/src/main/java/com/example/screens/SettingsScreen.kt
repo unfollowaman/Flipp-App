@@ -78,6 +78,9 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val licenseName = stringResource(R.string.flipp_license_name)
     val repoUrl = stringResource(R.string.flipp_source_repository_url)
+    val creatorHandle = stringResource(R.string.creator_handle)
+    val githubProfileUrl = stringResource(R.string.creator_github_url)
+    val xProfileUrl = stringResource(R.string.creator_x_url)
     var scratchBytes by remember { mutableLongStateOf(0L) }
     var showConfirmClearCache by remember { mutableStateOf(false) }
 
@@ -275,7 +278,14 @@ fun SettingsScreen(
                         CandyPillButton(
                             text = "Source Repository",
                             leadingIcon = CandyIcons.ShieldCheck,
-                            onClick = { openExternalRepositoryUrl(context, repoUrl) },
+                            onClick = {
+                                openExternalRepositoryUrl(
+                                    context = context,
+                                    url = repoUrl,
+                                    clipboardLabel = "Flipp Repository URL",
+                                    fallbackToast = "No browser found. Repository URL copied."
+                                )
+                            },
                             containerColor = colors.surfaceContainerLow,
                             contentColor = MaterialTheme.colorScheme.onSurface,
                             shadowOffset = FlippShadow.Sm,
@@ -294,6 +304,103 @@ fun SettingsScreen(
                             shadowOffset = FlippShadow.Sm,
                             visualHeight = 44.dp,
                             testTag = "settings_copy_repo_url_button"
+                        )
+                    }
+                }
+            }
+
+            // Creator Social Links (GitHub & X @unfollowaman)
+            CandyShadowSurface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_creator_links_card"),
+                containerColor = colors.surfaceContainerLowest,
+                borderColor = MaterialTheme.colorScheme.outline,
+                shadowColor = colors.shadow,
+                shadowOffset = FlippShadow.Md,
+                shape = RoundedCornerShape(FlippRadius.Xl)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(FlippSpacing.GutterLg),
+                    verticalArrangement = Arrangement.spacedBy(FlippSpacing.GutterMd)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Creator & Links",
+                                style = FlippTheme.typography.titleLg,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Follow updates, report feedback, or check out other projects.",
+                                style = FlippTheme.typography.bodyMd,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(colors.candyLavender)
+                                .border(FlippBorders.Compact, MaterialTheme.colorScheme.outline, CircleShape)
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .testTag("settings_creator_handle_badge")
+                        ) {
+                            Text(
+                                text = creatorHandle,
+                                style = FlippTheme.typography.labelSm.copy(fontWeight = FontWeight.ExtraBold),
+                                color = colors.onCandyLavender
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(FlippSpacing.GutterSm)
+                    ) {
+                        CandyPillButton(
+                            text = "GitHub",
+                            leadingIcon = CandyIcons.GitHub,
+                            onClick = {
+                                openExternalRepositoryUrl(
+                                    context = context,
+                                    url = githubProfileUrl,
+                                    clipboardLabel = "GitHub Profile URL",
+                                    fallbackToast = "No browser found. GitHub URL copied."
+                                )
+                            },
+                            containerColor = colors.candyYellow,
+                            contentColor = colors.onCandyYellow,
+                            shadowOffset = FlippShadow.Sm,
+                            visualHeight = 44.dp,
+                            modifier = Modifier.weight(1f),
+                            testTag = "settings_creator_github_button"
+                        )
+                        CandyPillButton(
+                            text = "X",
+                            leadingIcon = CandyIcons.XLogo,
+                            onClick = {
+                                openExternalRepositoryUrl(
+                                    context = context,
+                                    url = xProfileUrl,
+                                    clipboardLabel = "X Profile URL",
+                                    fallbackToast = "No browser found. X profile URL copied."
+                                )
+                            },
+                            containerColor = colors.candyBlue,
+                            contentColor = colors.onCandyBlue,
+                            shadowOffset = FlippShadow.Sm,
+                            visualHeight = 44.dp,
+                            modifier = Modifier.weight(1f),
+                            testTag = "settings_creator_x_button"
                         )
                     }
                 }

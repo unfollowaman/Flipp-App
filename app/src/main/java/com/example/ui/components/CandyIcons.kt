@@ -724,4 +724,63 @@ object CandyIcons {
             }
         }
     }
+
+    val GitHub: ImageVector by lazy {
+        buildIcon("GitHub") {
+            path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+                moveTo(12f, 2f)
+                curveTo(6.475f, 2f, 2f, 6.475f, 2f, 12f)
+                curveTo(2f, 16.425f, 4.862f, 20.162f, 8.838f, 21.488f)
+                curveTo(9.338f, 21.575f, 9.525f, 21.275f, 9.525f, 21.012f)
+                curveTo(9.525f, 20.775f, 9.512f, 19.988f, 9.512f, 19.15f)
+                curveTo(7f, 19.612f, 6.35f, 18.538f, 6.15f, 17.975f)
+                curveTo(6.038f, 17.688f, 5.55f, 16.8f, 5.125f, 16.562f)
+                curveTo(4.775f, 16.375f, 4.275f, 15.912f, 5.112f, 15.9f)
+                curveTo(5.9f, 15.888f, 6.462f, 16.625f, 6.65f, 16.925f)
+                curveTo(7.55f, 18.438f, 8.988f, 18.012f, 9.562f, 17.75f)
+                curveTo(9.65f, 17.1f, 9.912f, 16.662f, 10.2f, 16.412f)
+                curveTo(7.975f, 16.162f, 5.65f, 15.3f, 5.65f, 11.475f)
+                curveTo(5.65f, 10.388f, 6.038f, 9.488f, 6.675f, 8.788f)
+                curveTo(6.575f, 8.538f, 6.225f, 7.512f, 6.775f, 6.138f)
+                curveTo(6.775f, 6.138f, 7.612f, 5.875f, 9.525f, 7.162f)
+                curveTo(10.325f, 6.938f, 11.175f, 6.825f, 12.025f, 6.825f)
+                curveTo(12.875f, 6.825f, 13.725f, 6.938f, 14.525f, 7.162f)
+                curveTo(16.438f, 5.862f, 17.275f, 6.138f, 17.275f, 6.138f)
+                curveTo(17.825f, 7.512f, 17.475f, 8.538f, 17.375f, 8.788f)
+                curveTo(18.012f, 9.488f, 18.4f, 10.375f, 18.4f, 11.475f)
+                curveTo(18.4f, 15.312f, 16.062f, 16.162f, 13.838f, 16.412f)
+                curveTo(14.2f, 16.725f, 14.512f, 17.325f, 14.512f, 18.262f)
+                curveTo(14.512f, 19.6f, 14.5f, 20.675f, 14.5f, 21.012f)
+                curveTo(14.5f, 21.275f, 14.688f, 21.588f, 15.188f, 21.488f)
+                curveTo(19.138f, 20.162f, 22f, 16.412f, 22f, 12f)
+                curveTo(22f, 6.475f, 17.525f, 2f, 12f, 2f)
+                close()
+            }
+        }
+    }
+
+    val XLogo: ImageVector by lazy {
+        buildIcon("XLogo") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(18.244f, 3f)
+                horizontalLineTo(21.552f)
+                lineTo(14.325f, 11.26f)
+                lineTo(22.827f, 21f)
+                horizontalLineTo(16.17f)
+                lineTo(10.956f, 14.878f)
+                lineTo(4.99f, 21f)
+                horizontalLineTo(1.68f)
+                lineTo(9.41f, 12.164f)
+                lineTo(1.254f, 3f)
+                horizontalLineTo(8.08f)
+                lineTo(12.793f, 8.594f)
+                close()
+                moveTo(17.083f, 19.172f)
+                horizontalLineTo(18.916f)
+                lineTo(7.084f, 4.732f)
+                horizontalLineTo(5.117f)
+                close()
+            }
+        }
+    }
 }

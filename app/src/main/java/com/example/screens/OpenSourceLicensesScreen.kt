@@ -510,19 +510,24 @@ internal fun loadRawTextChunks(context: Context, resId: Int): List<String> {
     }
 }
 
-internal fun openExternalRepositoryUrl(context: Context, url: String) {
+internal fun openExternalRepositoryUrl(
+    context: Context,
+    url: String,
+    clipboardLabel: String = "Flipp URL",
+    fallbackToast: String = "No browser found. URL copied."
+) {
     try {
         val intent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
     } catch (e: Exception) {
-        AppLogger.w("OpenSourceLicenses", "No external handler available for repository URL", e)
+        AppLogger.w("OpenSourceLicenses", "No external handler available for URL", e)
         copyPlainText(
             context = context,
-            label = "Flipp Repository URL",
+            label = clipboardLabel,
             text = url,
-            toastMessage = "No browser found. Repository URL copied."
+            toastMessage = fallbackToast
         )
     }
 }

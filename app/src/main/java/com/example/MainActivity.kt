@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -536,26 +537,53 @@ fun MainApp(
                             reducedMotion = reducedMotion
                         )
                 ) {
-                    FlippShellContent(
+                val latestOpenTool by rememberUpdatedState(openTool)
+                val stableOpenTool = remember<(String) -> Unit> {
+                    { key -> latestOpenTool(key) }
+                }
+                val stableOnHeroEntranceCompleted = remember<() -> Unit> {
+                    { hasPlayedHeroEntrance = true }
+                }
+                val stableOnOpenFileActions = remember<(com.example.screens.SessionInspectedFile) -> Unit> {
+                    { file -> activeIncomingRequest = IntentIntakeParser.requestFromSessionFile(file) }
+                }
+                val stableOnRemoveFile = remember<(Uri) -> Unit>(toolSessionViewModel) {
+                    { uri -> toolSessionViewModel.removeSessionFile(uri) }
+                }
+                val stableOnClearFiles = remember<() -> Unit>(toolSessionViewModel) {
+                    { toolSessionViewModel.clearSessionFiles() }
+                }
+                val stableOnOpenLicenses = remember<() -> Unit> {
+                    { latestOpenTool(FlippDestination.KEY_OPEN_SOURCE_LICENSES) }
+                }
+                val isHomeHeroVisible = navState.selectedTab == RootTab.HOME &&
+                    navState.currentDetail == null &&
+                    !navState.isQuickMenuVisible &&
+                    activeIncomingRequest == null &&
+                    !showCancelActiveWorkDialog &&
+                    activeGenieTransition == null &&
+                    drainingExitTransition == null &&
+                    reverseGeniePending == null &&
+                    activeNozzleGulp == null
+
+                FlippShellContent(
                         selectedTab = navState.selectedTab,
-                        isHomeVisible = navState.selectedTab == RootTab.HOME && navState.currentDetail == null,
+                        isHomeVisible = isHomeHeroVisible,
                         hasPlayedHeroEntrance = hasPlayedHeroEntrance,
-                        onHeroEntranceCompleted = { hasPlayedHeroEntrance = true },
+                        onHeroEntranceCompleted = stableOnHeroEntranceCompleted,
                         tabStateHolder = tabStateHolder,
                         reducedMotion = reducedMotion,
                         sessionFiles = sessionFiles,
                         onMenuClick = navViewModel::openQuickMenu,
                         onTabSelected = selectTab,
-                        onOpenTool = openTool,
+                        onOpenTool = stableOpenTool,
                         onOpenToolForFile = openToolForFile,
-                        onOpenFileActions = { file ->
-                            activeIncomingRequest = IntentIntakeParser.requestFromSessionFile(file)
-                        },
+                        onOpenFileActions = stableOnOpenFileActions,
                         onFileInspected = toolSessionViewModel::addSessionFile,
-                        onRemoveFile = { uri -> toolSessionViewModel.removeSessionFile(uri) },
-                        onClearFiles = toolSessionViewModel::clearSessionFiles,
+                        onRemoveFile = stableOnRemoveFile,
+                        onClearFiles = stableOnClearFiles,
                         onThumbnailLoaded = toolSessionViewModel::updateSessionFileThumbnail,
-                        onOpenLicenses = { openTool(FlippDestination.KEY_OPEN_SOURCE_LICENSES) }
+                        onOpenLicenses = stableOnOpenLicenses
                     )
 
                     if (navState.currentDetail == null) {

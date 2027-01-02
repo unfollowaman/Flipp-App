@@ -12,12 +12,12 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -526,6 +528,10 @@ fun CandyHomeScreen(
     val colors = FlippTheme.colors
     val quickRows = remember { FlippToolCatalog.quickAccessTools.chunked(2) }
     val previewRows = remember { FlippToolCatalog.homePreviewTools.chunked(4) }
+    val homeListState = rememberLazyListState()
+    val isHeroInViewport by remember {
+        derivedStateOf { homeListState.firstVisibleItemIndex == 0 }
+    }
     var localHeroEntrancePlayed by rememberSaveable { mutableStateOf(hasPlayedHeroEntrance) }
     if (hasPlayedHeroEntrance && !localHeroEntrancePlayed) {
         localHeroEntrancePlayed = true
@@ -546,6 +552,7 @@ fun CandyHomeScreen(
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
+            state = homeListState,
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = FlippSpacing.ContentMaxWidth)
@@ -610,18 +617,21 @@ fun CandyHomeScreen(
                     )
                 }
 
-                BoxWithConstraints(
+                Box(
                     modifier = Modifier.weight(5f),
                     contentAlignment = Alignment.Center
                 ) {
-                    val heroIllustrationSize = maxWidth.coerceIn(112.dp, 200.dp)
                     val playEntranceThisMount = remember { !effectiveHeroEntrancePlayed }
                     FlippPdfIllustration(
-                        modifier = Modifier.testTag("home_hero_illustration"),
-                        size = heroIllustrationSize,
+                        modifier = Modifier
+                            .widthIn(min = 112.dp, max = 200.dp)
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                            .testTag("home_hero_illustration"),
+                        size = Dp.Unspecified,
                         enableAnimation = true,
                         enableOrbit = true,
-                        isVisible = isVisible,
+                        isVisible = isVisible && isHeroInViewport,
                         playEntranceOnStart = playEntranceThisMount,
                         onEntranceCompleted = handleHeroEntranceCompleted
                     )

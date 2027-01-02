@@ -18,6 +18,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -169,8 +170,12 @@ val LocalGenieAnchorRegistry = staticCompositionLocalOf<GenieAnchorRegistry?> { 
 fun Modifier.trackGenieCardBounds(screenKey: String): Modifier = composed {
     val registry = LocalGenieAnchorRegistry.current ?: return@composed this
     val reducedMotion = rememberPrefersReducedMotion()
-    val activePop = registry.popEvent
-    val popToken = if (activePop?.first == screenKey) activePop.second else null
+    val popToken by remember(registry, screenKey) {
+        derivedStateOf {
+            val activePop = registry.popEvent
+            if (activePop?.first == screenKey) activePop.second else null
+        }
+    }
     val popScale = remember { Animatable(1f) }
 
     LaunchedEffect(popToken, reducedMotion) {

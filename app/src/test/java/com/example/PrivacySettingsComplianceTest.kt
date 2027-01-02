@@ -1,6 +1,8 @@
 package com.example
 
+import android.app.Application
 import android.content.Context
+import android.content.Intent
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -14,6 +16,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import com.example.screens.SettingsScreen
 import com.example.ui.theme.MyApplicationTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,6 +25,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
 
@@ -98,6 +102,89 @@ class PrivacySettingsComplianceTest {
             "Privacy policy dialog should close cleanly",
             composeTestRule.onAllNodesWithTag("privacy_policy_dialog").fetchSemanticsNodes().isEmpty()
         )
+    }
+
+    @Test
+    fun settingsPrivacySafeguardsFoldIntoSingleExpandableSectionAndExpandOnTap() {
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                SettingsScreen(onOpenLicenses = {})
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // Folded by default
+        composeTestRule.onNodeWithTag("settings_privacy_safeguards_toggle")
+            .performScrollTo()
+            .assertExists()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+        assertTrue(
+            composeTestRule.onAllNodesWithTag("settings_privacy_safeguards_content").fetchSemanticsNodes().isEmpty()
+        )
+
+        // Expand on tap
+        composeTestRule.onNodeWithTag("settings_privacy_safeguards_toggle").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("settings_privacy_safeguards_toggle")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+        composeTestRule.onNodeWithTag("settings_privacy_safeguards_content").assertExists()
+        composeTestRule.onNodeWithText("Zero Network Traffic").assertExists()
+        composeTestRule.onNodeWithText("Client-Side AES-256 Encryption").assertExists()
+        composeTestRule.onNodeWithText("No Analytics or Telemetry").assertExists()
+
+        // Collapse again on second tap
+        composeTestRule.onNodeWithTag("settings_privacy_safeguards_toggle").performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(
+            composeTestRule.onAllNodesWithTag("settings_privacy_safeguards_content").fetchSemanticsNodes().isEmpty()
+        )
+    }
+
+    @Test
+    fun settingsShowsCreatorGitHubAndXLinksWithUnfollowamanUsername() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val shadowApp = Shadows.shadowOf(app)
+
+        assertEquals("https://github.com/unfollowaman", app.getString(R.string.creator_github_url))
+        assertEquals("https://x.com/unfollowaman", app.getString(R.string.creator_x_url))
+
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                SettingsScreen(onOpenLicenses = {})
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("settings_creator_links_card")
+            .performScrollTo()
+            .assertExists()
+        composeTestRule.onNodeWithTag("settings_creator_handle_badge").assertExists()
+        composeTestRule.onNodeWithText("@unfollowaman").assertExists()
+
+        composeTestRule.onNodeWithTag("settings_creator_github_button")
+            .performScrollTo()
+            .assertExists()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .performClick()
+
+        val githubIntent = shadowApp.nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, githubIntent?.action)
+        assertEquals("https://github.com/unfollowaman", githubIntent?.dataString)
+
+        composeTestRule.onNodeWithTag("settings_creator_x_button")
+            .performScrollTo()
+            .assertExists()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .performClick()
+
+        val xIntent = shadowApp.nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, xIntent?.action)
+        assertEquals("https://x.com/unfollowaman", xIntent?.dataString)
     }
 
     @Test
