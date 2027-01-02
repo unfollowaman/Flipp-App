@@ -154,7 +154,8 @@ internal object PdfBoxManipulationAndAuthoring {
                 var addedPages = 0
                 for ((index, uri) in imageUris.withIndex()) {
                     PdfBoxEngineRuntime.checkNotInterrupted()
-                    val pdImage = createPdImageForUri(context, doc, uri, index) ?: continue
+                    val pdImage = createPdImageForUri(context, doc, uri, index)
+                        ?: throw IllegalArgumentException("Unable to decode selected image ${index + 1}.")
                     val imgW = pdImage.width.toFloat().coerceAtLeast(1f)
                     val imgH = pdImage.height.toFloat().coerceAtLeast(1f)
 

@@ -3,21 +3,26 @@ package com.example.pdfengine
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
+import com.example.PdfErrorMapper
+import com.example.PdfOperationError
 import com.example.R
 import com.example.ScratchFileManager
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.filter.MissingImageReaderException
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import com.tom_roush.pdfbox.pdmodel.font.PDFont
 import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import kotlinx.coroutines.CancellationException
 import java.io.BufferedOutputStream
 import java.io.ByteArrayInputStream
+import java.io.EOFException
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.Collections
@@ -35,6 +40,9 @@ internal object PdfBoxEngineRuntime {
     @Volatile
     private var pdfBoxInitialized = false
     private val initLock = Any()
+
+    internal val isInitialized: Boolean
+        get() = pdfBoxInitialized
 
     private val fontBytesCache = ConcurrentHashMap<String, ByteArray>()
     private const val MAX_CACHED_FONT_MAPS = 16
@@ -139,20 +147,118 @@ internal object PdfBoxEngineRuntime {
         crossinline block: (PDDocument, File) -> T
     ): T = withSeekablePdfAndScratch(context, pdfUri) { stagedFile, scratchDir ->
         val usage = tempFileUsage(scratchDir)
-        val doc = PdfBoxEngineRuntime.runWithJpxCodecGuard {
+        val doc = runWithJpxCodecGuard {
             try {
                 if (!password.isNullOrEmpty()) {
                     PDDocument.load(stagedFile, password, usage)
                 } else {
                     PDDocument.load(stagedFile, usage)
                 }
-            } catch (e: com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException) {
+            } catch (e: InvalidPasswordException) {
                 throw PdfPasswordException(e.message ?: "Invalid or missing PDF password", e)
             }
         }
         doc.use { loaded ->
             runWithJpxCodecGuard { block(loaded, scratchDir) }
         }
+    }
+
+    inline fun <T> withLoadedDocumentCredential(
+        context: Context,
+        pdfUri: Uri,
+        credential: PilotPasswordCredential?,
+        crossinline block: (PDDocument, File) -> T
+    ): T = withSeekablePdfAndScratch(context, pdfUri) { stagedFile, scratchDir ->
+        val usage = tempFileUsage(scratchDir)
+        val doc = runWithJpxCodecGuard {
+            try {
+                if (credential != null && !credential.isEmpty) {
+                    credential.useChars { pwChars ->
+                        PDDocument.load(stagedFile, String(pwChars), usage)
+                    }
+                } else {
+                    PDDocument.load(stagedFile, usage)
+                }
+            } catch (e: InvalidPasswordException) {
+                throw PdfPasswordException(e.message ?: "Invalid or missing PDF password", e)
+            }
+        }
+        doc.use { loaded ->
+            runWithJpxCodecGuard { block(loaded, scratchDir) }
+        }
+    }
+
+    fun translatePdfBoxThrowable(
+        throwable: Throwable,
+        passwordWasProvided: Boolean
+    ): PdfOperationError {
+        if (throwable is CancellationException) throw throwable
+
+        val chain = generateSequence(throwable) { it.cause }.toList()
+        if (chain.any { it is CancellationException }) {
+            throw chain.first { it is CancellationException }
+        }
+        if (chain.any { it is InvalidPasswordException || it is PdfPasswordException }) {
+            return if (passwordWasProvided) {
+                PdfOperationError.InvalidPassword
+            } else {
+                PdfOperationError.MissingPassword
+            }
+        }
+        val securityEx = chain.filterIsInstance<SecurityException>().firstOrNull()
+        if (securityEx != null) {
+            return PdfErrorMapper.fromThrowable(securityEx, passwordWasProvided = passwordWasProvided)
+        }
+        if (chain.any { it is FileNotFoundException }) {
+            return PdfOperationError.ProcessingFailure(cause = throwable)
+        }
+        if (chain.any { it is MissingImageReaderException }) {
+            return PdfOperationError.ProcessingFailure(cause = throwable)
+        }
+        val ioEx = chain.firstOrNull { it is IOException && it !is EOFException }
+        if (ioEx != null) {
+            val msg = ioEx.message?.lowercase() ?: ""
+            if (msg.contains("unknown encryption") ||
+                msg.contains("unsupported encryption") ||
+                msg.contains("unsupported security") ||
+                msg.contains("while creating security handler for decryption") ||
+                msg.contains("decryption material is not compatible") ||
+                msg.contains("unknown revision") ||
+                msg.contains("unsupported revision")
+            ) {
+                return PdfOperationError.UnsupportedEncryption
+            }
+            if (msg.contains("failed to create pdfbox scratch") ||
+                msg.contains("no space") ||
+                msg.contains("enospc") ||
+                msg.contains("disk full") ||
+                msg.contains("read-only file system")
+            ) {
+                return PdfOperationError.ProcessingFailure(cause = throwable)
+            }
+            if (msg.contains("missing") ||
+                msg.contains("end-of-file") ||
+                msg.contains("eof") ||
+                msg.contains("header") ||
+                msg.contains("corrupt") ||
+                msg.contains("invalid") ||
+                msg.contains("expected") ||
+                msg.contains("trailer") ||
+                msg.contains("xref") ||
+                msg.contains("object") ||
+                msg.contains("stream") ||
+                msg.contains("pdf") ||
+                msg.contains("parse") ||
+                msg.contains("flate") ||
+                msg.contains("page tree") ||
+                msg.contains("dictionary") ||
+                msg.contains("catalog")
+            ) {
+                return PdfOperationError.CorruptedDocument
+            }
+            return PdfErrorMapper.fromThrowable(throwable, passwordWasProvided = passwordWasProvided)
+        }
+        return PdfErrorMapper.fromThrowable(throwable, passwordWasProvided = passwordWasProvided)
     }
 
     inline fun <T> withScratchOutput(

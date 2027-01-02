@@ -23,6 +23,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import com.example.screens.FlippToolCatalog
 import com.example.screens.RootTab
 import com.example.ui.theme.FlippMotion
@@ -129,8 +131,36 @@ class FlippNavigationViewModel(
     private val savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
+    private class DestinationViewModelStoreOwner : ViewModelStoreOwner {
+        private val store = ViewModelStore()
+        override val viewModelStore: ViewModelStore get() = store
+        fun clear() {
+            store.clear()
+        }
+    }
+
+    private val destinationStoresLock = Any()
+    private val destinationStores = mutableMapOf<String, DestinationViewModelStoreOwner>()
+
     private val _uiState = MutableStateFlow(restoreInitialState())
     val uiState: StateFlow<FlippNavigationUiState> = _uiState.asStateFlow()
+
+    fun getOrCreateDestinationStoreOwner(screenKey: String): ViewModelStoreOwner =
+        synchronized(destinationStoresLock) {
+            destinationStores.getOrPut(screenKey) { DestinationViewModelStoreOwner() }
+        }
+
+    fun peekDestinationViewModelStoreOwnerForTest(screenKey: String): ViewModelStoreOwner? =
+        synchronized(destinationStoresLock) {
+            destinationStores[screenKey]
+        }
+
+    private fun clearDestinationStore(screenKey: String) {
+        val removed = synchronized(destinationStoresLock) {
+            destinationStores.remove(screenKey)
+        }
+        removed?.clear()
+    }
 
     private fun restoreInitialState(): FlippNavigationUiState {
         val tabName = savedStateHandle.get<String>(STATE_SELECTED_TAB)
@@ -209,6 +239,7 @@ class FlippNavigationViewModel(
             ).also(::persistState)
         }
         if (clearedKeys.isNotEmpty()) {
+            clearedKeys.forEach(::clearDestinationStore)
             onClearClosedTools(clearedKeys)
         }
     }
@@ -257,6 +288,7 @@ class FlippNavigationViewModel(
             ).also(::persistState)
         }
         if (replacingSameToolWithDifferentUri) {
+            clearDestinationStore(screenKey)
             onClearClosedTools(listOf(screenKey))
         }
     }
@@ -313,8 +345,19 @@ class FlippNavigationViewModel(
                 else -> current
             }
         }
-        closedKey?.let(onToolClosed)
+        closedKey?.let { key ->
+            clearDestinationStore(key)
+            onToolClosed(key)
+        }
         return handled
+    }
+
+    override fun onCleared() {
+        val owners = synchronized(destinationStoresLock) {
+            destinationStores.values.toList().also { destinationStores.clear() }
+        }
+        owners.forEach { it.clear() }
+        super.onCleared()
     }
 
     private companion object {

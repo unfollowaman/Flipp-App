@@ -34,11 +34,15 @@ import kotlin.math.abs
  */
 internal object PdfBoxContentStreamRewriter {
 
+    private const val MAX_FORM_DEPTH = 32
+
     data class StreamRewriteStats(
         val textOperatorsAffected: Int = 0,
         val glyphsRemoved: Int = 0,
         val vectorPathsRemoved: Int = 0,
-        val modified: Boolean = false
+        val modified: Boolean = false,
+        val unparseableFontEncountered: Boolean = false,
+        val incompleteFormTraversal: Boolean = false
     )
 
     private data class ParsedOp(
@@ -91,17 +95,9 @@ internal object PdfBoxContentStreamRewriter {
         val tokens = parser.tokens
         val ops = groupTokensIntoOps(tokens)
 
-        val resources = page.resources ?: PDResources().also { page.resources = it }
-        // Shallow-isolate /Resources -> /XObject dictionary on this page before any Form XObject replacement
-        // so removing/replacing a redacted Form XObject never corrupts other pages sharing resources.
-        resources.cosObject.getCOSDictionary(COSName.XOBJECT)?.let { origXObjDict ->
-            val isolatedXObjDict = COSDictionary()
-            for (entry in origXObjDict.entrySet()) {
-                isolatedXObjDict.setItem(entry.key, entry.value)
-            }
-            resources.cosObject.setItem(COSName.XOBJECT, isolatedXObjDict)
-        }
+        val resources = isolateResources(page.resources ?: PDResources()).also { page.resources = it }
         val rewrittenFormCache = mutableMapOf<COSName, Pair<COSName, PDFormXObject>>()
+        val activeFormStreams = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<COSStream, Boolean>())
 
         val result = rewriteOperatorSequence(
             doc = doc,
@@ -111,7 +107,9 @@ internal object PdfBoxContentStreamRewriter {
             initialCtm = Matrix(),
             removalRects = normalizedRemovals,
             stripInteriorPathsRects = normalizedPathRemovals,
-            rewrittenFormCache = rewrittenFormCache
+            rewrittenFormCache = rewrittenFormCache,
+            activeFormStreams = activeFormStreams,
+            depth = 0
         )
 
         if (!result.stats.modified) {
@@ -137,6 +135,21 @@ internal object PdfBoxContentStreamRewriter {
         val stats: StreamRewriteStats
     )
 
+    private fun isolateResources(source: PDResources): PDResources {
+        val copyDict = COSDictionary()
+        for (entry in source.cosObject.entrySet()) {
+            copyDict.setItem(entry.key, entry.value)
+        }
+        source.cosObject.getCOSDictionary(COSName.XOBJECT)?.let { origXObjDict ->
+            val isolatedXObjDict = COSDictionary()
+            for (entry in origXObjDict.entrySet()) {
+                isolatedXObjDict.setItem(entry.key, entry.value)
+            }
+            copyDict.setItem(COSName.XOBJECT, isolatedXObjDict)
+        }
+        return PDResources(copyDict)
+    }
+
     private fun rewriteOperatorSequence(
         doc: PDDocument,
         ops: List<ParsedOp>,
@@ -146,6 +159,7 @@ internal object PdfBoxContentStreamRewriter {
         removalRects: List<PdfNormalizedRect>,
         stripInteriorPathsRects: List<PdfNormalizedRect>,
         rewrittenFormCache: MutableMap<COSName, Pair<COSName, PDFormXObject>>? = null,
+        activeFormStreams: MutableSet<COSStream> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap()),
         depth: Int = 0
     ): RewriteResult {
         val stateStack = ArrayDeque<GraphicsState>()
@@ -167,6 +181,8 @@ internal object PdfBoxContentStreamRewriter {
         var glyphsRemoved = 0
         var pathsRemoved = 0
         var modified = false
+        var unparseableFontEncountered = false
+        var incompleteFormTraversal = false
 
         fun flushPathOps(paintOp: ParsedOp, isPaintStrokeOrFill: Boolean) {
             if (!isPaintStrokeOrFill || pathOpsBuffer.isEmpty() || stripInteriorPathsRects.isEmpty() || pathPointsPdf.isEmpty()) {
@@ -391,48 +407,63 @@ internal object PdfBoxContentStreamRewriter {
                 }
                 "Do" -> {
                     val xObjName = operands.firstOrNull() as? COSName
-                    if (xObjName != null && resources != null && depth < 4) {
+                    if (xObjName != null && resources != null) {
                         val xo = runCatching { resources.getXObject(xObjName) }.getOrNull()
                         if (xo is PDFormXObject) {
-                            val formCtm = (xo.matrix ?: Matrix()).multiply(state.ctm)
-                            val cached = rewrittenFormCache?.get(xObjName)
-                            if (cached != null) {
-                                replacedFormNames += xObjName
-                                modified = true
-                                outOps += ParsedOp(listOf(cached.first), item.operator)
-                                continue
+                            if (depth >= MAX_FORM_DEPTH || !activeFormStreams.add(xo.cosObject)) {
+                                incompleteFormTraversal = true
+                                keptFormCalls += xObjName
                             } else {
-                                val formParser = PDFStreamParser(xo)
-                                formParser.parse()
-                                val formOps = groupTokensIntoOps(formParser.tokens)
-                                val nestedReplacedCache = mutableMapOf<COSName, Pair<COSName, PDFormXObject>>()
-                                val formRes = xo.resources ?: resources
-                                val formResult = rewriteOperatorSequence(
-                                    doc = doc,
-                                    ops = formOps,
-                                    resources = formRes,
-                                    geometry = geometry,
-                                    initialCtm = formCtm,
-                                    removalRects = removalRects,
-                                    stripInteriorPathsRects = stripInteriorPathsRects,
-                                    rewrittenFormCache = nestedReplacedCache,
-                                    depth = depth + 1
-                                )
-                                if (formResult.stats.modified) {
-                                    // Clone Form XObject so shared resources on other pages aren't broken
-                                    val clonedForm = cloneFormXObject(doc, xo, formResult.ops)
-                                    val uniqueName = COSName.getPDFName("${xObjName.name}_ed_${System.nanoTime()}")
-                                    resources.put(uniqueName, clonedForm)
-                                    rewrittenFormCache?.put(xObjName, uniqueName to clonedForm)
-                                    replacedFormNames += xObjName
-                                    textOpsAffected += formResult.stats.textOperatorsAffected
-                                    glyphsRemoved += formResult.stats.glyphsRemoved
-                                    pathsRemoved += formResult.stats.vectorPathsRemoved
-                                    modified = true
-                                    outOps += ParsedOp(listOf(uniqueName), item.operator)
-                                    continue
-                                } else {
-                                    keptFormCalls += xObjName
+                                try {
+                                    val formCtm = (xo.matrix ?: Matrix()).multiply(state.ctm)
+                                    val cached = rewrittenFormCache?.get(xObjName)
+                                    if (cached != null) {
+                                        replacedFormNames += xObjName
+                                        modified = true
+                                        outOps += ParsedOp(listOf(cached.first), item.operator)
+                                        continue
+                                    } else {
+                                        val formParser = PDFStreamParser(xo)
+                                        formParser.parse()
+                                        val formOps = groupTokensIntoOps(formParser.tokens)
+                                        val nestedReplacedCache = mutableMapOf<COSName, Pair<COSName, PDFormXObject>>()
+                                        val isolatedFormRes = isolateResources(xo.resources ?: resources)
+                                        val formResult = rewriteOperatorSequence(
+                                            doc = doc,
+                                            ops = formOps,
+                                            resources = isolatedFormRes,
+                                            geometry = geometry,
+                                            initialCtm = formCtm,
+                                            removalRects = removalRects,
+                                            stripInteriorPathsRects = stripInteriorPathsRects,
+                                            rewrittenFormCache = nestedReplacedCache,
+                                            activeFormStreams = activeFormStreams,
+                                            depth = depth + 1
+                                        )
+                                        if (formResult.stats.unparseableFontEncountered) {
+                                            unparseableFontEncountered = true
+                                        }
+                                        if (formResult.stats.incompleteFormTraversal) {
+                                            incompleteFormTraversal = true
+                                        }
+                                        if (formResult.stats.modified) {
+                                            val clonedForm = cloneFormXObject(doc, xo, formResult.ops, isolatedFormRes)
+                                            val uniqueName = COSName.getPDFName("${xObjName.name}_ed_${System.nanoTime()}")
+                                            resources.put(uniqueName, clonedForm)
+                                            rewrittenFormCache?.put(xObjName, uniqueName to clonedForm)
+                                            replacedFormNames += xObjName
+                                            textOpsAffected += formResult.stats.textOperatorsAffected
+                                            glyphsRemoved += formResult.stats.glyphsRemoved
+                                            pathsRemoved += formResult.stats.vectorPathsRemoved
+                                            modified = true
+                                            outOps += ParsedOp(listOf(uniqueName), item.operator)
+                                            continue
+                                        } else {
+                                            keptFormCalls += xObjName
+                                        }
+                                    }
+                                } finally {
+                                    activeFormStreams.remove(xo.cosObject)
                                 }
                             }
                         } else {
@@ -475,6 +506,9 @@ internal object PdfBoxContentStreamRewriter {
                         geometry = geometry,
                         removalRects = removalRects
                     )
+                    if (rewritten.unparseableFont) {
+                        unparseableFontEncountered = true
+                    }
 
                     if (!rewritten.anyRemoved) {
                         if (opName == "'" || opName == "\"") {
@@ -531,7 +565,9 @@ internal object PdfBoxContentStreamRewriter {
                 textOperatorsAffected = textOpsAffected,
                 glyphsRemoved = glyphsRemoved,
                 vectorPathsRemoved = pathsRemoved,
-                modified = modified
+                modified = modified,
+                unparseableFontEncountered = unparseableFontEncountered,
+                incompleteFormTraversal = incompleteFormTraversal
             )
         )
     }
@@ -540,7 +576,8 @@ internal object PdfBoxContentStreamRewriter {
         val anyRemoved: Boolean,
         val removedGlyphCount: Int,
         val replacementTjArray: COSArray?,
-        val totalDisplacementX: Float
+        val totalDisplacementX: Float,
+        val unparseableFont: Boolean = false
     )
 
     private fun filterTextOperator(
@@ -567,6 +604,7 @@ internal object PdfBoxContentStreamRewriter {
         var anyRemoved = false
         var removedCount = 0
         var totalTextAdvanceX = 0f
+        var unparseableFont = false
 
         fun flushPendingText() {
             if (pendingSurvivingBytes.size() > 0) {
@@ -592,12 +630,13 @@ internal object PdfBoxContentStreamRewriter {
                 is COSString -> {
                     val bytes = el.bytes
                     if (font == null) {
-                        // Without font info, check current text origin against removal boxes
-                        val origin = transformToVisualPoint(state, geometry, 0f, 0f)
-                        val probe = PdfNormalizedRect(origin.x, origin.y - 0.01f, origin.x + 0.02f, origin.y + 0.01f)
-                        if (removalRects.any { it.intersects(probe, tolerance = 0.004f) }) {
+                        unparseableFont = true
+                        val estWidth = (bytes.size.coerceAtLeast(1) * (fontSize * 0.55f + state.charSpacing)) * hScale
+                        val fallbackBox = computeGlyphNormalizedBox(state, geometry, estWidth, fontSize)
+                        if (removalRects.any { it.intersects(fallbackBox, tolerance = 0.005f) }) {
                             anyRemoved = true
                             removedCount += bytes.size
+                            pendingNegativeKerningEm -= (estWidth / (fontSize * hScale)) * 1000f
                         } else {
                             if (abs(pendingNegativeKerningEm) > 0.5f) {
                                 outArray.add(COSFloat(pendingNegativeKerningEm))
@@ -605,6 +644,8 @@ internal object PdfBoxContentStreamRewriter {
                             }
                             outArray.add(el)
                         }
+                        state.textMatrix = Matrix.getTranslateInstance(estWidth, 0f).multiply(state.textMatrix)
+                        totalTextAdvanceX += estWidth
                         continue
                     }
 
@@ -661,7 +702,8 @@ internal object PdfBoxContentStreamRewriter {
             anyRemoved = anyRemoved,
             removedGlyphCount = removedCount,
             replacementTjArray = if (hasSurvivingText) outArray else null,
-            totalDisplacementX = totalTextAdvanceX
+            totalDisplacementX = totalTextAdvanceX,
+            unparseableFont = unparseableFont
         )
     }
 
@@ -735,16 +777,20 @@ internal object PdfBoxContentStreamRewriter {
                     state.textMatrix = Matrix.getTranslateInstance(tx, 0f).multiply(state.textMatrix)
                 }
                 is COSString -> {
-                    if (font == null) continue
-                    val bais = ByteArrayInputStream(el.bytes)
-                    while (bais.available() > 0) {
-                        val before = bais.available()
-                        val code = runCatching { font.readCode(bais) }.getOrNull() ?: break
-                        val len = before - bais.available()
-                        val w1000 = runCatching { font.getWidth(code) }.getOrElse { 500f }
-                        val wordExtra = if (len == 1 && code == 32) state.wordSpacing else 0f
-                        val tx = ((w1000 / 1000f) * fontSize + state.charSpacing + wordExtra) * hScale
-                        state.textMatrix = Matrix.getTranslateInstance(tx, 0f).multiply(state.textMatrix)
+                    if (font == null) {
+                        val estWidth = (el.bytes.size.coerceAtLeast(1) * (fontSize * 0.55f + state.charSpacing)) * hScale
+                        state.textMatrix = Matrix.getTranslateInstance(estWidth, 0f).multiply(state.textMatrix)
+                    } else {
+                        val bais = ByteArrayInputStream(el.bytes)
+                        while (bais.available() > 0) {
+                            val before = bais.available()
+                            val code = runCatching { font.readCode(bais) }.getOrNull() ?: break
+                            val len = before - bais.available()
+                            val w1000 = runCatching { font.getWidth(code) }.getOrElse { 500f }
+                            val wordExtra = if (len == 1 && code == 32) state.wordSpacing else 0f
+                            val tx = ((w1000 / 1000f) * fontSize + state.charSpacing + wordExtra) * hScale
+                            state.textMatrix = Matrix.getTranslateInstance(tx, 0f).multiply(state.textMatrix)
+                        }
                     }
                 }
             }
@@ -772,7 +818,8 @@ internal object PdfBoxContentStreamRewriter {
     private fun cloneFormXObject(
         doc: PDDocument,
         source: PDFormXObject,
-        rewrittenOps: List<ParsedOp>
+        rewrittenOps: List<ParsedOp>,
+        isolatedResources: PDResources? = null
     ): PDFormXObject {
         val stream = PDStream(doc)
         stream.createOutputStream(COSName.FLATE_DECODE).use { os ->
@@ -786,7 +833,8 @@ internal object PdfBoxContentStreamRewriter {
         val srcDict = source.cosObject
         clone.cosObject.setItem(COSName.BBOX, srcDict.getItem(COSName.BBOX))
         clone.cosObject.setItem(COSName.MATRIX, srcDict.getItem(COSName.MATRIX))
-        source.resources?.let { clone.resources = it }
+        val resToAttach = isolatedResources ?: source.resources
+        resToAttach?.let { clone.resources = it }
         return clone
     }
 

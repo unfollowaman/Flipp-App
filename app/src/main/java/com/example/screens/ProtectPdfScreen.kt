@@ -236,20 +236,25 @@ fun ProtectPdfScreen(
             detail = "Opening PDF..."
         )
 
-        workflow.launchWork { runToken ->
+        val credential = com.example.pdfengine.PilotPasswordCredential.fromCharArray(currentPassword.toCharArray())
+        workflow.launchWork(
+            onCancel = { credential.close() }
+        ) { runToken ->
             val reportProgress = progressController.createThrottledDispatcher(workflow.scope) {
                 workflow.isCurrentRun(runToken) && stage == 3
             }
             try {
-                val artifact = workflow.runInterruptibleIo {
-                    ScratchFileManager.createArtifact(context.cacheDir, "protected_pdf_", ".pdf") { fos ->
-                        PdfUtils.protectPdf(
-                            context = context,
-                            pdfUri = uri,
-                            password = currentPassword,
-                            outputStream = fos,
-                            onProgress = reportProgress
-                        )
+                val artifact = credential.use { activeCredential ->
+                    workflow.runInterruptibleIo {
+                        ScratchFileManager.createArtifact(context.cacheDir, "protected_pdf_", ".pdf") { fos ->
+                            PdfUtils.protectPdf(
+                                context = context,
+                                pdfUri = uri,
+                                credential = activeCredential,
+                                outputStream = fos,
+                                onProgress = reportProgress
+                            )
+                        }
                     }
                 }
                 if (!workflow.isCurrentRun(runToken)) {

@@ -2,36 +2,24 @@ package com.example.pdfengine
 
 import android.content.Context
 import android.net.Uri
-import com.example.PdfErrorMapper
 import com.example.PdfOperationError
-import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
-import com.tom_roush.pdfbox.cos.COSName
-import com.tom_roush.pdfbox.filter.MissingImageReaderException
-import com.tom_roush.pdfbox.io.MemoryUsageSetting
+import com.example.ScratchFileManager
 import com.tom_roush.pdfbox.pdmodel.PDDocument
-import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
-import com.tom_roush.pdfbox.pdmodel.encryption.PDEncryption
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.CancellationException
+import java.io.BufferedOutputStream
 import java.io.EOFException
-import java.io.File
-import java.io.FileInputStream
 import java.io.FileNotFoundException
-import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
-import java.util.UUID
 
 /**
  * Production inspection, text extraction, and decryption adapter for
  * `com.tom-roush:pdfbox-android:2.0.27.0` (Apache-2.0) and Bouncy Castle 1.87.
  *
- * Safety & design notes:
- * - Lazy initialization via `PDFBoxResourceLoader.init()`.
- * - Temp-file-backed scratch paging (`MemoryUsageSetting.setupTempFileOnly`) and staged output
- *   in UUID-isolated cache directories cleaned unconditionally in `finally`.
- * - Never logs document contents, filenames, URIs, or passwords.
- * - Always rethrows [CancellationException].
+ * Delegates initialization, JPX codec error translation, scratch directory ownership,
+ * and encryption metadata classification directly to [PdfBoxEngineRuntime],
+ * [ScratchFileManager], and [PdfBoxSecurityAndInspection].
  */
 class PdfBoxProductionAdapter(
     private val scratchSubdirName: String = DEFAULT_SCRATCH_SUBDIR
@@ -39,135 +27,9 @@ class PdfBoxProductionAdapter(
 
     override val backend: ProductionPdfBackend = ProductionPdfBackend.PDFBOX_ANDROID
 
-    @Volatile
-    private var initialized = false
-
-    /** Exposed for tests verifying lazy zero-overhead startup when the pilot flag is false. */
+    /** Exposed for tests verifying lazy zero-overhead startup before first PDFBox call. */
     internal val isInitialized: Boolean
-        get() = initialized
-
-    private fun ensureInitialized(context: Context) {
-        if (!initialized) {
-            synchronized(this) {
-                if (!initialized) {
-                    PDFBoxResourceLoader.init(context.applicationContext)
-                    initialized = true
-                }
-            }
-        }
-    }
-
-    private fun createOperationDir(context: Context): File {
-        val root = File(context.cacheDir, scratchSubdirName)
-        val dir = File(root, "op_${UUID.randomUUID()}")
-        if (!dir.mkdirs() && !dir.isDirectory) {
-            throw IOException("Failed to create PDFBox scratch directory")
-        }
-        return dir
-    }
-
-    private fun copyUriToTempFile(context: Context, pdfUri: Uri, opDir: File): File {
-        val inputStream = context.contentResolver.openInputStream(pdfUri)
-            ?: throw EOFException("PDF input stream unavailable")
-        val target = File(opDir, "input.pdf")
-        var totalBytes = 0L
-        inputStream.use { input ->
-            FileOutputStream(target).buffered().use { output ->
-                val buffer = ByteArray(COPY_BUFFER_BYTES)
-                while (true) {
-                    if (Thread.currentThread().isInterrupted) {
-                        throw CancellationException("PDF input copy interrupted")
-                    }
-                    val read = input.read(buffer)
-                    if (read <= 0) break
-                    output.write(buffer, 0, read)
-                    totalBytes += read
-                }
-                output.flush()
-            }
-        }
-        if (totalBytes <= 0L) {
-            throw EOFException("PDF input is empty")
-        }
-        return target
-    }
-
-    private fun translatePdfBoxThrowable(
-        throwable: Throwable,
-        passwordWasProvided: Boolean
-    ): PdfOperationError {
-        if (throwable is CancellationException) throw throwable
-
-        val chain = generateSequence(throwable) { it.cause }.toList()
-        if (chain.any { it is CancellationException }) {
-            throw chain.first { it is CancellationException }
-        }
-        if (chain.any { it is InvalidPasswordException }) {
-            return if (passwordWasProvided) {
-                PdfOperationError.InvalidPassword
-            } else {
-                PdfOperationError.MissingPassword
-            }
-        }
-        // Check SecurityException before generic IOException so wrapped SAF permission denials
-        // map to PermissionDenied instead of CorruptedDocument.
-        val securityEx = chain.filterIsInstance<SecurityException>().firstOrNull()
-        if (securityEx != null) {
-            return PdfErrorMapper.fromThrowable(securityEx, passwordWasProvided = passwordWasProvided)
-        }
-        // Missing files or unavailable URIs are I/O failures, not corrupted PDF payloads.
-        if (chain.any { it is FileNotFoundException }) {
-            return PdfOperationError.ProcessingFailure(cause = throwable)
-        }
-        // Check missing image/JPX codec before CorruptedDocument keyword heuristics (e.g. "missing").
-        if (chain.any { it is MissingImageReaderException }) {
-            return PdfOperationError.ProcessingFailure(cause = throwable)
-        }
-        val ioEx = chain.firstOrNull { it is IOException && it !is EOFException }
-        if (ioEx != null) {
-            val msg = ioEx.message?.lowercase() ?: ""
-            if (msg.contains("unknown encryption") ||
-                msg.contains("unsupported encryption") ||
-                msg.contains("unsupported security") ||
-                msg.contains("while creating security handler for decryption") ||
-                msg.contains("decryption material is not compatible") ||
-                msg.contains("unknown revision") ||
-                msg.contains("unsupported revision")
-            ) {
-                return PdfOperationError.UnsupportedEncryption
-            }
-            if (msg.contains("failed to create pdfbox scratch") ||
-                msg.contains("no space") ||
-                msg.contains("enospc") ||
-                msg.contains("disk full") ||
-                msg.contains("read-only file system")
-            ) {
-                return PdfOperationError.ProcessingFailure(cause = throwable)
-            }
-            if (msg.contains("missing") ||
-                msg.contains("end-of-file") ||
-                msg.contains("eof") ||
-                msg.contains("header") ||
-                msg.contains("corrupt") ||
-                msg.contains("invalid") ||
-                msg.contains("expected") ||
-                msg.contains("trailer") ||
-                msg.contains("xref") ||
-                msg.contains("object") ||
-                msg.contains("stream") ||
-                msg.contains("pdf") ||
-                msg.contains("parse") ||
-                msg.contains("flate") ||
-                msg.contains("page tree") ||
-                msg.contains("dictionary") ||
-                msg.contains("catalog")
-            ) {
-                return PdfOperationError.CorruptedDocument
-            }
-            return PdfErrorMapper.fromThrowable(throwable, passwordWasProvided = passwordWasProvided)
-        }
-        return PdfErrorMapper.fromThrowable(throwable, passwordWasProvided = passwordWasProvided)
-    }
+        get() = PdfBoxEngineRuntime.isInitialized
 
     private fun safeMetadataField(getter: () -> String?): String? = try {
         getter()?.trim()?.takeIf { it.isNotEmpty() }
@@ -184,29 +46,46 @@ class PdfBoxProductionAdapter(
         block: (PDDocument) -> T
     ): ProductionPdfResult<T> {
         val passwordProvided = password != null && !password.isEmpty
-        var opDir: File? = null
+        val operation = try {
+            ScratchFileManager.beginOperation(context.cacheDir, scratchSubdirName)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return ProductionPdfResult.Failure(
+                PdfBoxEngineRuntime.translatePdfBoxThrowable(e, passwordWasProvided = passwordProvided),
+                backend
+            )
+        }
         return try {
-            opDir = createOperationDir(context)
-            // Separate SAF URI / source stream failures from PDF parsing failures so ContentResolver
-            // SecurityException maps to PermissionDenied and provider IOExceptions map to ProcessingFailure.
+            PdfBoxEngineRuntime.checkNotInterrupted("PDF operation interrupted before staging input")
             val inputFile = try {
-                copyUriToTempFile(context, pdfUri, opDir)
+                val inputStream = context.contentResolver.openInputStream(pdfUri)
+                    ?: throw EOFException("PDF input stream unavailable")
+                val target = operation.createTempFile("pilot_in_", ".pdf")
+                val copied = inputStream.use { input ->
+                    operation.openOutputStream(target).use { out ->
+                        PdfBoxEngineRuntime.copyStreamInterruptibly(input, out)
+                    }
+                }
+                if (copied <= 0L) throw EOFException("PDF input is empty")
+                target
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: SecurityException) {
+            } catch (_: SecurityException) {
                 return ProductionPdfResult.Failure(PdfOperationError.PermissionDenied, backend)
             } catch (e: FileNotFoundException) {
                 return ProductionPdfResult.Failure(PdfOperationError.ProcessingFailure(cause = e), backend)
-            } catch (e: EOFException) {
+            } catch (_: EOFException) {
                 return ProductionPdfResult.Failure(PdfOperationError.CorruptedDocument, backend)
             } catch (e: IOException) {
                 return ProductionPdfResult.Failure(PdfOperationError.ProcessingFailure(cause = e), backend)
             }
-            ensureInitialized(context)
-            val scratchDir = File(opDir, "pages").apply { mkdirs() }
-            val usage = MemoryUsageSetting.setupTempFileOnly().setTempDir(scratchDir)
 
-            val doc = runWithJpxCodecGuard {
+            PdfBoxEngineRuntime.ensureInitialized(context)
+            val scratchDir = operation.createSubdirectory("pages")
+            val usage = PdfBoxEngineRuntime.tempFileUsage(scratchDir)
+
+            val doc = PdfBoxEngineRuntime.runWithJpxCodecGuard {
                 if (password != null && !password.isEmpty) {
                     password.useChars { pwChars ->
                         PDDocument.load(inputFile, String(pwChars), usage)
@@ -216,49 +95,23 @@ class PdfBoxProductionAdapter(
                 }
             }
             doc.use { loaded ->
-                val result = runWithJpxCodecGuard { block(loaded) }
+                val result = PdfBoxEngineRuntime.runWithJpxCodecGuard { block(loaded) }
                 ProductionPdfResult.Success(result, backend)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             ProductionPdfResult.Failure(
-                error = translatePdfBoxThrowable(e, passwordWasProvided = passwordProvided),
+                error = PdfBoxEngineRuntime.translatePdfBoxThrowable(e, passwordWasProvided = passwordProvided),
                 backend = backend
             )
         } finally {
-            opDir?.deleteRecursively()
+            operation.close()
         }
     }
 
-    private fun isJpxMissingClassError(error: NoClassDefFoundError): Boolean {
-        val msg = error.message.orEmpty()
-        if (msg.contains("com/gemalto/jp2/JP2Decoder") ||
-            msg.contains("com.gemalto.jp2.JP2Decoder") ||
-            msg.contains("com/gemalto/jp2/JP2Encoder") ||
-            msg.contains("com.gemalto.jp2.JP2Encoder") ||
-            msg.contains("com/tom_roush/pdfbox/filter/JPXFilter") ||
-            msg.contains("com.tom_roush.pdfbox.filter.JPXFilter")
-        ) {
-            return true
-        }
-        return error.stackTrace.any { frame ->
-            frame.className == "com.tom_roush.pdfbox.filter.JPXFilter"
-        }
-    }
-
-    internal fun <T> runWithJpxCodecGuard(block: () -> T): T = try {
-        block()
-    } catch (e: NoClassDefFoundError) {
-        if (isJpxMissingClassError(e)) {
-            val translated = MissingImageReaderException(
-                "JPEG 2000 (JPXDecode) codec is unavailable in this build."
-            )
-            translated.initCause(e)
-            throw translated
-        }
-        throw e
-    }
+    internal fun <T> runWithJpxCodecGuard(block: () -> T): T =
+        PdfBoxEngineRuntime.runWithJpxCodecGuard(block)
 
     override fun inspectMetadata(
         context: Context,
@@ -320,84 +173,13 @@ class PdfBoxProductionAdapter(
             PDFTextStripper().getText(doc).trim()
         }
 
-    private fun resolveCryptFilterMethod(enc: PDEncryption, filterName: COSName?): String? {
-        if (filterName == null) return null
-        return try {
-            enc.getCryptFilterDictionary(filterName)?.cryptFilterMethod?.name
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun readEncryptionInfo(doc: PDDocument): PdfEncryptionInfo {
-        val isEncrypted = doc.isEncrypted
-        val enc = if (isEncrypted) {
-            try {
-                doc.encryption
-            } catch (_: Exception) {
-                null
-            }
-        } else {
-            null
-        }
-        val filter = enc?.filter
-        val version = enc?.version
-        val revision = enc?.revision
-        val keyLengthBits = enc?.length?.takeIf { it > 0 } ?: when (version) {
-            1 -> 40
-            2 -> 128
-            5 -> 256
-            else -> null
-        }
-        val streamCryptoFilter = enc?.let { resolveCryptFilterMethod(it, it.streamFilterName) }
-        val stringCryptoFilter = enc?.let { resolveCryptFilterMethod(it, it.stringFilterName) }
-        val scheme = classifyEncryptionScheme(
-            isEncrypted = isEncrypted,
-            filter = filter,
-            version = version,
-            revision = revision,
-            keyLengthBits = keyLengthBits,
-            streamCryptoFilter = streamCryptoFilter,
-            stringCryptoFilter = stringCryptoFilter
-        )
-        val permissions = if (isEncrypted) {
-            val access = doc.currentAccessPermission
-            if (access != null) {
-                PdfPermissionSnapshot(
-                    isOwnerAuthenticated = access.isOwnerPermission,
-                    canPrint = access.canPrint(),
-                    canExtractContent = access.canExtractContent(),
-                    canExtractForAccessibility = access.canExtractForAccessibility(),
-                    canModify = access.canModify(),
-                    canModifyAnnotations = access.canModifyAnnotations()
-                )
-            } else {
-                null
-            }
-        } else {
-            null
-        }
-        return PdfEncryptionInfo(
-            backend = backend,
-            isEncrypted = isEncrypted,
-            scheme = scheme,
-            filter = filter,
-            version = version,
-            revision = revision,
-            keyLengthBits = keyLengthBits,
-            streamCryptoFilter = streamCryptoFilter,
-            stringCryptoFilter = stringCryptoFilter,
-            permissions = permissions
-        )
-    }
-
     override fun inspectEncryption(
         context: Context,
         pdfUri: Uri,
         password: PilotPasswordCredential?
     ): ProductionPdfResult<PdfEncryptionInfo> =
         withLoadedDocument(context, pdfUri, password) { doc ->
-            readEncryptionInfo(doc)
+            PdfBoxSecurityAndInspection.inspectEncryption(doc)
         }
 
     override fun unlockPdf(
@@ -407,134 +189,50 @@ class PdfBoxProductionAdapter(
         outputStream: OutputStream
     ): ProductionPdfResult<PdfUnlockReport> {
         val passwordProvided = password != null && !password.isEmpty
-        var opDir: File? = null
-        return try {
-            if (Thread.currentThread().isInterrupted) {
-                throw CancellationException("PDF unlock interrupted before staging input")
+        var unlockReport: PdfUnlockReport? = null
+        val loadResult = withLoadedDocument(context, pdfUri, password) { loaded ->
+            PdfBoxEngineRuntime.checkNotInterrupted("PDF unlock interrupted before saving")
+            val info = PdfBoxSecurityAndInspection.inspectEncryption(loaded)
+            if (loaded.isEncrypted && info.permissions?.isOwnerAuthenticated != true) {
+                throw PdfPasswordException(
+                    if (passwordProvided) "Owner password required to unlock PDF" else "Password required"
+                )
             }
-            opDir = createOperationDir(context)
-            val inputFile = try {
-                copyUriToTempFile(context, pdfUri, opDir)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: SecurityException) {
-                return ProductionPdfResult.Failure(PdfOperationError.PermissionDenied, backend)
-            } catch (e: FileNotFoundException) {
-                return ProductionPdfResult.Failure(PdfOperationError.ProcessingFailure(cause = e), backend)
-            } catch (_: EOFException) {
-                return ProductionPdfResult.Failure(PdfOperationError.CorruptedDocument, backend)
-            } catch (e: IOException) {
-                return ProductionPdfResult.Failure(PdfOperationError.ProcessingFailure(cause = e), backend)
-            }
-
-            if (Thread.currentThread().isInterrupted) {
-                throw CancellationException("PDF unlock interrupted before loading PDF")
-            }
-            ensureInitialized(context)
-            val scratchDir = File(opDir, "pages").apply { mkdirs() }
-            val usage = MemoryUsageSetting.setupTempFileOnly().setTempDir(scratchDir)
-
-            val doc = runWithJpxCodecGuard {
-                if (password != null && !password.isEmpty) {
-                    password.useChars { pwChars ->
-                        // PdfBox 2.0.27 requires immutable java.lang.String; lifetime is minimized here.
-                        PDDocument.load(inputFile, String(pwChars), usage)
-                    }
-                } else {
-                    PDDocument.load(inputFile, usage)
-                }
-            }
-
-            val outFile = File(opDir, "unlocked.pdf")
-            val encryptionInfo = doc.use { loaded ->
-                if (Thread.currentThread().isInterrupted) {
-                    throw CancellationException("PDF unlock interrupted before saving")
-                }
-                val info = readEncryptionInfo(loaded)
-                // Match iTextG (unethicalreading == false): reject unlocking when authenticated
-                // only with a user or empty-user password while an owner lock is present.
-                if (loaded.isEncrypted && info.permissions?.isOwnerAuthenticated != true) {
-                    return ProductionPdfResult.Failure(
-                        error = if (passwordProvided) {
-                            PdfOperationError.InvalidPassword
-                        } else {
-                            PdfOperationError.MissingPassword
-                        },
-                        backend = backend
-                    )
-                }
-                runWithJpxCodecGuard {
+            val operation = ScratchFileManager.beginOperation(context.cacheDir, scratchSubdirName)
+            try {
+                val outFile = operation.createTempFile("unlocked_", ".pdf")
+                PdfBoxEngineRuntime.runWithJpxCodecGuard {
                     loaded.isAllSecurityToBeRemoved = true
                     loaded.save(outFile)
                 }
-                info
-            }
-
-            if (Thread.currentThread().isInterrupted) {
-                throw CancellationException("PDF unlock interrupted before writing output")
-            }
-            if (!outFile.isFile || outFile.length() <= 0L) {
-                return ProductionPdfResult.Failure(
-                    error = PdfOperationError.ProcessingFailure(
-                        cause = IllegalStateException("Unlocked PDF staging file is missing or empty")
-                    ),
-                    backend = backend
-                )
-            }
-
-            var bytesWritten = 0L
-            try {
-                FileInputStream(outFile).buffered().use { input ->
-                    val bufferedOut = outputStream.buffered()
-                    val buffer = ByteArray(COPY_BUFFER_BYTES)
-                    while (true) {
-                        if (Thread.currentThread().isInterrupted) {
-                            throw CancellationException("PDF unlock interrupted during output write")
-                        }
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        bufferedOut.write(buffer, 0, read)
-                        bytesWritten += read
-                    }
-                    bufferedOut.flush()
+                PdfBoxEngineRuntime.checkNotInterrupted("PDF unlock interrupted before writing output")
+                if (!outFile.isFile || outFile.length() <= 0L) {
+                    throw IllegalStateException("Unlocked PDF staging file is missing or empty")
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                return ProductionPdfResult.Failure(
-                    error = PdfOperationError.ProcessingFailure(cause = e),
-                    backend = backend
-                )
-            }
-
-            if (bytesWritten <= 0L) {
-                return ProductionPdfResult.Failure(
-                    error = PdfOperationError.ProcessingFailure(
-                        cause = IllegalStateException("Zero bytes written for unlocked PDF")
-                    ),
-                    backend = backend
-                )
-            }
-
-            ProductionPdfResult.Success(
-                value = PdfUnlockReport(
+                val bytesWritten = operation.openInputStream(outFile).use { input ->
+                    val bufferedOut = BufferedOutputStream(outputStream, COPY_BUFFER_BYTES)
+                    val written = PdfBoxEngineRuntime.copyStreamInterruptibly(input, bufferedOut)
+                    bufferedOut.flush()
+                    written
+                }
+                if (bytesWritten <= 0L) {
+                    throw IllegalStateException("Zero bytes written for unlocked PDF")
+                }
+                unlockReport = PdfUnlockReport(
                     backend = backend,
                     bytesWritten = bytesWritten,
-                    sourceScheme = encryptionInfo.scheme,
-                    authenticatedAsOwner = encryptionInfo.permissions?.isOwnerAuthenticated,
-                    sourcePermissions = encryptionInfo.permissions
-                ),
-                backend = backend
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            ProductionPdfResult.Failure(
-                error = translatePdfBoxThrowable(e, passwordWasProvided = passwordProvided),
-                backend = backend
-            )
-        } finally {
-            opDir?.deleteRecursively()
+                    sourceScheme = info.scheme,
+                    authenticatedAsOwner = info.permissions?.isOwnerAuthenticated,
+                    sourcePermissions = info.permissions
+                )
+            } finally {
+                operation.close()
+            }
+        }
+        return when (loadResult) {
+            is ProductionPdfResult.Success -> ProductionPdfResult.Success(unlockReport!!, backend)
+            is ProductionPdfResult.Failure -> loadResult
+            is ProductionPdfResult.UnsupportedOperation -> loadResult
         }
     }
 

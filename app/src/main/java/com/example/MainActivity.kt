@@ -51,9 +51,17 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.core.net.toUri
+import androidx.lifecycle.HasDefaultViewModelProviderFactory
+import androidx.lifecycle.SavedStateViewModelFactory
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.savedstate.SavedStateRegistryOwner
 import com.example.intent.IncomingFileRequest
 import com.example.intent.IntentIntakeParser
 import com.example.navigation.ActiveGenieTransition
@@ -481,6 +489,7 @@ fun MainApp(
 
     CompositionLocalProvider(
         LocalRecordSessionFile provides recordSessionFile,
+        LocalToolSessionViewModel provides toolSessionViewModel,
         LocalGenieAnchorRegistry provides genieRegistry
     ) {
         val detailTransition = updateTransition(
@@ -632,11 +641,51 @@ fun MainApp(
                                 .fillMaxSize()
                                 .background(detailSurfaceColor)
                         ) {
-                            CompositionLocalProvider(LocalHostedInFlippNav provides true) {
-                                DetailDestinationContent(
-                                    destination = activeDetail,
-                                    onBack = attemptCloseTopDetail
-                                )
+                            val detailScreenKey = FlippDestination.routeKeyOf(activeDetail)
+                            val baseOwner = remember(detailScreenKey, navViewModel) {
+                                detailScreenKey?.let(navViewModel::getOrCreateDestinationStoreOwner)
+                            }
+                            val parentDefaultOwner = LocalViewModelStoreOwner.current as? HasDefaultViewModelProviderFactory
+                            val parentSavedStateOwner = LocalViewModelStoreOwner.current as? SavedStateRegistryOwner
+                            val app = remember(appContext) { appContext as? android.app.Application }
+                            val scopedOwner = remember(baseOwner, parentDefaultOwner, parentSavedStateOwner, app) {
+                                when {
+                                    baseOwner == null -> null
+                                    parentDefaultOwner != null -> {
+                                        val savedStateFactory = if (app != null && parentSavedStateOwner != null) {
+                                            SavedStateViewModelFactory(app, parentSavedStateOwner, null)
+                                        } else {
+                                            parentDefaultOwner.defaultViewModelProviderFactory
+                                        }
+                                        object : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
+                                            override val viewModelStore: ViewModelStore
+                                                get() = baseOwner.viewModelStore
+                                            override val defaultViewModelProviderFactory: ViewModelProvider.Factory
+                                                get() = savedStateFactory
+                                            override val defaultViewModelCreationExtras: CreationExtras
+                                                get() = CreationExtras.Empty
+                                        }
+                                    }
+                                    else -> baseOwner
+                                }
+                            }
+                            if (scopedOwner != null) {
+                                CompositionLocalProvider(
+                                    LocalHostedInFlippNav provides true,
+                                    LocalViewModelStoreOwner provides scopedOwner
+                                ) {
+                                    DetailDestinationContent(
+                                        destination = activeDetail,
+                                        onBack = attemptCloseTopDetail
+                                    )
+                                }
+                            } else {
+                                CompositionLocalProvider(LocalHostedInFlippNav provides true) {
+                                    DetailDestinationContent(
+                                        destination = activeDetail,
+                                        onBack = attemptCloseTopDetail
+                                    )
+                                }
                             }
                         }
                     }

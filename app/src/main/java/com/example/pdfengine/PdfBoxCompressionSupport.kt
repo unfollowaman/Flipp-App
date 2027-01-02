@@ -53,6 +53,12 @@ internal object PdfBoxCompressionSupport {
     private const val MAX_NON_IMAGE_STREAM_COMPRESS_BYTES = 32L * 1024L * 1024L
     private const val MAX_BATCH_IMAGES = 8
     private const val MAX_BATCH_MEMORY_BUDGET_BYTES = 16L * 1024L * 1024L
+    private const val MAX_CANDIDATE_STREAM_READ_BYTES = 16L * 1024L * 1024L
+
+    private fun computeBatchMemoryBudgetBytes(): Long {
+        val maxHeap = Runtime.getRuntime().maxMemory().coerceAtLeast(32L * 1024L * 1024L)
+        return (maxHeap / 10L).coerceIn(8L * 1024L * 1024L, MAX_BATCH_MEMORY_BUDGET_BYTES)
+    }
 
     private data class EligibleImageMeta(
         val stream: COSStream,
@@ -70,8 +76,11 @@ internal object PdfBoxCompressionSupport {
         val channels: Int,
         val width: Int,
         val height: Int,
+        val outWidth: Int,
+        val outHeight: Int,
         val origCompressedBytes: Int,
-        val payloadBytes: ByteArray
+        val jpegBytes: ByteArray?,
+        val sampledArgbPixels: IntArray?
     )
 
     private data class TranscodedImage(
@@ -199,7 +208,7 @@ internal object PdfBoxCompressionSupport {
                             val batchCandidates = ArrayList<ImageCandidate>(batchMeta.size)
                             for (meta in batchMeta) {
                                 PdfBoxEngineRuntime.checkNotInterrupted("PDF compression interrupted")
-                                val candidate = extractPayloadForCandidate(meta)
+                                val candidate = extractPayloadForCandidate(meta, preset)
                                 if (candidate != null) {
                                     batchCandidates.add(candidate)
                                 } else {
@@ -310,7 +319,12 @@ internal object PdfBoxCompressionSupport {
                 if (filterName == COSName.FLATE_DECODE && compressedLen < preset.minImageBytesThreshold) return null
                 val totalPixels = width.toLong() * height.toLong()
                 if (totalPixels > MAX_RAW_FLATE_PIXELS) return null
-                val decodedBytes = totalPixels * channels.toLong()
+                val scale = minOf(1f, preset.maxImageEdgePx.toFloat() / maxOf(width, height).toFloat())
+                val outW = (width * scale).toInt().coerceAtLeast(1)
+                val outH = (height * scale).toInt().coerceAtLeast(1)
+                // Account for scanline buffer + sampled IntArray + ARGB_8888 Bitmap + JPEG staging buffer
+                val scanlineBytes = width.toLong() * channels.toLong()
+                val argbAndBitmapBytes = outW.toLong() * outH.toLong() * 8L
                 EligibleImageMeta(
                     stream = stream,
                     isJpeg = false,
@@ -318,7 +332,7 @@ internal object PdfBoxCompressionSupport {
                     width = width,
                     height = height,
                     origCompressedBytes = compressedLen,
-                    estimatedBatchBytes = decodedBytes + (1024L * 1024L)
+                    estimatedBatchBytes = scanlineBytes + argbAndBitmapBytes + (512L * 1024L)
                 )
             }
 
@@ -326,10 +340,41 @@ internal object PdfBoxCompressionSupport {
         }
     }
 
-    private fun extractPayloadForCandidate(meta: EligibleImageMeta): ImageCandidate? {
+    private fun readStreamUpTo(input: java.io.InputStream, maxBytes: Long): ByteArray? {
+        val out = ByteArrayOutputStream(8 * 1024)
+        val buf = ByteArray(IO_BUFFER_BYTES)
+        var total = 0L
+        while (true) {
+            PdfBoxEngineRuntime.checkNotInterrupted("PDF compression interrupted")
+            val n = input.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > maxBytes) return null
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    private fun readRawScanline(input: java.io.InputStream, buffer: ByteArray): Boolean {
+        var offset = 0
+        while (offset < buffer.size) {
+            PdfBoxEngineRuntime.checkNotInterrupted("PDF compression interrupted")
+            val n = input.read(buffer, offset, buffer.size - offset)
+            if (n <= 0) return false
+            offset += n
+        }
+        return true
+    }
+
+    private fun extractPayloadForCandidate(
+        meta: EligibleImageMeta,
+        preset: PdfCompressionPreset
+    ): ImageCandidate? {
         return try {
             if (meta.isJpeg) {
-                val rawJpeg = meta.stream.createRawInputStream().use { it.readBytes() }
+                val rawJpeg = meta.stream.createRawInputStream().use {
+                    readStreamUpTo(it, MAX_CANDIDATE_STREAM_READ_BYTES)
+                } ?: return null
                 if (rawJpeg.isEmpty()) return null
                 ImageCandidate(
                     stream = meta.stream,
@@ -337,35 +382,80 @@ internal object PdfBoxCompressionSupport {
                     channels = meta.channels,
                     width = meta.width,
                     height = meta.height,
+                    outWidth = meta.width,
+                    outHeight = meta.height,
                     origCompressedBytes = rawJpeg.size.coerceAtLeast(1),
-                    payloadBytes = rawJpeg
+                    jpegBytes = rawJpeg,
+                    sampledArgbPixels = null
                 )
             } else {
-                val decoded = meta.stream.createInputStream().use { it.readBytes() }
-                val expectedBytes = meta.width.toLong() * meta.height.toLong() * meta.channels.toLong()
-                if (decoded.size.toLong() < expectedBytes) return null
+                val w = meta.width
+                val h = meta.height
+                val channels = meta.channels
+                val longest = maxOf(w, h)
+                val scale = minOf(1f, preset.maxImageEdgePx.toFloat() / longest.toFloat())
+                val outW = (w * scale).toInt().coerceAtLeast(1)
+                val outH = (h * scale).toInt().coerceAtLeast(1)
+                val rowBytes = w * channels
+                val scanline = ByteArray(rowBytes)
+                val sampledPixels = IntArray(outW * outH)
+                val maxSrcY = h - 1
+                val maxSrcX = w - 1
+                val denomY = maxOf(1, outH - 1)
+                val denomX = maxOf(1, outW - 1)
+
+                meta.stream.createInputStream().use { decodedStream ->
+                    var currentRow = -1
+                    var dstIdx = 0
+                    for (outY in 0 until outH) {
+                        val targetSrcY = if (outH == h) outY else (outY.toLong() * maxSrcY / denomY).toInt()
+                        while (currentRow < targetSrcY) {
+                            if (!readRawScanline(decodedStream, scanline)) return null
+                            currentRow += 1
+                        }
+                        for (outX in 0 until outW) {
+                            val srcX = if (outW == w) outX else (outX.toLong() * maxSrcX / denomX).toInt()
+                            val base = srcX * channels
+                            sampledPixels[dstIdx++] = if (channels == 3) {
+                                val r = scanline[base].toInt() and 0xFF
+                                val g = scanline[base + 1].toInt() and 0xFF
+                                val b = scanline[base + 2].toInt() and 0xFF
+                                (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                            } else {
+                                val yVal = scanline[base].toInt() and 0xFF
+                                (0xFF shl 24) or (yVal shl 16) or (yVal shl 8) or yVal
+                            }
+                        }
+                    }
+                }
                 ImageCandidate(
                     stream = meta.stream,
                     isJpeg = false,
-                    channels = meta.channels,
-                    width = meta.width,
-                    height = meta.height,
+                    channels = channels,
+                    width = w,
+                    height = h,
+                    outWidth = outW,
+                    outHeight = outH,
                     origCompressedBytes = meta.origCompressedBytes,
-                    payloadBytes = decoded
+                    jpegBytes = null,
+                    sampledArgbPixels = sampledPixels
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Throwable) {
             null
         }
     }
 
     private fun partitionIntoMemoryBoundedBatches(metas: List<EligibleImageMeta>): List<List<EligibleImageMeta>> {
+        val batchBudget = computeBatchMemoryBudgetBytes()
         val batches = ArrayList<List<EligibleImageMeta>>()
         var current = ArrayList<EligibleImageMeta>(MAX_BATCH_IMAGES)
         var currentBytes = 0L
         for (meta in metas) {
             val wouldExceedBudget = current.isNotEmpty() &&
-                (current.size >= MAX_BATCH_IMAGES || currentBytes + meta.estimatedBatchBytes > MAX_BATCH_MEMORY_BUDGET_BYTES)
+                (current.size >= MAX_BATCH_IMAGES || currentBytes + meta.estimatedBatchBytes > batchBudget)
             if (wouldExceedBudget) {
                 batches.add(current)
                 current = ArrayList(MAX_BATCH_IMAGES)
@@ -469,7 +559,8 @@ internal object PdfBoxCompressionSupport {
         candidate: ImageCandidate,
         preset: PdfCompressionPreset
     ): TranscodedImage? {
-        val bounds = ImageUtils.probeImageBounds(candidate.payloadBytes) ?: return null
+        val jpegData = candidate.jpegBytes ?: return null
+        val bounds = ImageUtils.probeImageBounds(jpegData) ?: return null
         if (bounds.longestEdge <= preset.maxImageEdgePx && candidate.origCompressedBytes <= SMALL_JPEG_SKIP_BYTES) {
             return null
         }
@@ -486,9 +577,9 @@ internal object PdfBoxCompressionSupport {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         val decoded = BitmapFactory.decodeByteArray(
-            candidate.payloadBytes,
+            jpegData,
             0,
-            candidate.payloadBytes.size,
+            jpegData.size,
             decodeOpts
         ) ?: return null
 
@@ -504,39 +595,9 @@ internal object PdfBoxCompressionSupport {
         candidate: ImageCandidate,
         preset: PdfCompressionPreset
     ): TranscodedImage? {
-        val w = candidate.width
-        val h = candidate.height
-        val channels = candidate.channels
-        val raw = candidate.payloadBytes
-
-        val longest = maxOf(w, h)
-        val scale = minOf(1f, preset.maxImageEdgePx.toFloat() / longest.toFloat())
-        val outW = (w * scale).toInt().coerceAtLeast(1)
-        val outH = (h * scale).toInt().coerceAtLeast(1)
-
-        val pixels = IntArray(outW * outH)
-        var dstIdx = 0
-        val maxSrcY = h - 1
-        val maxSrcX = w - 1
-        val denomY = maxOf(1, outH - 1)
-        val denomX = maxOf(1, outW - 1)
-        for (y in 0 until outH) {
-            val srcY = if (outH == h) y else (y.toLong() * maxSrcY / denomY).toInt()
-            val rowOffset = srcY * w * channels
-            for (x in 0 until outW) {
-                val srcX = if (outW == w) x else (x.toLong() * maxSrcX / denomX).toInt()
-                val base = rowOffset + srcX * channels
-                pixels[dstIdx++] = if (channels == 3) {
-                    val r = raw[base].toInt() and 0xFF
-                    val g = raw[base + 1].toInt() and 0xFF
-                    val b = raw[base + 2].toInt() and 0xFF
-                    (0xFF shl 24) or (r shl 16) or (g shl 8) or b
-                } else {
-                    val yVal = raw[base].toInt() and 0xFF
-                    (0xFF shl 24) or (yVal shl 16) or (yVal shl 8) or yVal
-                }
-            }
-        }
+        val pixels = candidate.sampledArgbPixels ?: return null
+        val outW = candidate.outWidth
+        val outH = candidate.outHeight
 
         val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         bitmap.setPixels(pixels, 0, outW, 0, 0, outW, outH)

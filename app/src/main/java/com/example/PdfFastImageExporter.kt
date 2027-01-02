@@ -38,6 +38,13 @@ import java.util.zip.ZipOutputStream
 internal object PdfFastImageExporter {
 
     private const val ZIP_BUFFER_BYTES = 64 * 1024
+    private const val MAX_IN_FLIGHT_BYTES = 48L * 1024L * 1024L
+    private const val MAX_POOL_BYTES = 32L * 1024L * 1024L
+
+    private fun computeMemoryBudgetBytes(fraction: Float, minBytes: Long, maxBytes: Long): Long {
+        val maxHeap = Runtime.getRuntime().maxMemory().coerceAtLeast(32L * 1024L * 1024L)
+        return (maxHeap * fraction).toLong().coerceIn(minBytes, maxBytes)
+    }
 
     private fun computeTargetSize(pageWidth: Int, pageHeight: Int, clampedScale: Int): Pair<Int, Int> {
         // Guard oversized PDF page boxes (e.g. phone scans saved at pixel dimensions) cleanly per tier
@@ -70,8 +77,12 @@ internal object PdfFastImageExporter {
         val thumbBitmap: Bitmap?
     )
 
-    private class BoundedBitmapPool {
-        private val pool = ArrayDeque<Bitmap>(6)
+    private class BoundedBitmapPool(
+        private val maxPoolBytes: Long = computeMemoryBudgetBytes(0.10f, 8L * 1024L * 1024L, MAX_POOL_BYTES),
+        private val maxPoolSlots: Int = 4
+    ) {
+        private val pool = ArrayDeque<Bitmap>(maxPoolSlots + 1)
+        private var currentPoolBytes: Long = 0L
 
         @Synchronized
         fun acquire(width: Int, height: Int, backgroundColor: Int): Bitmap {
@@ -80,6 +91,7 @@ internal object PdfFastImageExporter {
                 val candidate = iter.next()
                 if (!candidate.isRecycled && candidate.width == width && candidate.height == height) {
                     iter.remove()
+                    currentPoolBytes = (currentPoolBytes - candidate.allocationByteCount.toLong()).coerceAtLeast(0L)
                     candidate.eraseColor(backgroundColor)
                     return candidate
                 }
@@ -94,8 +106,21 @@ internal object PdfFastImageExporter {
         @Synchronized
         fun release(bitmap: Bitmap) {
             if (bitmap.isRecycled) return
-            if (pool.size < 4) {
+            val bytes = bitmap.allocationByteCount.toLong()
+            if (bytes <= 0L || bytes > maxPoolBytes / 2L) {
+                bitmap.recycle()
+                return
+            }
+            while ((currentPoolBytes + bytes > maxPoolBytes || pool.size >= maxPoolSlots) && pool.isNotEmpty()) {
+                val evicted = pool.removeFirst()
+                if (!evicted.isRecycled) {
+                    currentPoolBytes = (currentPoolBytes - evicted.allocationByteCount.toLong()).coerceAtLeast(0L)
+                    evicted.recycle()
+                }
+            }
+            if (currentPoolBytes + bytes <= maxPoolBytes && pool.size < maxPoolSlots) {
                 pool.addLast(bitmap)
+                currentPoolBytes += bytes
             } else {
                 bitmap.recycle()
             }
@@ -107,6 +132,7 @@ internal object PdfFastImageExporter {
                 val bmp = pool.removeFirst()
                 if (!bmp.isRecycled) bmp.recycle()
             }
+            currentPoolBytes = 0L
         }
     }
 
@@ -202,8 +228,11 @@ internal object PdfFastImageExporter {
 
         val workerCount = minOf(3, Runtime.getRuntime().availableProcessors().coerceAtLeast(2))
         val inFlightLimit = Semaphore(workerCount + 1)
+        val maxInFlightBytes = computeMemoryBudgetBytes(0.22f, 16L * 1024L * 1024L, MAX_IN_FLIGHT_BYTES)
+        val inFlightBudgetMb = (maxInFlightBytes / (1024L * 1024L)).toInt().coerceAtLeast(16)
+        val inFlightMemoryPermits = Semaphore(inFlightBudgetMb)
         val encoderPool = Executors.newFixedThreadPool(workerCount)
-        val pendingFutures = ArrayDeque<Future<EncodedPageData>>(workerCount + 2)
+        val pendingFutures = ArrayDeque<Pair<Future<EncodedPageData>, Int>>(workerCount + 2)
 
         try {
             val zipScratchFile = operation?.createTempFile("converted_images_", ".zip")
@@ -264,71 +293,106 @@ internal object PdfFastImageExporter {
                         for (pageIndex in validRange) {
                             checkNotInterrupted()
 
-                            // Drain completed head items while keeping the encoder queue saturated
                             while (pendingFutures.size >= workerCount + 1) {
                                 checkNotInterrupted()
-                                flushOneEncodedPage(awaitEncodedPage(pendingFutures.removeFirst()))
+                                val (future, permits) = pendingFutures.removeFirst()
+                                try {
+                                    flushOneEncodedPage(awaitEncodedPage(future))
+                                } finally {
+                                    inFlightMemoryPermits.release(permits)
+                                }
                             }
 
-                            inFlightLimit.acquire()
-                            var handedOff = false
-                            val renderedBitmap: Bitmap
-                            val targetW: Int
-                            val targetH: Int
+                            var pageWidthPx = 612
+                            var pageHeightPx = 792
+                            var renderedBitmap: Bitmap? = null
+                            var targetW: Int
+                            var targetH: Int
+                            var pageMbPermits = 1
+                            val page = renderer.openPage(pageIndex)
                             try {
-                                val page = renderer.openPage(pageIndex)
-                                try {
-                                    val size = computeTargetSize(page.width, page.height, clampedScale)
-                                    targetW = size.first
-                                    targetH = size.second
-                                    renderedBitmap = bitmapPool.acquire(targetW, targetH, backgroundColor)
+                                val size = computeTargetSize(page.width, page.height, clampedScale)
+                                targetW = size.first
+                                targetH = size.second
+                                val estimatedBytes = targetW.toLong() * targetH.toLong() * 4L
+                                pageMbPermits = ((estimatedBytes + 1024L * 1024L - 1L) / (1024L * 1024L))
+                                    .toInt()
+                                    .coerceIn(1, inFlightBudgetMb)
+
+                                while (inFlightMemoryPermits.availablePermits() < pageMbPermits && pendingFutures.isNotEmpty()) {
+                                    checkNotInterrupted()
+                                    val (future, permits) = pendingFutures.removeFirst()
                                     try {
-                                        page.render(renderedBitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                        flushOneEncodedPage(awaitEncodedPage(future))
+                                    } finally {
+                                        inFlightMemoryPermits.release(permits)
+                                    }
+                                }
+
+                                inFlightLimit.acquire()
+                                var permitsAcquired = false
+                                var handedOff = false
+                                try {
+                                    inFlightMemoryPermits.acquire(pageMbPermits)
+                                    permitsAcquired = true
+                                    val bmp = bitmapPool.acquire(targetW, targetH, backgroundColor)
+                                    renderedBitmap = bmp
+                                    try {
+                                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                                     } catch (t: Throwable) {
-                                        bitmapPool.release(renderedBitmap)
+                                        bitmapPool.release(bmp)
                                         throw t
                                     }
-                                } finally {
-                                    page.close()
-                                }
 
-                                val entryName = entryNameProvider(pageIndex)
-                                val future = encoderPool.submit(Callable {
-                                    try {
-                                        checkNotInterrupted()
-                                        val baos = ByteArrayOutputStream(if (isJpg) 96 * 1024 else 256 * 1024)
-                                        renderedBitmap.compress(compressFormat, compressQuality, baos)
+                                    val entryName = entryNameProvider(pageIndex)
+                                    val activeBmp = bmp
+                                    val future = encoderPool.submit(Callable {
+                                        try {
+                                            checkNotInterrupted()
+                                            val baos = ByteArrayOutputStream(if (isJpg) 96 * 1024 else 256 * 1024)
+                                            activeBmp.compress(compressFormat, compressQuality, baos)
 
-                                        val thumb = if (includePageArtifacts) {
-                                            createPageThumbnail(renderedBitmap, targetW, targetH)
-                                        } else {
-                                            null
+                                            val thumb = if (includePageArtifacts) {
+                                                createPageThumbnail(activeBmp, targetW, targetH)
+                                            } else {
+                                                null
+                                            }
+                                            EncodedPageData(
+                                                pageIndex = pageIndex,
+                                                filename = entryName,
+                                                encodedBytes = baos.toByteArray(),
+                                                width = targetW,
+                                                height = targetH,
+                                                thumbBitmap = thumb
+                                            )
+                                        } finally {
+                                            bitmapPool.release(activeBmp)
+                                            inFlightLimit.release()
                                         }
-                                        EncodedPageData(
-                                            pageIndex = pageIndex,
-                                            filename = entryName,
-                                            encodedBytes = baos.toByteArray(),
-                                            width = targetW,
-                                            height = targetH,
-                                            thumbBitmap = thumb
-                                        )
-                                    } finally {
-                                        bitmapPool.release(renderedBitmap)
+                                    })
+                                    handedOff = true
+                                    pendingFutures.addLast(future to pageMbPermits)
+                                } finally {
+                                    if (!handedOff) {
+                                        if (permitsAcquired) {
+                                            inFlightMemoryPermits.release(pageMbPermits)
+                                        }
                                         inFlightLimit.release()
                                     }
-                                })
-                                handedOff = true
-                                pendingFutures.addLast(future)
-                            } finally {
-                                if (!handedOff) {
-                                    inFlightLimit.release()
                                 }
+                            } finally {
+                                page.close()
                             }
                         }
 
                         while (pendingFutures.isNotEmpty()) {
                             checkNotInterrupted()
-                            flushOneEncodedPage(awaitEncodedPage(pendingFutures.removeFirst()))
+                            val (future, permits) = pendingFutures.removeFirst()
+                            try {
+                                flushOneEncodedPage(awaitEncodedPage(future))
+                            } finally {
+                                inFlightMemoryPermits.release(permits)
+                            }
                         }
 
                         zipOut.finish()
@@ -352,7 +416,10 @@ internal object PdfFastImageExporter {
                 throw t
             }
         } catch (t: Throwable) {
-            pendingFutures.forEach { it.cancel(true) }
+            pendingFutures.forEach { (future, permits) ->
+                future.cancel(true)
+                inFlightMemoryPermits.release(permits)
+            }
             pageResults.forEach { page ->
                 page.file.close()
                 page.bitmap?.let { if (!it.isRecycled) it.recycle() }

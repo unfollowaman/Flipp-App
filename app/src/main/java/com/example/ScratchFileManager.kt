@@ -48,10 +48,14 @@ object ScratchFileManager {
         Regex("text_generated\\.pdf")
     )
 
-    /** Starts one independently owned processing operation. */
-    fun beginOperation(cacheDir: File): ScratchOperation = synchronized(registryLock) {
+    /** Starts one independently owned processing operation under [subdirName]. */
+    fun beginOperation(
+        cacheDir: File,
+        subdirName: String = SCRATCH_ROOT_NAME
+    ): ScratchOperation = synchronized(registryLock) {
+        require(isValidDirectorySegment(subdirName)) { "Scratch subdirectory name must be safe" }
         val canonicalCacheDir = requireCacheDirectory(cacheDir)
-        val root = ensureScratchRoot(canonicalCacheDir)
+        val root = ensureScratchRoot(canonicalCacheDir, subdirName)
         val operationDirectory = File(root, "operation-${UUID.randomUUID()}")
         if (!operationDirectory.mkdir()) {
             throw IOException("Unable to create temporary operation directory")
@@ -112,27 +116,28 @@ object ScratchFileManager {
             cleanLegacyFiles(canonicalCacheDir)
 
             synchronized(registryLock) {
-                val root = File(canonicalCacheDir, SCRATCH_ROOT_NAME)
-                if (!root.exists() || Files.isSymbolicLink(root.toPath()) || !root.isDirectory) return
+                for (subdirName in listOf(SCRATCH_ROOT_NAME, LEGACY_PILOT_SCRATCH_SUBDIR)) {
+                    val root = File(canonicalCacheDir, subdirName)
+                    if (!root.exists() || Files.isSymbolicLink(root.toPath()) || !root.isDirectory) continue
 
-                val canonicalRoot = root.canonicalFile
-                if (canonicalRoot.parentFile != canonicalCacheDir) return
+                    val canonicalRoot = root.canonicalFile
+                    if (canonicalRoot.parentFile != canonicalCacheDir) continue
 
-                root.listFiles()?.forEach { candidate ->
-                    if (!operationDirectoryPattern.matches(candidate.name)) return@forEach
+                    root.listFiles()?.forEach { candidate ->
+                        if (!operationDirectoryPattern.matches(candidate.name)) return@forEach
 
-                    if (Files.isSymbolicLink(candidate.toPath())) {
-                        // Delete only the link itself; never follow it to its target.
-                        candidate.delete()
-                        return@forEach
+                        if (Files.isSymbolicLink(candidate.toPath())) {
+                            candidate.delete()
+                            return@forEach
+                        }
+
+                        if (!candidate.isDirectory) return@forEach
+                        val canonicalOperationDirectory = candidate.canonicalFile
+                        if (canonicalOperationDirectory.parentFile != canonicalRoot) return@forEach
+                        if (canonicalOperationDirectory.path in activeOperationPaths) return@forEach
+
+                        deleteOwnedTree(canonicalOperationDirectory, canonicalOperationDirectory)
                     }
-
-                    if (!candidate.isDirectory) return@forEach
-                    val canonicalOperationDirectory = candidate.canonicalFile
-                    if (canonicalOperationDirectory.parentFile != canonicalRoot) return@forEach
-                    if (canonicalOperationDirectory.path in activeOperationPaths) return@forEach
-
-                    deleteOwnedTree(canonicalOperationDirectory, canonicalOperationDirectory)
                 }
             }
         } catch (e: Exception) {
@@ -176,8 +181,10 @@ object ScratchFileManager {
         return cacheDir.canonicalFile
     }
 
-    private fun ensureScratchRoot(cacheDir: File): File {
-        val root = File(cacheDir, SCRATCH_ROOT_NAME)
+    private const val LEGACY_PILOT_SCRATCH_SUBDIR = "pdfbox_pilot"
+
+    private fun ensureScratchRoot(cacheDir: File, subdirName: String): File {
+        val root = File(cacheDir, subdirName)
         if (Files.isSymbolicLink(root.toPath())) {
             throw IOException("Flipp scratch root cannot be a symbolic link")
         }

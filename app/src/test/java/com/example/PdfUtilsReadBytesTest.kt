@@ -87,7 +87,7 @@ class PdfUtilsReadBytesTest {
     }
 
     @Test
-    fun testCombineImagesToPdf_skipsInvalidUriAndKeepsValidImage() {
+    fun testCombineImagesToPdf_invalidUriAlongsideValidImage_failsExplicitlyWithoutSilentDrop() {
         val app = RuntimeEnvironment.getApplication()
         val provider = ExceptionThrowingProvider()
         val info = ProviderInfo().apply { authority = "exception.provider" }
@@ -100,21 +100,15 @@ class PdfUtilsReadBytesTest {
         val nullUri = Uri.parse("content://exception.provider/null_file")
 
         val outputStream = ByteArrayOutputStream()
-        var progressCalls = 0
 
-        PdfUtils.combineImagesToPdf(
-            context = app,
-            imageUris = listOf(validUri, invalidUri, nullUri),
-            pageSizeOption = "LETTER",
-            outputStream = outputStream,
-            onProgress = { _, _ -> progressCalls++ }
-        )
-
-        // Only validUri succeeds; invalidUri and nullUri are skipped cleanly without crashing
-        assertEquals(1, progressCalls)
-        val resultBytes = outputStream.toByteArray()
-        assertNotNull(resultBytes)
-        assertTrue(resultBytes.isNotEmpty())
+        assertThrows(IllegalArgumentException::class.java) {
+            PdfUtils.combineImagesToPdf(
+                context = app,
+                imageUris = listOf(validUri, invalidUri, nullUri),
+                pageSizeOption = "LETTER",
+                outputStream = outputStream
+            )
+        }
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.example.scanner
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.AppLogger
@@ -77,7 +78,8 @@ data class PdfScannerUiState(
  * Camera Capture -> Stage A Page Edit -> Stage B Multi-Page Review -> Annotate -> Export & Share.
  * Survives configuration changes and owns all session scratch files for automatic privacy cleanup.
  */
-class PdfScannerViewModel(
+class PdfScannerViewModel @JvmOverloads constructor(
+    private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val previewDebounceMs: Long = 100L
@@ -95,7 +97,10 @@ class PdfScannerViewModel(
         val rotationDegrees: Int
     )
 
-    private val _uiState = MutableStateFlow(PdfScannerUiState())
+    private var sequenceCounter: Int =
+        (savedStateHandle.get<Int>(KEY_SEQUENCE_COUNTER) ?: 1).coerceAtLeast(1)
+
+    private val _uiState = MutableStateFlow(restoreInitialState())
     val uiState: StateFlow<PdfScannerUiState> = _uiState.asStateFlow()
 
     private var applicationContext: Context? = null
@@ -106,7 +111,55 @@ class PdfScannerViewModel(
     private var captureJob: Job? = null
     private var exportJob: Job? = null
     private var lastRetryAction: (() -> Unit)? = null
-    private var sequenceCounter: Int = 1
+
+    private fun restoreInitialState(): PdfScannerUiState {
+        val stepName = savedStateHandle.get<String>(KEY_STEP)
+        val restoredStep = ScannerStep.entries.firstOrNull { it.name == stepName } ?: ScannerStep.CAMERA
+        val flashName = savedStateHandle.get<String>(KEY_FLASH_MODE)
+        val restoredFlash = ScannerFlashMode.entries.firstOrNull { it.name == flashName } ?: ScannerFlashMode.OFF
+        val formatName = savedStateHandle.get<String>(KEY_EXPORT_FORMAT)
+        val restoredFormat = ScannerExportFormat.entries.firstOrNull { it.name == formatName } ?: ScannerExportFormat.PDF
+        val toolName = savedStateHandle.get<String>(KEY_ANNOTATION_TOOL)
+        val restoredTool = AnnotationTool.entries.firstOrNull { it.name == toolName } ?: AnnotationTool.PEN
+        val restoredDocName = savedStateHandle.get<String>(KEY_DOCUMENT_NAME)
+            ?.takeIf { it.isNotBlank() }
+            ?: ScannerPdfEngine.defaultBaseName(sequenceCounter)
+        return PdfScannerUiState(
+            step = restoredStep,
+            activePageId = savedStateHandle.get<String>(KEY_ACTIVE_PAGE_ID),
+            replacingPageId = savedStateHandle.get<String>(KEY_REPLACING_PAGE_ID),
+            flashMode = restoredFlash,
+            autoCaptureEnabled = savedStateHandle.get<Boolean>(KEY_AUTO_CAPTURE) ?: true,
+            documentName = restoredDocName,
+            exportFormat = restoredFormat,
+            makeSearchablePdf = savedStateHandle.get<Boolean>(KEY_MAKE_SEARCHABLE) ?: false,
+            activeAnnotationTool = restoredTool,
+            activePenColor = savedStateHandle.get<Int>(KEY_PEN_COLOR) ?: ScannerPenPalette.INK_BLACK,
+            activePenWidthRatio = (savedStateHandle.get<Float>(KEY_PEN_WIDTH_RATIO) ?: 0.012f)
+                .coerceIn(0.004f, 0.05f)
+        )
+    }
+
+    private fun persistState(state: PdfScannerUiState) {
+        savedStateHandle[KEY_STEP] = state.step.name
+        savedStateHandle[KEY_ACTIVE_PAGE_ID] = state.activePageId
+        savedStateHandle[KEY_REPLACING_PAGE_ID] = state.replacingPageId
+        savedStateHandle[KEY_FLASH_MODE] = state.flashMode.name
+        savedStateHandle[KEY_AUTO_CAPTURE] = state.autoCaptureEnabled
+        savedStateHandle[KEY_DOCUMENT_NAME] = state.documentName
+        savedStateHandle[KEY_EXPORT_FORMAT] = state.exportFormat.name
+        savedStateHandle[KEY_MAKE_SEARCHABLE] = state.makeSearchablePdf
+        savedStateHandle[KEY_ANNOTATION_TOOL] = state.activeAnnotationTool.name
+        savedStateHandle[KEY_PEN_COLOR] = state.activePenColor
+        savedStateHandle[KEY_PEN_WIDTH_RATIO] = state.activePenWidthRatio
+        savedStateHandle[KEY_SEQUENCE_COUNTER] = sequenceCounter
+    }
+
+    private inline fun updatePersistedState(transform: (PdfScannerUiState) -> PdfScannerUiState) {
+        _uiState.update { prev ->
+            transform(prev).also(::persistState)
+        }
+    }
 
     private var cachedOriginalKey: OriginalSourceKey? = null
     private var cachedOriginalBitmap: Bitmap? = null
@@ -162,11 +215,11 @@ class PdfScannerViewModel(
     }
 
     fun toggleFlashMode() {
-        _uiState.update { it.copy(flashMode = it.flashMode.next()) }
+        updatePersistedState { it.copy(flashMode = it.flashMode.next()) }
     }
 
     fun setAutoCaptureEnabled(enabled: Boolean) {
-        _uiState.update {
+        updatePersistedState {
             it.copy(
                 autoCaptureEnabled = enabled,
                 autoCaptureProgress = if (enabled) it.autoCaptureProgress else 0f
@@ -190,7 +243,7 @@ class PdfScannerViewModel(
         if (current.step == ScannerStep.PAGE_EDIT && step != ScannerStep.PAGE_EDIT) {
             current.activePage?.let { generateThumbnailAsync(it) }
         }
-        _uiState.update {
+        updatePersistedState {
             it.copy(
                 step = step,
                 activePageId = resolvedPageId,
@@ -460,7 +513,7 @@ class PdfScannerViewModel(
         replacingId: String?,
         openEdit: Boolean
     ) {
-        _uiState.update { state ->
+        updatePersistedState { state ->
             val updated = if (replacingId != null) {
                 val idx = state.pages.indexOfFirst { it.id == replacingId }
                 if (idx >= 0) {
@@ -690,11 +743,11 @@ class PdfScannerViewModel(
     // --- Stage C: Freehand PDF / Page Annotation ---
 
     fun setAnnotationTool(tool: AnnotationTool) {
-        _uiState.update { it.copy(activeAnnotationTool = tool) }
+        updatePersistedState { it.copy(activeAnnotationTool = tool) }
     }
 
     fun setAnnotationColor(colorArgb: Int) {
-        _uiState.update {
+        updatePersistedState {
             it.copy(
                 activeAnnotationTool = AnnotationTool.PEN,
                 activePenColor = colorArgb
@@ -703,7 +756,7 @@ class PdfScannerViewModel(
     }
 
     fun setAnnotationWidthRatio(widthRatio: Float) {
-        _uiState.update { it.copy(activePenWidthRatio = widthRatio.coerceIn(0.004f, 0.05f)) }
+        updatePersistedState { it.copy(activePenWidthRatio = widthRatio.coerceIn(0.004f, 0.05f)) }
     }
 
     fun addAnnotationStroke(stroke: PdfStroke) {
@@ -743,15 +796,15 @@ class PdfScannerViewModel(
     // --- Stage D: Export & Native Sharing ---
 
     fun updateDocumentName(name: String) {
-        _uiState.update { it.copy(documentName = name, preparedExport = null) }
+        updatePersistedState { it.copy(documentName = name, preparedExport = null) }
     }
 
     fun setExportFormat(format: ScannerExportFormat) {
-        _uiState.update { it.copy(exportFormat = format, preparedExport = null) }
+        updatePersistedState { it.copy(exportFormat = format, preparedExport = null) }
     }
 
     fun setMakeSearchablePdf(enabled: Boolean) {
-        _uiState.update { it.copy(makeSearchablePdf = enabled, preparedExport = null) }
+        updatePersistedState { it.copy(makeSearchablePdf = enabled, preparedExport = null) }
     }
 
     fun prepareExport(cacheDir: File, onReady: ((PreparedExportResult) -> Unit)? = null) {
@@ -1022,7 +1075,7 @@ class PdfScannerViewModel(
                     }
                 }
                 sequenceCounter += 1
-                _uiState.update {
+                updatePersistedState {
                     it.copy(
                         isBusy = false,
                         busyMessage = "",
@@ -1077,9 +1130,11 @@ class PdfScannerViewModel(
             thumbnailJobs.values.forEach { it.cancel() }
             thumbnailJobs.clear()
         }
-        _uiState.value = PdfScannerUiState(
+        val resetUi = PdfScannerUiState(
             documentName = ScannerPdfEngine.defaultBaseName(sequenceCounter)
         )
+        _uiState.value = resetUi
+        persistState(resetUi)
         cachedOriginalKey = null
         cachedOriginalBitmap = null
         cachedWarpedKey = null
@@ -1225,5 +1280,17 @@ class PdfScannerViewModel(
 
     companion object {
         private const val TAG = "PdfScannerViewModel"
+        private const val KEY_STEP = "scanner_step"
+        private const val KEY_ACTIVE_PAGE_ID = "scanner_active_page_id"
+        private const val KEY_REPLACING_PAGE_ID = "scanner_replacing_page_id"
+        private const val KEY_FLASH_MODE = "scanner_flash_mode"
+        private const val KEY_AUTO_CAPTURE = "scanner_auto_capture"
+        private const val KEY_DOCUMENT_NAME = "scanner_document_name"
+        private const val KEY_EXPORT_FORMAT = "scanner_export_format"
+        private const val KEY_MAKE_SEARCHABLE = "scanner_make_searchable"
+        private const val KEY_ANNOTATION_TOOL = "scanner_annotation_tool"
+        private const val KEY_PEN_COLOR = "scanner_pen_color"
+        private const val KEY_PEN_WIDTH_RATIO = "scanner_pen_width_ratio"
+        private const val KEY_SEQUENCE_COUNTER = "scanner_sequence_counter"
     }
 }

@@ -45,6 +45,13 @@ import kotlin.coroutines.CoroutineContext
  *   mirrored into [SavedStateHandle] so OS process death restores gracefully without fake infinite spinners.
  */
 val LocalRecordSessionFile = staticCompositionLocalOf<(Uri, Int?) -> Unit> { { _, _ -> } }
+val LocalToolSessionViewModel = staticCompositionLocalOf<ToolSessionViewModel?> { null }
+
+private class TypedSessionSlot<T>(
+    val expectedType: Class<*>?,
+    val state: MutableState<T>
+)
+
 class ToolSessionViewModel @JvmOverloads constructor(
     private val savedStateHandle: SavedStateHandle = SavedStateHandle()
 ) : ViewModel() {
@@ -54,7 +61,7 @@ class ToolSessionViewModel @JvmOverloads constructor(
     private val textStates = mutableMapOf<String, MutableState<String>>()
     private val bitmapStates = mutableMapOf<String, MutableState<Bitmap?>>()
     private val strokeStates = mutableMapOf<String, MutableState<List<List<Offset>>>>()
-    private val genericStates = mutableMapOf<String, MutableState<Any?>>()
+    private val typedSessionSlots = mutableMapOf<String, TypedSessionSlot<*>>()
     private val workflowHosts = mutableMapOf<String, ToolWorkflowHost>()
     private val cleanupHandlers = mutableMapOf<String, () -> Unit>()
 
@@ -62,35 +69,49 @@ class ToolSessionViewModel @JvmOverloads constructor(
     val sessionFiles: StateFlow<List<SessionInspectedFile>> = _sessionFiles.asStateFlow()
 
     private fun restoreSessionFiles(): List<SessionInspectedFile> {
-        val uris = savedStateHandle.get<ArrayList<String>>(KEY_FILES_URIS).orEmpty()
-        val names = savedStateHandle.get<ArrayList<String>>(KEY_FILES_NAMES).orEmpty()
-        val sizes = savedStateHandle.get<LongArray>(KEY_FILES_SIZES) ?: LongArray(0)
-        val mimes = savedStateHandle.get<ArrayList<String>>(KEY_FILES_MIMES).orEmpty()
-        val pages = savedStateHandle.get<IntArray>(KEY_FILES_PAGES) ?: IntArray(0)
-        val added = savedStateHandle.get<LongArray>(KEY_FILES_ADDED) ?: LongArray(0)
-
-        return uris.mapIndexedNotNull { index, rawUri ->
-            val parsedUri = runCatching { rawUri.toUri() }.getOrNull() ?: return@mapIndexedNotNull null
-            SessionInspectedFile(
-                uri = parsedUri,
-                name = names.getOrElse(index) { "document" },
-                sizeBytes = sizes.getOrElse(index) { 0L },
-                mimeType = mimes.getOrElse(index) { "application/octet-stream" },
-                pageCount = pages.getOrElse(index) { -1 }.takeIf { it >= 0 },
-                thumbnail = null,
-                addedAtMillis = added.getOrElse(index) { System.currentTimeMillis() }
-            )
-        }
+        val rawJson = savedStateHandle.get<String>(KEY_SESSION_FILES_V2)
+        if (rawJson.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(rawJson)
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val rawUri = obj.optString("uri")
+                    if (rawUri.isBlank()) continue
+                    val parsedUri = runCatching { rawUri.toUri() }.getOrNull() ?: continue
+                    val rawPages = obj.optInt("pageCount", -1)
+                    add(
+                        SessionInspectedFile(
+                            uri = parsedUri,
+                            name = obj.optString("name", "document").ifBlank { "document" },
+                            sizeBytes = obj.optLong("sizeBytes", 0L).coerceAtLeast(0L),
+                            mimeType = obj.optString("mimeType", "application/octet-stream")
+                                .ifBlank { "application/octet-stream" },
+                            pageCount = rawPages.takeIf { it >= 0 },
+                            thumbnail = null,
+                            addedAtMillis = obj.optLong("addedAtMillis", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+        }.getOrElse { emptyList() }
     }
 
     private fun persistSessionFiles(list: List<SessionInspectedFile>) {
         val capped = list.take(MAX_PERSISTED_SESSION_FILES)
-        savedStateHandle[KEY_FILES_URIS] = ArrayList(capped.map { it.uri.toString() })
-        savedStateHandle[KEY_FILES_NAMES] = ArrayList(capped.map { it.name })
-        savedStateHandle[KEY_FILES_SIZES] = LongArray(capped.size) { capped[it].sizeBytes }
-        savedStateHandle[KEY_FILES_MIMES] = ArrayList(capped.map { it.mimeType })
-        savedStateHandle[KEY_FILES_PAGES] = IntArray(capped.size) { capped[it].pageCount ?: -1 }
-        savedStateHandle[KEY_FILES_ADDED] = LongArray(capped.size) { capped[it].addedAtMillis }
+        val arr = org.json.JSONArray()
+        capped.forEach { entry ->
+            val obj = org.json.JSONObject().apply {
+                put("uri", entry.uri.toString())
+                put("name", entry.name)
+                put("sizeBytes", entry.sizeBytes)
+                put("mimeType", entry.mimeType)
+                put("pageCount", entry.pageCount ?: -1)
+                put("addedAtMillis", entry.addedAtMillis)
+            }
+            arr.put(obj)
+        }
+        savedStateHandle[KEY_SESSION_FILES_V2] = arr.toString()
     }
 
     fun addSessionFile(inspected: SessionInspectedFile) {
@@ -204,7 +225,22 @@ class ToolSessionViewModel @JvmOverloads constructor(
 
     @Suppress("UNCHECKED_CAST")
     fun <T> sessionValueState(key: String, initialValue: T): MutableState<T> = synchronized(lock) {
-        genericStates.getOrPut(key) { mutableStateOf(initialValue) } as MutableState<T>
+        val existing = typedSessionSlots[key]
+        if (existing != null) {
+            val expected = existing.expectedType
+            if (initialValue != null && expected != null && !expected.isAssignableFrom(initialValue::class.java)) {
+                throw IllegalStateException(
+                    "Session state type mismatch for '$key': expected ${expected.simpleName}, got ${initialValue::class.java.simpleName}"
+                )
+            }
+            return@synchronized existing.state as MutableState<T>
+        }
+        val created = TypedSessionSlot(
+            expectedType = initialValue?.let { it::class.java },
+            state = mutableStateOf(initialValue)
+        )
+        typedSessionSlots[key] = created
+        created.state
     }
 
     fun clearTool(toolKey: String) {
@@ -232,9 +268,9 @@ class ToolSessionViewModel @JvmOverloads constructor(
                 strokeStates.remove(key)?.value = emptyList()
             }
 
-            val matchingGenericKeys = genericStates.keys.filter { it.startsWith(prefix) }
-            matchingGenericKeys.forEach { key ->
-                genericStates.remove(key)
+            val matchingTypedKeys = typedSessionSlots.keys.filter { it.startsWith(prefix) }
+            matchingTypedKeys.forEach { key ->
+                typedSessionSlots.remove(key)
             }
         }
         cleanup?.invoke()
@@ -268,7 +304,7 @@ class ToolSessionViewModel @JvmOverloads constructor(
 
             strokeStates.values.forEach { it.value = emptyList() }
             strokeStates.clear()
-            genericStates.clear()
+            typedSessionSlots.clear()
         }
         cleanups.forEach { it.invoke() }
         super.onCleared()
@@ -276,12 +312,7 @@ class ToolSessionViewModel @JvmOverloads constructor(
 
     private companion object {
         const val MAX_PERSISTED_SESSION_FILES = 30
-        const val KEY_FILES_URIS = "flipp_session_files_uris"
-        const val KEY_FILES_NAMES = "flipp_session_files_names"
-        const val KEY_FILES_SIZES = "flipp_session_files_sizes"
-        const val KEY_FILES_MIMES = "flipp_session_files_mimes"
-        const val KEY_FILES_PAGES = "flipp_session_files_pages"
-        const val KEY_FILES_ADDED = "flipp_session_files_added"
+        const val KEY_SESSION_FILES_V2 = "flipp_session_files_v2"
     }
 }
 
@@ -454,13 +485,19 @@ class ToolWorkflowHost(
 }
 
 @Composable
+private fun resolveToolSessionViewModel(): ToolSessionViewModel? {
+    LocalToolSessionViewModel.current?.let { return it }
+    val owner = LocalViewModelStoreOwner.current ?: return null
+    return viewModel(viewModelStoreOwner = owner)
+}
+
+@Composable
 fun rememberToolWorkflowHost(
     toolKey: String,
     initialStage: Int = 1
 ): ToolWorkflowHost {
-    val owner = LocalViewModelStoreOwner.current
-    if (owner != null) {
-        val vm: ToolSessionViewModel = viewModel(viewModelStoreOwner = owner)
+    val vm = resolveToolSessionViewModel()
+    if (vm != null) {
         return remember(vm, toolKey) { vm.workflowHost(toolKey, initialStage) }
     }
     val fallbackScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -476,9 +513,8 @@ fun rememberToolWorkflowHost(
 
 @Composable
 fun rememberToolScratchArtifactState(toolKey: String): ScratchArtifactState {
-    val owner = LocalViewModelStoreOwner.current
-    if (owner != null) {
-        val vm: ToolSessionViewModel = viewModel(viewModelStoreOwner = owner)
+    val vm = resolveToolSessionViewModel()
+    if (vm != null) {
         return vm.artifactState(toolKey)
     }
     return rememberScratchArtifactState()
@@ -486,9 +522,8 @@ fun rememberToolScratchArtifactState(toolKey: String): ScratchArtifactState {
 
 @Composable
 fun rememberToolTextState(toolKey: String, fieldKey: String, initialValue: String = ""): MutableState<String> {
-    val owner = LocalViewModelStoreOwner.current
-    if (owner != null) {
-        val vm: ToolSessionViewModel = viewModel(viewModelStoreOwner = owner)
+    val vm = resolveToolSessionViewModel()
+    if (vm != null) {
         return vm.textState("$toolKey:$fieldKey", initialValue)
     }
     return remember { mutableStateOf(initialValue) }
@@ -496,9 +531,8 @@ fun rememberToolTextState(toolKey: String, fieldKey: String, initialValue: Strin
 
 @Composable
 fun rememberToolBitmapState(toolKey: String, fieldKey: String): MutableState<Bitmap?> {
-    val owner = LocalViewModelStoreOwner.current
-    if (owner != null) {
-        val vm: ToolSessionViewModel = viewModel(viewModelStoreOwner = owner)
+    val vm = resolveToolSessionViewModel()
+    if (vm != null) {
         return vm.bitmapState("$toolKey:$fieldKey")
     }
     return remember { mutableStateOf(null) }
@@ -506,9 +540,8 @@ fun rememberToolBitmapState(toolKey: String, fieldKey: String): MutableState<Bit
 
 @Composable
 fun rememberToolStrokesState(toolKey: String, fieldKey: String): MutableState<List<List<Offset>>> {
-    val owner = LocalViewModelStoreOwner.current
-    if (owner != null) {
-        val vm: ToolSessionViewModel = viewModel(viewModelStoreOwner = owner)
+    val vm = resolveToolSessionViewModel()
+    if (vm != null) {
         return vm.strokesState("$toolKey:$fieldKey")
     }
     return remember { mutableStateOf(emptyList()) }
@@ -520,9 +553,8 @@ fun <T> rememberToolSessionValueState(
     fieldKey: String,
     initialValue: T
 ): MutableState<T> {
-    val owner = LocalViewModelStoreOwner.current
-    if (owner != null) {
-        val vm: ToolSessionViewModel = viewModel(viewModelStoreOwner = owner)
+    val vm = resolveToolSessionViewModel()
+    if (vm != null) {
         return vm.sessionValueState("$toolKey:$fieldKey", initialValue)
     }
     return remember { mutableStateOf(initialValue) }
@@ -530,8 +562,7 @@ fun <T> rememberToolSessionValueState(
 
 @Composable
 fun RegisterToolCleanup(toolKey: String, cleanup: () -> Unit) {
-    val owner = LocalViewModelStoreOwner.current ?: return
-    val vm: ToolSessionViewModel = viewModel(viewModelStoreOwner = owner)
+    val vm = resolveToolSessionViewModel() ?: return
     val currentCleanup by rememberUpdatedState(cleanup)
     LaunchedEffect(vm, toolKey) {
         vm.registerToolCleanup(toolKey) { currentCleanup() }

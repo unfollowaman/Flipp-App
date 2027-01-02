@@ -278,8 +278,55 @@ object ImageUtils {
     internal fun probeImageBounds(context: Context, uri: Uri): ImageBounds? {
         val stream = context.contentResolver.openInputStream(uri) ?: return null
         return stream.use { input ->
-            probeBounds { options -> BitmapFactory.decodeStream(input, null, options) }
+            val buffered = input.buffered()
+            buffered.mark(16)
+            val header = ByteArray(16)
+            val headerRead = buffered.read(header).coerceAtLeast(0)
+            buffered.reset()
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeStream(buffered, null, options)
+            if (options.outWidth <= 0 || options.outHeight <= 0) {
+                return@use null
+            }
+            if (options.outMimeType.isNullOrBlank() && !hasKnownImageSignature(header, headerRead)) {
+                return@use null
+            }
+            ImageBounds(options.outWidth, options.outHeight)
         }
+    }
+
+    private fun hasKnownImageSignature(header: ByteArray, length: Int): Boolean {
+        if (length < 2) return false
+        // JPEG (FF D8) or BMP ('BM')
+        if ((header[0] == 0xFF.toByte() && header[1] == 0xD8.toByte()) ||
+            (header[0] == 'B'.code.toByte() && header[1] == 'M'.code.toByte())
+        ) return true
+        if (length < 4) return false
+        // PNG (89 50 4E 47)
+        if (header[0] == 0x89.toByte() && header[1] == 0x50.toByte() &&
+            header[2] == 0x4E.toByte() && header[3] == 0x47.toByte()
+        ) return true
+        // GIF ('GIF8')
+        if (header[0] == 'G'.code.toByte() && header[1] == 'I'.code.toByte() &&
+            header[2] == 'F'.code.toByte() && header[3] == '8'.code.toByte()
+        ) return true
+        // TIFF ('II*\0' or 'MM\0*')
+        if ((header[0] == 'I'.code.toByte() && header[1] == 'I'.code.toByte() && header[2] == 0x2A.toByte() && header[3] == 0x00.toByte()) ||
+            (header[0] == 'M'.code.toByte() && header[1] == 'M'.code.toByte() && header[2] == 0x00.toByte() && header[3] == 0x2A.toByte())
+        ) return true
+        // WEBP ('RIFF....WEBP')
+        if (length >= 12 &&
+            header[0] == 'R'.code.toByte() && header[1] == 'I'.code.toByte() &&
+            header[2] == 'F'.code.toByte() && header[3] == 'F'.code.toByte() &&
+            header[8] == 'W'.code.toByte() && header[9] == 'E'.code.toByte() &&
+            header[10] == 'B'.code.toByte() && header[11] == 'P'.code.toByte()
+        ) return true
+        // HEIF/HEIC/AVIF ISO-BMFF ('....ftyp')
+        if (length >= 8 &&
+            header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() &&
+            header[6] == 'y'.code.toByte() && header[7] == 'p'.code.toByte()
+        ) return true
+        return false
     }
 
     internal fun probeImageBounds(file: File): ImageBounds? =

@@ -52,6 +52,14 @@ object PdfBoxDocumentEngine {
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ) = PdfBoxSecurityAndInspection.protectPdf(context, pdfUri, password, outputStream, onProgress)
 
+    fun protectPdf(
+        context: Context,
+        pdfUri: Uri,
+        credential: PilotPasswordCredential,
+        outputStream: OutputStream,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ) = PdfBoxSecurityAndInspection.protectPdf(context, pdfUri, credential, outputStream, onProgress)
+
     fun unlockPdf(
         context: Context,
         pdfUri: Uri,
@@ -59,6 +67,14 @@ object PdfBoxDocumentEngine {
         outputStream: OutputStream,
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ) = PdfBoxSecurityAndInspection.unlockPdf(context, pdfUri, password, outputStream, onProgress)
+
+    fun unlockPdf(
+        context: Context,
+        pdfUri: Uri,
+        credential: PilotPasswordCredential?,
+        outputStream: OutputStream,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ) = PdfBoxSecurityAndInspection.unlockPdf(context, pdfUri, credential, outputStream, onProgress)
 
     fun combineImagesToPdf(
         context: Context,

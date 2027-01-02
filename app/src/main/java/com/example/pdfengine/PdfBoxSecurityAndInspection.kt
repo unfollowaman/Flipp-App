@@ -148,11 +148,6 @@ internal object PdfBoxSecurityAndInspection {
         }
     }
 
-    /**
-     * Encrypts an unencrypted PDF using AES-256 Revision 6 (ISO 32000-2 / PDF 2.0) backed by
-     * BouncyCastle 1.87. Flipp uses a single open/owner password so unlocking with the same
-     * password later passes owner-authentication checks cleanly.
-     */
     fun protectPdf(
         context: Context,
         pdfUri: Uri,
@@ -160,7 +155,23 @@ internal object PdfBoxSecurityAndInspection {
         outputStream: OutputStream,
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ) {
-        require(password.isNotEmpty()) { "Password cannot be empty" }
+        PilotPasswordCredential.fromTempString(password).use { cred ->
+            protectPdf(context, pdfUri, cred, outputStream, onProgress)
+        }
+    }
+
+    /**
+     * Encrypts an unencrypted PDF using AES-256 Revision 6 (ISO 32000-2 / PDF 2.0) backed by
+     * BouncyCastle 1.87, accepting a zeroable [PilotPasswordCredential].
+     */
+    fun protectPdf(
+        context: Context,
+        pdfUri: Uri,
+        credential: PilotPasswordCredential,
+        outputStream: OutputStream,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ) {
+        require(!credential.isEmpty) { "Password cannot be empty" }
         onProgress(0.14f, "Opening PDF...")
 
         PdfBoxEngineRuntime.withLoadedDocument(context, pdfUri, password = null) { doc, _ ->
@@ -180,9 +191,12 @@ internal object PdfBoxSecurityAndInspection {
                 setCanFillInForm(false)
                 setCanPrintFaithful(true)
             }
-            val policy = StandardProtectionPolicy(password, password, accessPermission).apply {
-                encryptionKeyLength = 256
-                isPreferAES = true
+            val policy = credential.useChars { chars ->
+                val pw = String(chars)
+                StandardProtectionPolicy(pw, pw, accessPermission).apply {
+                    encryptionKeyLength = 256
+                    isPreferAES = true
+                }
             }
 
             onProgress(0.68f, "Encrypting document streams...")
@@ -194,10 +208,6 @@ internal object PdfBoxSecurityAndInspection {
         }
     }
 
-    /**
-     * Removes PDF encryption when authenticated with an owner (or matching single) password.
-     * Supports RC4 40/128, AES-128, AES-256 R=5, and AES-256 R=6 via BouncyCastle 1.87.
-     */
     fun unlockPdf(
         context: Context,
         pdfUri: Uri,
@@ -205,11 +215,27 @@ internal object PdfBoxSecurityAndInspection {
         outputStream: OutputStream,
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ) {
+        PilotPasswordCredential.fromTempString(password).use { cred ->
+            unlockPdf(context, pdfUri, cred, outputStream, onProgress)
+        }
+    }
+
+    /**
+     * Removes PDF encryption when authenticated with an owner (or matching single) password
+     * via [PilotPasswordCredential].
+     */
+    fun unlockPdf(
+        context: Context,
+        pdfUri: Uri,
+        credential: PilotPasswordCredential?,
+        outputStream: OutputStream,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ) {
         onProgress(0.14f, "Opening encrypted PDF...")
-        PdfBoxEngineRuntime.withLoadedDocument(
+        PdfBoxEngineRuntime.withLoadedDocumentCredential(
             context = context,
             pdfUri = pdfUri,
-            password = password.takeIf { it.isNotEmpty() }
+            credential = credential
         ) { doc, _ ->
             PdfBoxEngineRuntime.checkNotInterrupted()
             if (doc.isEncrypted && doc.currentAccessPermission?.isOwnerPermission != true) {

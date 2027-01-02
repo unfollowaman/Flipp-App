@@ -241,16 +241,27 @@ fun UnlockPdfScreen(
             detail = "Opening encrypted PDF..."
         )
         savedCount = 0
-        val currentPassword = password
-        workflow.launchWork { runToken ->
+        val passwordWasBlank = password.isEmpty()
+        val credential = if (!passwordWasBlank) {
+            com.example.pdfengine.PilotPasswordCredential.fromCharArray(password.toCharArray())
+        } else {
+            null
+        }
+        workflow.launchWork(
+            onCancel = { credential?.close() }
+        ) { runToken ->
             val reportProgress = progressController.createThrottledDispatcher(workflow.scope) {
                 workflow.isCurrentRun(runToken) && stage == 3
             }
             try {
-                val artifact = workflow.runInterruptibleIo {
-                    ScratchFileManager.createArtifact(context.cacheDir, "unlocked_", ".pdf") { fos ->
-                        PdfUtils.unlockPdf(context, uri, currentPassword, fos, onProgress = reportProgress)
+                val artifact = try {
+                    workflow.runInterruptibleIo {
+                        ScratchFileManager.createArtifact(context.cacheDir, "unlocked_", ".pdf") { fos ->
+                            PdfUtils.unlockPdf(context, uri, credential, fos, onProgress = reportProgress)
+                        }
                     }
+                } finally {
+                    credential?.close()
                 }
                 val bytes = artifact.file.length()
                 if (!workflow.isCurrentRun(runToken)) {
@@ -275,7 +286,7 @@ fun UnlockPdfScreen(
             } catch (e: Exception) {
                 // Never log passwords or file paths
                 AppLogger.e(UNLOCK_PDF_TAG, "PDF unlock failed: ${e.javaClass.simpleName}")
-                val classified = classifyUnlockFailure(e, passwordWasBlank = currentPassword.isEmpty())
+                val classified = classifyUnlockFailure(e, passwordWasBlank = passwordWasBlank)
                 withContext(Dispatchers.Main) {
                     if (!workflow.isCurrentRun(runToken)) return@withContext
                     tempUnlockedFileState.clear()

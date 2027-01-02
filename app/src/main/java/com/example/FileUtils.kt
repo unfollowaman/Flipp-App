@@ -59,31 +59,51 @@ object FileUtils {
         }
     }
 
-    /**
-     * Checks whether a persisted SAF or file URI is still readable after process restoration.
-     * Returns true when access succeeds, false when permission expired (`SecurityException`) or
-     * the backing file no longer exists (`FileNotFoundException`).
-     */
-    fun isUriStillAccessible(context: Context, uri: Uri): Boolean {
+    enum class UriAccessStatus {
+        ACCESSIBLE,
+        INACCESSIBLE
+    }
+
+    fun checkUriAccess(context: Context, uri: Uri): UriAccessStatus {
         if (ContentResolver.SCHEME_FILE.equals(uri.scheme, ignoreCase = true)) {
             val path = uri.path
-            return !path.isNullOrBlank() && File(path).isFile && File(path).canRead()
+            val readable = !path.isNullOrBlank() && File(path).let { it.isFile && it.canRead() }
+            return if (readable) UriAccessStatus.ACCESSIBLE else UriAccessStatus.INACCESSIBLE
         }
         if (!ContentResolver.SCHEME_CONTENT.equals(uri.scheme, ignoreCase = true)) {
-            return true
+            return UriAccessStatus.INACCESSIBLE
         }
         val resolver = context.contentResolver
         return try {
-            resolver.openAssetFileDescriptor(uri, "r")?.use { true }
-                ?: (resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { true } ?: false)
+            val openedAfd = resolver.openAssetFileDescriptor(uri, "r")?.use { true }
+            if (openedAfd == true) {
+                UriAccessStatus.ACCESSIBLE
+            } else {
+                val queried = resolver.query(
+                    uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME),
+                    null,
+                    null,
+                    null
+                )?.use { cursor -> cursor.moveToFirst() } == true
+                if (queried) UriAccessStatus.ACCESSIBLE else UriAccessStatus.INACCESSIBLE
+            }
         } catch (_: SecurityException) {
-            false
+            UriAccessStatus.INACCESSIBLE
         } catch (_: FileNotFoundException) {
-            false
-        } catch (_: Throwable) {
-            true
+            UriAccessStatus.INACCESSIBLE
+        } catch (e: Exception) {
+            AppLogger.w("FileUtils", "URI accessibility probe failed closed", e)
+            UriAccessStatus.INACCESSIBLE
         }
     }
+
+    /**
+     * Checks whether a persisted SAF or file URI is still readable after process restoration.
+     * Fails closed whenever access is denied, missing, or an unknown scheme/provider is encountered.
+     */
+    fun isUriStillAccessible(context: Context, uri: Uri): Boolean =
+        checkUriAccess(context, uri) == UriAccessStatus.ACCESSIBLE
 
     /**
      * Safely resolve the display name for a Uri via SAF ContentResolver.

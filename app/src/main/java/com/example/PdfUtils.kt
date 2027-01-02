@@ -219,6 +219,22 @@ object PdfUtils {
         )
     }
 
+    fun protectPdf(
+        context: Context,
+        pdfUri: Uri,
+        credential: com.example.pdfengine.PilotPasswordCredential,
+        outputStream: OutputStream,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ) {
+        PdfBoxDocumentEngine.protectPdf(
+            context = context,
+            pdfUri = pdfUri,
+            credential = credential,
+            outputStream = outputStream,
+            onProgress = onProgress
+        )
+    }
+
     /**
      * Stamps sequential page numbers onto an existing PDF.
      */
@@ -406,6 +422,22 @@ object PdfUtils {
             context = context,
             pdfUri = pdfUri,
             password = password,
+            outputStream = outputStream,
+            onProgress = onProgress
+        )
+    }
+
+    fun unlockPdf(
+        context: Context,
+        pdfUri: Uri,
+        credential: com.example.pdfengine.PilotPasswordCredential?,
+        outputStream: OutputStream,
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ) {
+        PdfBoxDocumentEngine.unlockPdf(
+            context = context,
+            pdfUri = pdfUri,
+            credential = credential,
             outputStream = outputStream,
             onProgress = onProgress
         )
